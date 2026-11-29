@@ -901,7 +901,8 @@ class QuantizedInterchangeTests(unittest.TestCase):
         with self.assertRaisesRegex(safe.InteropError, "profile mismatch"):
             qi.decode_quantized_gguf(gg_good, profile=mapping.M3)
 
-        # 4. MOD5 is admitted only for tagged safetensors, with its own checksum domain.
+        # 4. MOD5 is admitted for tagged safetensors (with its own checksum domain)
+        #    and untagged external GGUF import; tagged GGUF and external safetensors stay fail-closed.
         for dtype in ("F16", "Q8_0"):
             with self.assertRaisesRegex(safe.InteropError, "unsupported quantized profile"):
                 qi.encode_quantized_gguf(
@@ -929,9 +930,23 @@ class QuantizedInterchangeTests(unittest.TestCase):
         with self.assertRaisesRegex(safe.InteropError, "unsupported quantized profile"):
             qi.decode_quantized_safetensors(plain_st, external=True, profile=mapping.MOD5,
                                             scheme="huggingface", provider=PROVIDER)
-        with self.assertRaisesRegex(safe.InteropError, "unsupported quantized profile"):
-            qi.decode_quantized_gguf(plain_gg, external=True, profile=mapping.MOD5,
-                                     scheme="gguf", provider=PROVIDER)
+        restored_mod5_gg = qi.decode_quantized_gguf(
+            plain_gg, external=True, profile=mapping.MOD5,
+            scheme="gguf", provider=PROVIDER, tie=True,
+        )
+        self.assertEqual(restored_mod5_gg, qi.decode_quantized_gguf(gg_good))
+        # A decoder GGUF with biases is rejected by external MOD5 import.
+        gg_biased = qi.encode_quantized_gguf(self.decoder_c1, "Q8_0", profile=mapping.DECODER, scheme="gguf")
+        _, biased_rows, _, _ = unpack_quant_gguf(gg_biased)
+        plain_gg_biased = build_raw_gguf(
+            [("general.architecture", gg.STRING, "llama"),
+             ("general.alignment", gg.UINT32, 32)], biased_rows
+        )
+        with self.assertRaisesRegex(safe.InteropError, "unmapped external"):
+            qi.decode_quantized_gguf(
+                plain_gg_biased, external=True, profile=mapping.MOD5,
+                scheme="gguf", provider=PROVIDER,
+            )
         # A bare state cannot be mapped as a decoder, and the large decoder
         # cannot be mapped as fixed M3 (wrong shapes and missing biases).
         with self.assertRaises(safe.InteropError):

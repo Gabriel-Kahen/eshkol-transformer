@@ -52,6 +52,7 @@ GGUF_STORAGE_DTYPES = ("F16", "Q8_0")
 Q8_FALLBACK_DTYPES = ("F32", "F16")
 QUANTIZED_PROFILES = (mapping.M3, mapping.DECODER)
 SAFETENSORS_QUANTIZED_PROFILES = (*QUANTIZED_PROFILES, mapping.MOD5)
+GGUF_EXTERNAL_QUANTIZED_PROFILES = (*QUANTIZED_PROFILES, mapping.MOD5)
 
 QUANT_VERSION_KEY = "eshkol.io5.quant_version"
 STORAGE_DTYPE_KEY = "eshkol.io5.storage_dtype"
@@ -804,7 +805,7 @@ def decode_quantized_gguf(
 
     if external:
         require(plain_provider is None, "cannot combine --external with --plain-provider")
-        _require_quantized_profile(profile)
+        _require_quantized_profile(profile, GGUF_EXTERNAL_QUANTIZED_PROFILES)
         mapping.check_selection(profile, scheme)
         assert profile is not None and scheme is not None
         safe.text_bytes(provider, 127, "explicit external provider")
@@ -905,7 +906,7 @@ def main() -> int:
     p_gg_imp = sub.add_parser("gguf-to-c1")
     p_gg_imp.add_argument("source", type=Path)
     p_gg_imp.add_argument("destination", type=Path)
-    p_gg_imp.add_argument("--profile", choices=QUANTIZED_PROFILES)
+    p_gg_imp.add_argument("--profile", choices=GGUF_EXTERNAL_QUANTIZED_PROFILES)
     p_gg_imp.add_argument("--scheme", choices=mapping.SCHEMES)
     p_gg_imp.add_argument("--external", action="store_true")
     p_gg_imp.add_argument("--provider")
