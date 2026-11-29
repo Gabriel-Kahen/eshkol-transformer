@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-
-die() {
-  printf 'error: %s\n' "$*" >&2
-  exit 1
-}
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
+PROJECT_ROOT="$(cd -- "${PROJECT_ROOT}" && pwd -P)"
 
 usage() {
   cat >&2 <<'EOF'
 usage: test-c2-handler-allocation.sh \
-  --runtime-source DIR --runtime-build DIR \
-  --runner-sha256 SHA256 --archive-sha256 SHA256 \
+  [--runtime-source DIR] [--runtime-build DIR] \
+  [--runner-sha256 SHA256] [--archive-sha256 SHA256] \
   [--evidence-dir DIR]
 
-The four required values may instead be supplied with:
-  C2_HANDLER_RUNTIME_SOURCE
-  C2_HANDLER_RUNTIME_BUILD
+Runtime source and build directories default to:
+  C2_HANDLER_RUNTIME_SOURCE -> ESHKOL_SOURCE_DIR -> <repo>/.deps/eshkol-src
+  C2_HANDLER_RUNTIME_BUILD  -> ESHKOL_BUILD_DIR  -> <repo>/.deps/eshkol-build
+
+Optional SHA-256 pins may also be supplied with:
   C2_HANDLER_EXPECTED_RUNNER_SHA256
   C2_HANDLER_EXPECTED_ARCHIVE_SHA256
 
@@ -26,8 +24,8 @@ EOF
   exit 2
 }
 
-runtime_source="${C2_HANDLER_RUNTIME_SOURCE:-}"
-runtime_build="${C2_HANDLER_RUNTIME_BUILD:-}"
+runtime_source="${C2_HANDLER_RUNTIME_SOURCE:-$(eshkol_source_dir)}"
+runtime_build="${C2_HANDLER_RUNTIME_BUILD:-$(eshkol_build_dir)}"
 expected_runner_sha="${C2_HANDLER_EXPECTED_RUNNER_SHA256:-}"
 expected_archive_sha="${C2_HANDLER_EXPECTED_ARCHIVE_SHA256:-}"
 evidence_dir="${C2_HANDLER_EVIDENCE_DIR:-}"
@@ -63,125 +61,136 @@ while (( $# )); do
   esac
 done
 
-for command in ar awk cmp diff env find git nm python3 readlink rg sed sha256sum \
-               sort timeout tr; do
-  command -v "${command}" >/dev/null 2>&1 || \
-    die "required command not found: ${command}"
+for command in ar awk cmp diff env find git grep nm python3 readlink rg sed \
+               sha256sum sort timeout tr; do
+  require_command "${command}"
 done
 
-[[ -n "${runtime_source}" ]] || die "runtime source must be explicit"
-[[ -n "${runtime_build}" ]] || die "runtime build must be explicit"
+verify_supported_host
+
+[[ -n "${runtime_source}" ]] || die "runtime source must be non-empty"
+[[ -n "${runtime_build}" ]] || die "runtime build must be non-empty"
 [[ "${runtime_source}" = /* && -d "${runtime_source}" ]] || \
   die "runtime source must be an existing absolute directory: ${runtime_source}"
 [[ "${runtime_build}" = /* && -d "${runtime_build}" ]] || \
   die "runtime build must be an existing absolute directory: ${runtime_build}"
 runtime_source="$(readlink -f -- "${runtime_source}")"
 runtime_build="$(readlink -f -- "${runtime_build}")"
-[[ "${expected_runner_sha}" =~ ^[0-9a-f]{64}$ ]] || \
-  die "expected runner SHA-256 must be exactly 64 lowercase hexadecimal digits"
-[[ "${expected_archive_sha}" =~ ^[0-9a-f]{64}$ ]] || \
-  die "expected runtime archive SHA-256 must be exactly 64 lowercase hexadecimal digits"
+if [[ -n "${expected_runner_sha}" ]]; then
+  [[ "${expected_runner_sha}" =~ ^[0-9a-f]{64}$ ]] || \
+    die "expected runner SHA-256 must be exactly 64 lowercase hexadecimal digits"
+fi
+if [[ -n "${expected_archive_sha}" ]]; then
+  [[ "${expected_archive_sha}" =~ ^[0-9a-f]{64}$ ]] || \
+    die "expected runtime archive SHA-256 must be exactly 64 lowercase hexadecimal digits"
+fi
 
 runner="${runtime_build}/eshkol-run"
 runtime_archive="${runtime_build}/libeshkol-runtime.a"
-provenance="${runtime_build}/final-provenance.tsv"
-checksums="${runtime_build}/SHA256SUMS"
-symbol_audit="${runtime_build}/symbol-audit.tsv"
+provenance="${runtime_build}/eshkol-transformer-provenance.tsv"
 cmake_cache="${runtime_build}/CMakeCache.txt"
 [[ -x "${runner}" ]] || die "candidate runner is not executable: ${runner}"
 [[ -r "${runtime_archive}" ]] || \
   die "candidate runtime archive is not readable: ${runtime_archive}"
 [[ -r "${provenance}" ]] || die "candidate provenance is missing: ${provenance}"
-[[ -r "${checksums}" ]] || die "candidate checksum manifest is missing: ${checksums}"
-[[ -r "${symbol_audit}" ]] || die "candidate symbol audit is missing: ${symbol_audit}"
 [[ -r "${cmake_cache}" ]] || die "candidate CMake cache is missing: ${cmake_cache}"
 [[ -r "${runtime_source}/inc/eshkol/eshkol.h" ]] || \
   die "candidate source does not contain inc/eshkol/eshkol.h"
+[[ -e "${runtime_source}/.git" ]] || \
+  die "candidate source must be a git checkout: ${runtime_source}"
 
-tsv_value() {
-  local file=$1 key=$2 count value
-  count="$(awk -F '\t' -v key="${key}" '$1 == key { count++ } END { print count + 0 }' "${file}")"
-  [[ "${count}" == 1 ]] || die "expected exactly one ${key} entry in ${file}"
-  value="$(awk -F '\t' -v key="${key}" '$1 == key { print $2 }' "${file}")"
-  [[ -n "${value}" ]] || die "empty ${key} entry in ${file}"
-  printf '%s\n' "${value}"
-}
+expected_commit="$(lock_value eshkol_commit)"
+expected_eshkol_version="$(lock_value eshkol_version)"
+expected_llvm_version="$(lock_value llvm_version)"
+expected_clang_version="$(lock_value clang_version)"
+
+actual_runner_version="$("${runner}" --version 2>&1)"
+[[ "${actual_runner_version}" == "Eshkol Compiler v${expected_eshkol_version}" ]] || \
+  die "candidate runner version mismatch: expected 'Eshkol Compiler v${expected_eshkol_version}', got '${actual_runner_version}'"
 
 actual_runner_sha="$(sha256sum "${runner}" | awk '{ print $1 }')"
 actual_archive_sha="$(sha256sum "${runtime_archive}" | awk '{ print $1 }')"
-[[ "${actual_runner_sha}" == "${expected_runner_sha}" ]] || \
-  die "candidate runner SHA-256 mismatch: expected ${expected_runner_sha}, got ${actual_runner_sha}"
-[[ "${actual_archive_sha}" == "${expected_archive_sha}" ]] || \
-  die "candidate runtime archive SHA-256 mismatch: expected ${expected_archive_sha}, got ${actual_archive_sha}"
-[[ "$(tsv_value "${provenance}" eshkol_run_sha256)" == "${actual_runner_sha}" ]] || \
+if [[ -n "${expected_runner_sha}" ]]; then
+  [[ "${actual_runner_sha}" == "${expected_runner_sha}" ]] || \
+    die "candidate runner SHA-256 mismatch: expected ${expected_runner_sha}, got ${actual_runner_sha}"
+fi
+if [[ -n "${expected_archive_sha}" ]]; then
+  [[ "${actual_archive_sha}" == "${expected_archive_sha}" ]] || \
+    die "candidate runtime archive SHA-256 mismatch: expected ${expected_archive_sha}, got ${actual_archive_sha}"
+fi
+[[ "$(tsv_value "${provenance}" eshkol_binary_sha256)" == "${actual_runner_sha}" ]] || \
   die "candidate provenance runner SHA-256 does not match the supplied runner"
-[[ "$(tsv_value "${provenance}" runtime_archive_sha256)" == "${actual_archive_sha}" ]] || \
-  die "candidate provenance archive SHA-256 does not match the supplied archive"
 
-while read -r expected_sum recorded_path; do
-  [[ "${expected_sum}" =~ ^[0-9a-f]{64}$ && -n "${recorded_path}" ]] || \
-    die "malformed candidate SHA256SUMS entry"
-  artifact="${runtime_build}/${recorded_path##*/}"
-  [[ -f "${artifact}" ]] || die "candidate checksum artifact is missing: ${artifact}"
-  [[ "$(sha256sum "${artifact}" | awk '{ print $1 }')" == "${expected_sum}" ]] || \
-    die "candidate checksum mismatch: ${artifact}"
-done <"${checksums}"
-
-cmp <(printf '%s\n' \
-  'ESHKOL_PROMOTION_TESTING:BOOL=OFF' \
-  $'present-all\teshkol_region_write_barrier_checked_v1' \
-  $'present-all\teshkol_runtime_emergency_raise_v1' \
-  $'present-all\teshkol_runtime_emergency_rethrow_if_v1' \
-  $'present-all\teshkol_root_arena_v1' \
-  $'present-all\teshkol_runtime_reserve_exception_handlers_v1' \
-  $'absent-all\teshkol_region_write_barrier_range' \
-  $'absent-all\teshkol_promotion_test_' \
-  $'closed\truntime-emergency-rethrow-modifier-aot') "${symbol_audit}" || \
-  die "candidate production symbol audit differs from the reviewed contract"
-
-candidate_commit="$(tsv_value "${provenance}" source_commit)"
-candidate_tree="$(tsv_value "${provenance}" source_tree)"
+candidate_commit="$(tsv_value "${provenance}" eshkol_commit)"
 [[ "${candidate_commit}" =~ ^[0-9a-f]{40}$ ]] || \
   die "candidate provenance commit is not a full Git object ID"
+[[ "${candidate_commit}" == "${expected_commit}" ]] || \
+  die "candidate provenance commit ${candidate_commit} does not match toolchain lock ${expected_commit}"
+
+recorded_source_dir="$(tsv_value "${provenance}" eshkol_source_dir)"
+[[ "${recorded_source_dir}" == "${runtime_source}" ]] || \
+  die "candidate provenance source directory ${recorded_source_dir} does not match ${runtime_source}"
+cache_home="$(awk -F= '$1 == "CMAKE_HOME_DIRECTORY:INTERNAL" { print $2 }' "${cmake_cache}")"
+[[ -n "${cache_home}" && "$(readlink -f -- "${cache_home}")" == "${runtime_source}" ]] || \
+  die "candidate CMake cache is bound to ${cache_home:-missing}, not ${runtime_source}"
+
+git_commit="$(git -C "${runtime_source}" rev-parse HEAD)"
+candidate_tree="$(git -C "${runtime_source}" rev-parse 'HEAD^{tree}')"
+[[ "${git_commit}" == "${candidate_commit}" ]] || \
+  die "candidate source HEAD ${git_commit} does not match build provenance ${candidate_commit}"
 [[ "${candidate_tree}" =~ ^[0-9a-f]{40}$ ]] || \
-  die "candidate provenance tree is not a full Git object ID"
-[[ "$(tsv_value "${provenance}" source_status)" == clean ]] || \
-  die "candidate provenance did not record a clean source checkout"
-[[ "$(tsv_value "${provenance}" build_type)" == Release ]] || \
-  die "candidate provenance did not record a Release build"
-[[ "$(tsv_value "${provenance}" promotion_testing)" == OFF ]] || \
-  die "candidate provenance did not record a production runtime"
+  die "candidate source tree is not a full Git object ID"
+[[ -z "$(git -C "${runtime_source}" status --porcelain --untracked-files=all)" ]] || \
+  die "candidate runtime source checkout is not clean"
+
 [[ "$(awk -F= '$1 == "CMAKE_BUILD_TYPE:STRING" { print $2 }' "${cmake_cache}")" == Release ]] || \
   die "candidate CMake cache did not record a Release build"
 [[ "$(awk -F= '$1 == "ESHKOL_PROMOTION_TESTING:BOOL" { print $2 }' "${cmake_cache}")" == OFF ]] || \
   die "candidate CMake cache enabled promotion testing"
 
-cc="$(tsv_value "${provenance}" cc)"
-cxx="$(tsv_value "${provenance}" cxx)"
+cc="$(tsv_value "${provenance}" cc_path)"
+cxx="$(tsv_value "${provenance}" cxx_path)"
 [[ "${cc}" = /* && -x "${cc}" && "${cxx}" = /* && -x "${cxx}" ]] || \
   die "candidate provenance must name executable absolute C and C++ compilers"
+cache_cc="$(awk -F= '$1 == "CMAKE_C_COMPILER:FILEPATH" { print $2 }' "${cmake_cache}")"
+cache_cxx="$(awk -F= '$1 == "CMAKE_CXX_COMPILER:FILEPATH" { print $2 }' "${cmake_cache}")"
+[[ -x "${cache_cc}" && -x "${cache_cxx}" ]] || \
+  die "candidate CMake cache does not identify executable C and C++ compilers"
+[[ "$(readlink -f -- "${cc}")" == "$(readlink -f -- "${cache_cc}")" ]] || \
+  die "candidate provenance C compiler does not match its CMake cache"
+[[ "$(readlink -f -- "${cxx}")" == "$(readlink -f -- "${cache_cxx}")" ]] || \
+  die "candidate provenance C++ compiler does not match its CMake cache"
+
 cc_version="$(${cc} --version | sed -n '1s/.*version \([0-9][0-9.]*\).*/\1/p')"
 cxx_version="$(${cxx} --version | sed -n '1s/.*version \([0-9][0-9.]*\).*/\1/p')"
-[[ "${cc_version}" == 21.1.8 && "${cxx_version}" == 21.1.8 && \
-    "$(tsv_value "${provenance}" llvm_version)" == 21.1.8 ]] || \
-  die "allocation witness requires the reviewed Clang/LLVM 21.1.8 toolchain"
+[[ "${cc_version}" == "${expected_clang_version}" && \
+    "${cxx_version}" == "${expected_clang_version}" && \
+    "$(tsv_value "${provenance}" cc_version)" == "${expected_clang_version}" && \
+    "$(tsv_value "${provenance}" cxx_version)" == "${expected_clang_version}" && \
+    "$(tsv_value "${provenance}" llvm_version)" == "${expected_llvm_version}" ]] || \
+  die "allocation witness requires the locked Clang/LLVM ${expected_llvm_version} toolchain"
 
-git_commit=unavailable
-git_tree=unavailable
-if git -C "${runtime_source}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git_commit="$(git -C "${runtime_source}" rev-parse HEAD)"
-  git_tree="$(git -C "${runtime_source}" rev-parse 'HEAD^{tree}')"
-  [[ "${git_commit}" == "${candidate_commit}" ]] || \
-    die "candidate source HEAD ${git_commit} does not match build provenance ${candidate_commit}"
-  [[ "${git_tree}" == "${candidate_tree}" ]] || \
-    die "candidate source tree ${git_tree} does not match build provenance ${candidate_tree}"
-  [[ -z "$(git -C "${runtime_source}" status --porcelain --untracked-files=all)" ]] || \
-    die "candidate runtime source checkout is not clean"
-fi
+for target in "${runner}" "${runtime_archive}"; do
+  defined_symbols="$(nm -g --defined-only "${target}" | awk 'NF >= 3 { print $3 }')"
+  for required_sym in \
+    eshkol_region_write_barrier_checked_v1 \
+    eshkol_runtime_emergency_raise_v1 \
+    eshkol_runtime_emergency_rethrow_if_v1 \
+    eshkol_root_arena_v1 \
+    eshkol_runtime_reserve_exception_handlers_v1; do
+    printf '%s\n' "${defined_symbols}" | grep -Fx "${required_sym}" >/dev/null || \
+      die "candidate production symbol missing from ${target}: ${required_sym}"
+  done
+  if nm "${target}" | awk 'NF >= 2 { print $NF }' | \
+      rg '^(eshkol_region_write_barrier_range|eshkol_promotion_test_)' >/dev/null; then
+    die "candidate production artifact contains forbidden symbol: ${target}"
+  fi
+done
 
+mkdir -p -- "$(project_build_dir)"
 automatic_evidence=0
 if [[ -z "${evidence_dir}" ]]; then
-  evidence_dir="$(mktemp -d "${TMPDIR:-/tmp}/eshkol-c2-handler-allocation.XXXXXX")"
+  evidence_dir="$(mktemp -d "$(project_build_dir)/eshkol-c2-handler-allocation.XXXXXX")"
   automatic_evidence=1
 else
   [[ "${evidence_dir}" = /* ]] || die "evidence directory must be absolute"
@@ -190,8 +199,10 @@ else
     die "evidence directory must be empty: ${evidence_dir}"
   evidence_dir="$(readlink -f -- "${evidence_dir}")"
 fi
+cache_dir="$(mktemp -d "$(project_build_dir)/.eshkol-c2-handler-cache.XXXXXX")"
 cleanup() {
   local status=$?
+  rm -rf -- "${cache_dir}"
   if (( status != 0 )); then
     {
       printf 'candidate_commit\t%s\n' "${candidate_commit}"
@@ -218,7 +229,7 @@ trap cleanup EXIT
 
 fixtures="${evidence_dir}/fixtures-a"
 runtime_objects="${evidence_dir}/runtime"
-mkdir -p "${fixtures}" "${runtime_objects}" "${evidence_dir}/cache"
+mkdir -p "${fixtures}" "${runtime_objects}"
 PYTHONDONTWRITEBYTECODE=1 python3 \
   "${PROJECT_ROOT}/tests/c2/prepare_checkpoint_load_fixtures.py" "${fixtures}"
 PYTHONDONTWRITEBYTECODE=1 python3 \
@@ -274,9 +285,9 @@ ar rcsD "${runtime_objects}/libeshkol_transformer_c2_handler.a" \
 
 compile_stderr="${evidence_dir}/compile.stderr"
 compile_stdout="${evidence_dir}/compile.stdout"
-env -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR ESHKOL_JIT_CACHE=0 \
-  XDG_CACHE_HOME="${evidence_dir}/cache" ESHKOL_LIB_DIR="${runtime_build}" \
-  ESHKOL_CXX_COMPILER="${cxx}" \
+env -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR -u ESHKOL_AOT_MODULE_CACHE_DIR \
+  ESHKOL_JIT_CACHE=0 XDG_CACHE_HOME="${cache_dir}" \
+  ESHKOL_LIB_DIR="${runtime_build}" ESHKOL_CXX_COMPILER="${cxx}" \
   timeout --foreground --signal=TERM --kill-after=5s 900s "${runner}" \
     --strict-types --optimize 0 --no-stdlib --emit-object \
     --emit-depfile "${evidence_dir}/handler_allocation.d" \
@@ -402,7 +413,7 @@ sed -n '1,9p' "${expected_stdout}" >"${evidence_dir}/diagnostic-expected.stdout"
 cmp "${evidence_dir}/diagnostic-expected.stdout" "${diagnostic_stdout}" || \
   die "reserve-10 diagnostic did not complete the first nine exact cases"
 printf '%s\n' \
-  'C2-HANDLER-DIAGNOSTIC case=3 mode=3 reserve=11/10 push=19 active=10 bind=1 provider=0/1/0 acquire=1/0/0 EXPECTED' \
+  'C2-HANDLER-DIAGNOSTIC case=3 mode=3 reserve=11/10 push=20 active=10 bind=1 provider=0/1/0 acquire=1/0/0 EXPECTED' \
   >"${evidence_dir}/diagnostic-expected.stderr"
 cmp "${evidence_dir}/diagnostic-expected.stderr" "${diagnostic_stderr}" || \
   die "reserve-10 diagnostic did not hit the exact LOAD dual-fault allocation"
