@@ -31,7 +31,9 @@ enum kind {
   SYNC,
   WEIGHTED_COUNTS,
   WEIGHTED_SUM,
-  WEIGHTED_VOTE
+  WEIGHTED_VOTE,
+  WEIGHTED_SYNC_COUNTS,
+  WEIGHTED_SYNC_SUM
 };
 enum phase { GRANT = 1, RESULT, COMMIT, ABORT };
 enum { REQUEST_WORDS = 11, REPLY_WORDS = 3 };
@@ -54,6 +56,7 @@ struct call {
   uint32_t root;
   const void *send;
   void *recv;
+  int64_t divisor;
 };
 
 struct exchange {
@@ -265,7 +268,8 @@ static et_dist5_status_t receive_reply(struct exchange *x, enum phase phase) {
 static int valid_local_status(enum kind kind, uint64_t status) {
   return status == ET_DIST5_OK || status == ET_DIST5_ERR_INVALID_ARG ||
          status == ET_DIST5_ERR_NONFINITE || status == ET_DIST5_ERR_ALLOC ||
-         ((kind == WEIGHTED_SUM || kind == WEIGHTED_VOTE) &&
+         ((kind == WEIGHTED_SUM || kind == WEIGHTED_SYNC_SUM ||
+           kind == WEIGHTED_VOTE) &&
           status == ET_DIST5_ERR_IO);
 }
 
@@ -347,7 +351,7 @@ static et_dist5_status_t accumulate(struct exchange *x, const void *data,
     memcpy(x->stage + offset, data, size);
     return ET_DIST5_OK;
   }
-  if (x->call->kind == WEIGHTED_SUM)
+  if (x->call->kind == WEIGHTED_SUM || x->call->kind == WEIGHTED_SYNC_SUM)
     return accumulate_weighted(x, data, rank);
   const et_dist5_op_t op = x->call->op;
   if (x->call->dtype == ET_DIST5_F32) {
@@ -418,6 +422,18 @@ static et_dist5_status_t gather_inputs(struct exchange *x) {
     if (status != ET_DIST5_OK)
       return status;
   }
+  if (x->call->kind == WEIGHTED_SYNC_SUM) {
+    const double divisor = (double)x->call->divisor;
+    for (size_t i = 0; i < x->call->count; ++i) {
+      double sum;
+      memcpy(&sum, x->stage + i * sizeof(sum), sizeof(sum));
+      const float mean = (float)(sum / divisor);
+      if (!isfinite(mean))
+        return ET_DIST5_ERR_NONFINITE;
+      memcpy(x->stage + i * sizeof(mean), &mean, sizeof(mean));
+    }
+    return ET_DIST5_OK;
+  }
   if (x->call->op == ET_DIST5_MEAN) {
     for (size_t offset = 0; offset < x->total; offset += sizeof(float)) {
       float value;
@@ -430,7 +446,7 @@ static et_dist5_status_t gather_inputs(struct exchange *x) {
 }
 
 static et_dist5_status_t compute(struct exchange *x) {
-  if (x->call->kind != WEIGHTED_SUM &&
+  if (x->call->kind != WEIGHTED_SUM && x->call->kind != WEIGHTED_SYNC_SUM &&
       (x->call->op == 0 || x->call->dtype != ET_DIST5_F32))
     return gather_inputs(x);
   fenv_t saved;
@@ -569,15 +585,18 @@ static et_dist5_status_t prepare(struct exchange *x) {
   const struct call *c = x->call;
   if (c->kind == BARRIER || c->kind == WEIGHTED_VOTE)
     return ET_DIST5_OK;
-  if (c->kind == WEIGHTED_COUNTS) {
-    /* The request carries the parameter count and rate bits for agreement.
-     * The only payload here is the local effective count. */
+  if (c->kind == WEIGHTED_COUNTS || c->kind == WEIGHTED_SYNC_COUNTS) {
+    /* WEIGHTED_COUNTS carries parameter_count and rate_bits;
+     * WEIGHTED_SYNC_COUNTS carries count and 0. The only payload here is the
+     * local effective count. */
     x->total = x->input = x->output = sizeof(int64_t);
     return allocate_exchange(x);
   }
-  if (c->kind == WEIGHTED_SUM) {
+  if (c->kind == WEIGHTED_SUM || c->kind == WEIGHTED_SYNC_SUM) {
     /* The public packed binary32 shape has already been checked. */
-    x->total = x->input = x->output = c->count * sizeof(double);
+    x->total = x->input = c->count * sizeof(double);
+    x->output =
+        c->kind == WEIGHTED_SYNC_SUM ? c->count * sizeof(float) : x->total;
     return allocate_exchange(x);
   }
   const int reduce =
@@ -661,8 +680,8 @@ et_dist5_status_t et_dist5_broadcast(et_dist5_comm_t *comm, void *buf,
                                      size_t count, et_dist5_dtype_t dtype,
                                      uint32_t root_rank, uint64_t tag,
                                      int timeout_ms) {
-  const struct call call = {BROADCAST, tag,       count, dtype,
-                            0,         root_rank, buf,   buf};
+  const struct call call = {BROADCAST, tag,       count, dtype, 0,
+                            root_rank, buf,       buf,   0};
   return execute(comm, &call, timeout_ms);
 }
 
@@ -670,8 +689,8 @@ et_dist5_status_t et_dist5_allreduce(et_dist5_comm_t *comm, const void *sendbuf,
                                      void *recvbuf, size_t count,
                                      et_dist5_dtype_t dtype, et_dist5_op_t op,
                                      uint64_t tag, int timeout_ms) {
-  const struct call call = {ALLREDUCE, tag, count,   dtype,
-                            op,        0,   sendbuf, recvbuf};
+  const struct call call = {ALLREDUCE, tag,     count,   dtype, op,
+                            0,         sendbuf, recvbuf, 0};
   return execute(comm, &call, timeout_ms);
 }
 
@@ -679,8 +698,8 @@ et_dist5_status_t et_dist5_allgather(et_dist5_comm_t *comm, const void *sendbuf,
                                      size_t send_count, void *recvbuf,
                                      et_dist5_dtype_t dtype, uint64_t tag,
                                      int timeout_ms) {
-  const struct call call = {ALLGATHER, tag, send_count, dtype,
-                            0,         0,   sendbuf,    recvbuf};
+  const struct call call = {ALLGATHER, tag,     send_count, dtype, 0,
+                            0,         sendbuf, recvbuf,    0};
   return execute(comm, &call, timeout_ms);
 }
 
@@ -690,8 +709,8 @@ et_dist5_status_t et_dist5_reduce_scatter(et_dist5_comm_t *comm,
                                           et_dist5_dtype_t dtype,
                                           et_dist5_op_t op, uint64_t tag,
                                           int timeout_ms) {
-  const struct call call = {REDUCE_SCATTER, tag,    recv_count, dtype, op, 0,
-                            sendbuf,        recvbuf};
+  const struct call call = {REDUCE_SCATTER, tag,     recv_count, dtype, op,
+                            0,              sendbuf, recvbuf,    0};
   return execute(comm, &call, timeout_ms);
 }
 
@@ -699,8 +718,8 @@ et_dist5_status_t et_dist5_sync_gradients_f32(et_dist5_comm_t *comm,
                                               const float *local, float *mean,
                                               size_t count, uint64_t tag,
                                               int timeout_ms) {
-  const struct call call = {SYNC,          tag, count, ET_DIST5_F32,
-                            ET_DIST5_MEAN, 0,   local, mean};
+  const struct call call = {SYNC, tag,   count, ET_DIST5_F32, ET_DIST5_MEAN,
+                            0,    local, mean,  0};
   return execute(comm, &call, timeout_ms);
 }
 
@@ -797,8 +816,9 @@ et_dist5_status_t et_dist5_weighted_sgd_f32(
   }
 
   int64_t total;
-  const struct call counts = {WEIGHTED_COUNTS, tag, parameter_count, ET_DIST5_I64,
-                              ET_DIST5_SUM, rate_bits, &local_count, &total};
+  const struct call counts = {WEIGHTED_COUNTS, tag,          parameter_count,
+                              ET_DIST5_I64,    ET_DIST5_SUM, rate_bits,
+                              &local_count,    &total,       0};
   status = execute_before(comm, &counts, deadline, status);
   if (status != ET_DIST5_OK || total == 0) {
     free(numerators);
@@ -806,8 +826,9 @@ et_dist5_status_t et_dist5_weighted_sgd_f32(
   }
 
   status = form_weighted_numerators(numerators, mean_count, local_mean, local_count);
-  const struct call sum = {WEIGHTED_SUM, tag, mean_count, WEIGHTED_F64,
-                           ET_DIST5_SUM, 0, numerators, numerators};
+  const struct call sum = {WEIGHTED_SUM, tag,        mean_count, WEIGHTED_F64,
+                           ET_DIST5_SUM, 0,          numerators, numerators,
+                           0};
   status = execute_before(comm, &sum, deadline, status);
   if (status == ET_DIST5_OK) {
     float *stage = malloc((mean_count + parameter_count) * sizeof(float));
@@ -825,6 +846,79 @@ et_dist5_status_t et_dist5_weighted_sgd_f32(
     }
     free(stage);
   }
+  free(numerators);
+  return status;
+}
+
+static et_dist5_status_t validate_weighted_sync(
+    int64_t local_count, const float *local_mean, size_t count,
+    const float *global_mean, const int64_t *global_count) {
+  if (count == 0 || count > ET_DIST5_MAX_BUFFER_BYTES / sizeof(float) ||
+      local_count < 0)
+    return ET_DIST5_ERR_INVALID_ARG;
+  const size_t mean_bytes = count * sizeof(float);
+  const size_t count_bytes = sizeof(*global_count);
+  if (invalid_aligned_span(global_mean, mean_bytes, _Alignof(float)) ||
+      invalid_aligned_span(global_count, count_bytes, _Alignof(int64_t)) ||
+      overlaps(global_mean, mean_bytes, global_count, count_bytes))
+    return ET_DIST5_ERR_INVALID_ARG;
+  if (local_count > 0 && local_mean != global_mean &&
+      (invalid_aligned_span(local_mean, mean_bytes, _Alignof(float)) ||
+       overlaps(local_mean, mean_bytes, global_mean, mean_bytes) ||
+       overlaps(local_mean, mean_bytes, global_count, count_bytes)))
+    return ET_DIST5_ERR_INVALID_ARG;
+  if (local_count > 0 && !finite_f32(local_mean, count))
+    return ET_DIST5_ERR_NONFINITE;
+  return ET_DIST5_OK;
+}
+
+et_dist5_status_t et_dist5_weighted_sync_f32(
+    et_dist5_comm_t *comm, int64_t local_count, const float *local_mean,
+    size_t count, float *global_mean, int64_t *global_count, uint64_t tag,
+    int timeout_ms) {
+  if (comm == NULL || timeout_ms <= 0)
+    return ET_DIST5_ERR_INVALID_ARG;
+  if (comm->fatal != ET_DIST5_OK)
+    return comm->fatal;
+  const int64_t now = now_ms();
+  if (now < 0)
+    return ET_DIST5_ERR_IO;
+  const int64_t deadline = now + timeout_ms;
+  et_dist5_status_t status = validate_weighted_sync(
+      local_count, local_mean, count, global_mean, global_count);
+  double *numerators = NULL;
+  if (status == ET_DIST5_OK) {
+    numerators = malloc(count * sizeof(double));
+    if (numerators == NULL)
+      status = ET_DIST5_ERR_ALLOC;
+  }
+
+  int64_t total = 0;
+  const struct call counts = {.kind = WEIGHTED_SYNC_COUNTS,
+                              .tag = tag,
+                              .count = count,
+                              .dtype = ET_DIST5_I64,
+                              .op = ET_DIST5_SUM,
+                              .send = &local_count,
+                              .recv = &total};
+  status = execute_before(comm, &counts, deadline, status);
+  if (status != ET_DIST5_OK || total == 0) {
+    free(numerators);
+    return status == ET_DIST5_OK ? ET_DIST5_ERR_INVALID_ARG : status;
+  }
+
+  status = form_weighted_numerators(numerators, count, local_mean, local_count);
+  const struct call sum = {.kind = WEIGHTED_SYNC_SUM,
+                           .tag = tag,
+                           .count = count,
+                           .dtype = WEIGHTED_F64,
+                           .op = ET_DIST5_SUM,
+                           .send = numerators,
+                           .recv = global_mean,
+                           .divisor = total};
+  status = execute_before(comm, &sum, deadline, status);
+  if (status == ET_DIST5_OK)
+    *global_count = total;
   free(numerators);
   return status;
 }
