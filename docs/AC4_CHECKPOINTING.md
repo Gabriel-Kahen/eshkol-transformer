@@ -235,9 +235,11 @@ Normal (`-O2`), repeat (`-O2`), and ASan/UBSan/LSan (`detect_leaks=1`) runs
 produce byte-identical binary traces and stdout for both `f16` and `bf16`, with
 dropout-free evaluation loss decreasing from `0.0664536565` to `0.0605920864`
 (`f16`) and `0.0565234574` (`bf16`) over six accepted linear-schedule AdamW
-updates. Forward/backward compute, master weights, and O2 state remain serial
-CPU binary32; GPU execution, mixed-precision compute, and TR3 trainer/checkpoint
-wiring are out of scope.
+updates. The `scripts/test-ac4-mp4-o2-replay.sh` measured values above were
+recorded on host CachyOS Clang 22.1.8 (compatibility-only); pinned Ubuntu 22.04
+/ Clang 21.1.8 container replay is pending. Forward/backward compute, master
+weights, and O2 state remain serial CPU binary32; GPU execution,
+mixed-precision compute, and TR3 trainer/checkpoint wiring are out of scope.
 
 ## Measured results
 
