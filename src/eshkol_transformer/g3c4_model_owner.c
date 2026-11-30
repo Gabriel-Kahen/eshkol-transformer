@@ -853,6 +853,10 @@ int64_t et_g3c4_private_model_owner_abort_v1(void *candidate) {
     !defined(ET_G3C4_P2_G2_FIRST_FRAME_PRIVATE)
 #error "C4 P2/G2 committed A2 read requires P2/G2 first-frame ownership"
 #endif
+#if defined(ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE) && \
+    !defined(ET_G3C4_P2_G2_FIRST_FRAME_PRIVATE)
+#error "C4 P2/G2 staged A2 view requires P2/G2 first-frame ownership"
+#endif
 #if defined(ET_G3C4_P2_G2_CALL_I1_LEASE_PRIVATE) && \
     !defined(ET_G3C4_P2_G2_FIRST_FRAME_PRIVATE)
 #error "C4 P2/G2 call I1 lease requires P2/G2 first-frame ownership"
@@ -1183,6 +1187,15 @@ typedef struct et_g3c4_context_internal {
     et_a2_kv_cache_read_borrow *borrow;
     uint32_t used;
   } p2g2_a2_read;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  struct {
+    struct et_g3c4_output_internal *output;
+    et_a2_kv_cache *cache; /* Original installed cache, including while idle. */
+    et_a2_kv_cache_transaction *transaction;
+    et_a2_kv_cache_transaction_view *view;
+    uint32_t used;
+  } p2g2_a2_staged;
 #endif
 } et_g3c4_context_internal;
 
@@ -1872,6 +1885,21 @@ static et_g3c4_context_internal *et_g3c4_admit_context(
     return NULL;
   }
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  {
+    et_g3c4_context_internal *staged_ctx = (et_g3c4_context_internal *)header;
+    if (staged_ctx->p2g2_a2_staged.cache != staged_ctx->cache ||
+        ((staged_ctx->p2g2_a2_staged.transaction != NULL ||
+          staged_ctx->p2g2_a2_staged.view != NULL) &&
+         staged_ctx->budget != 2) ||
+        (staged_ctx->budget == 2 &&
+         staged_ctx->p2g2_a2_staged.transaction !=
+             staged_ctx->token_frame_transaction)) {
+      (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+      return NULL;
+    }
+  }
+#endif
   return (et_g3c4_context_internal *)header;
 #else
   et_g3c4_context_internal *context;
@@ -2324,6 +2352,44 @@ _Static_assert(sizeof(et_g3c4_transport_header_internal) == 32u,
                "G3-C4 transport header must be 32 bytes");
 _Static_assert(offsetof(et_g3c4_context_internal, transport) == 0u,
                "G3-C4 context header must be first");
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+#if defined(ET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE) && \
+    defined(ET_G3C4_MANUAL_FRAME_BEGIN_PRIVATE)
+#define ET_G3C4_STAGED_BASE_BYTES 8704u
+#elif defined(ET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE)
+#define ET_G3C4_STAGED_BASE_BYTES 8696u
+#elif defined(ET_G3C4_MANUAL_FRAME_BEGIN_PRIVATE)
+#define ET_G3C4_STAGED_BASE_BYTES 6504u
+#else
+#define ET_G3C4_STAGED_BASE_BYTES 6496u
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_I1_LEASE_PRIVATE
+_Static_assert(offsetof(et_g3c4_context_internal, p2g2_i1_lease) ==
+                   ET_G3C4_STAGED_BASE_BYTES &&
+               sizeof(((et_g3c4_context_internal *)0)->p2g2_i1_lease) == 32u,
+               "G3-C4 call I1 lease must precede A2 leases and occupy 32 bytes");
+#define ET_G3C4_STAGED_AFTER_I1 (ET_G3C4_STAGED_BASE_BYTES + 32u)
+#else
+#define ET_G3C4_STAGED_AFTER_I1 ET_G3C4_STAGED_BASE_BYTES
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
+_Static_assert(offsetof(et_g3c4_context_internal, p2g2_a2_read) ==
+                   ET_G3C4_STAGED_AFTER_I1 &&
+               sizeof(((et_g3c4_context_internal *)0)->p2g2_a2_read) == 32u,
+               "G3-C4 call A2 read must precede staged A2 and occupy 32 bytes");
+#define ET_G3C4_A2_STAGED_OFFSET (ET_G3C4_STAGED_AFTER_I1 + 32u)
+#else
+#define ET_G3C4_A2_STAGED_OFFSET ET_G3C4_STAGED_AFTER_I1
+#endif
+_Static_assert(offsetof(et_g3c4_context_internal, p2g2_a2_staged) ==
+                   ET_G3C4_A2_STAGED_OFFSET &&
+               sizeof(((et_g3c4_context_internal *)0)->p2g2_a2_staged) == 40u &&
+               sizeof(et_g3c4_context_internal) == ET_G3C4_A2_STAGED_OFFSET + 40u,
+               "G3-C4 call A2 staged must be the exact 40-byte private suffix");
+#undef ET_G3C4_A2_STAGED_OFFSET
+#undef ET_G3C4_STAGED_AFTER_I1
+#undef ET_G3C4_STAGED_BASE_BYTES
+#else
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
 #if defined(ET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE) && \
     defined(ET_G3C4_MANUAL_FRAME_BEGIN_PRIVATE)
@@ -2392,6 +2458,7 @@ _Static_assert(sizeof(et_g3c4_context_internal) == 1520u,
                "G3-C4 generator context must be 1520 bytes");
 #endif
 #endif
+#endif
 _Static_assert(sizeof(et_g3c4_rng_internal) == 64u,
                "G3-C4 RNG record must be 64 bytes");
 #ifdef ET_G3C4_PROMPT_T1_BORROW_PRIVATE
@@ -2450,6 +2517,9 @@ void *et_g3c4_private_context_create_v1(void *candidate) {
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = cache;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = cache;
+#endif
 #ifdef ET_G3C4_GENERATOR_PRIVATE
   et_g3c4_enroll_context(context);
 #else
@@ -2502,6 +2572,9 @@ int64_t et_g3c4_private_context_close_v1(void *candidate) {
     return et_g3c4_error_state.category;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = NULL;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = NULL;
 #endif
   context->owner = NULL;
   ET_G3C4_CONTEXT_STATE(context) = ET_G3C4_CONTEXT_DEAD;
@@ -2820,6 +2893,9 @@ static void *et_g3c4_generator_create(
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = cache;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = cache;
+#endif
   context->generator_kind = 1u;
   context->generator_ready = 1u;
   context->generator_policy[0] = mode;
@@ -2901,6 +2977,13 @@ static int et_g3c4_generator_dead_exact(
          && context->p2g2_a2_read.output == NULL &&
          context->p2g2_a2_read.borrow == NULL && context->p2g2_a2_read.used == 0u
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+         && context->p2g2_a2_staged.output == NULL &&
+         context->p2g2_a2_staged.cache == NULL &&
+         context->p2g2_a2_staged.transaction == NULL &&
+         context->p2g2_a2_staged.view == NULL &&
+         context->p2g2_a2_staged.used == 0u
+#endif
 #ifdef ET_G3C4_PREFILL3_PRIVATE
          && et_g3c4_prefill_binding_valid(context) &&
          context->prefill_binding_ready == 0u
@@ -2958,6 +3041,9 @@ int64_t et_g3c4_private_generator_close_v1(void *candidate) {
     return et_g3c4_error_state.category;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = NULL;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = NULL;
 #endif
   memset(context->generator_policy, 0, sizeof(context->generator_policy));
   memset(context->generator_rng_words, 0,
@@ -3047,6 +3133,12 @@ static et_g3c4_context_internal *et_g3c4_admit_idle_call(
       || context->p2g2_a2_read.output != NULL ||
       context->p2g2_a2_read.borrow != NULL || context->p2g2_a2_read.used != 0u
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+      || context->p2g2_a2_staged.output != NULL ||
+      context->p2g2_a2_staged.transaction != NULL ||
+      context->p2g2_a2_staged.view != NULL ||
+      context->p2g2_a2_staged.used != 0u
+#endif
 #ifdef ET_G3C4_TOKEN_FRAME_PRIVATE
       || !et_g3c4_token_frame_idle(context)
 #endif
@@ -3117,6 +3209,41 @@ static int64_t et_g3c4_p2g2_a2_read_transition_preflight(
     return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
   if (et_g3c4_cache_idle_preflight(context) != 0)
     return et_g3c4_error_state.category;
+  return et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+}
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+/* A staged-view lease belongs to the READY transaction of this exact call.
+ * A2 must report its genuine held-lease error before any mutation. */
+static int64_t et_g3c4_p2g2_a2_staged_transition_preflight(
+    et_g3c4_context_internal *context) {
+  if (context->p2g2_a2_staged.cache != context->cache)
+    return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+  if ((context->p2g2_a2_staged.view != NULL ||
+       context->p2g2_a2_staged.transaction != NULL) &&
+      context->budget != 2)
+    return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+  if (context->budget == 2 &&
+      context->p2g2_a2_staged.transaction != context->token_frame_transaction)
+    return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+  if (context->p2g2_a2_staged.view == NULL) return 0;
+  if (context->call_kind != 2 || context->generator_policy[4] != 2 ||
+      context->token_frame_state != ET_G3C4_TOKEN_FRAME_READY ||
+      context->p2g2_a2_staged.transaction == NULL)
+    return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+  et_g3c4_output_internal *pending = NULL;
+  if (et_g3c4_pending_output_lookup(context, &pending) != 0)
+    return et_g3c4_error_state.category;
+  if (pending == NULL || context->p2g2_a2_staged.output != pending)
+    return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+  et_a2_kv_cache_transaction_view *probe = NULL;
+  et_kernel_error error;
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_transaction_view_begin_v1(
+              context->p2g2_a2_staged.transaction, 0u, &probe, &error),
+          &error) != 0)
+    return et_g3c4_error_state.category;
+  if (et_a2_kv_cache_transaction_view_end_v1(&probe, &error) != 0) abort();
   return et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
 }
 #endif
@@ -3245,6 +3372,11 @@ void *et_g3c4_private_output_reserve_v1(
       context->p2g2_a2_read.output == NULL)
     context->p2g2_a2_read.output = output;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (ET_G3C4_P2_G2_TUPLE(prompt_length, context->budget) &&
+      context->p2g2_a2_staged.output == NULL)
+    context->p2g2_a2_staged.output = output;
+#endif
   return output;
 }
 
@@ -3302,6 +3434,80 @@ et_g3c4_p2g2_a2_read_end(void *context_candidate, void *output_candidate) {
   et_kernel_error error;
   if (et_a2_kv_cache_read_borrow_end_v1(
           &context->p2g2_a2_read.borrow, &error) != 0)
+    abort();
+  return 0;
+}
+#endif
+
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+static et_g3c4_context_internal *et_g3c4_p2g2_a2_staged_admit(
+    void *context_candidate, void *output_candidate) {
+  et_g3c4_context_internal *context =
+      et_g3c4_admit_active_call(context_candidate);
+  if (context == NULL) return NULL;
+  if (context->call_kind != 2 || context->budget != 2 ||
+      context->generator_policy[4] != 2 ||
+      context->token_frame_state != ET_G3C4_TOKEN_FRAME_READY ||
+      context->token_frame_transaction == NULL ||
+#ifdef ET_G3C4_P2_G2_SECOND_FRAME_PRIVATE
+      (context->p2g2_second_frame == 0u ? context->token_frame_position != 2
+                                        : context->token_frame_position != 3)
+#else
+      context->token_frame_position != 2
+#endif
+      ) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+    return NULL;
+  }
+  if (context->p2g2_a2_staged.transaction == NULL ||
+      context->p2g2_a2_staged.transaction !=
+          context->token_frame_transaction) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+    return NULL;
+  }
+  et_g3c4_output_internal *output = et_g3c4_admit_output(output_candidate, 0);
+  if (output == NULL) return NULL;
+  et_g3c4_output_internal *pending = NULL;
+  if (et_g3c4_pending_output_lookup(context, &pending) != 0) return NULL;
+  if (pending != output || context->p2g2_a2_staged.output != output ||
+      !ET_G3C4_P2_G2_TUPLE(output->prompt_length, output->generated_length) ||
+      output->numeric_ready != 0u) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+    return NULL;
+  }
+  return context;
+}
+
+static inline __attribute__((unused)) int64_t
+et_g3c4_p2g2_a2_staged_begin(void *context_candidate, void *output_candidate) {
+  et_g3c4_error_reset_internal();
+  et_g3c4_context_internal *context =
+      et_g3c4_p2g2_a2_staged_admit(context_candidate, output_candidate);
+  if (context == NULL) return et_g3c4_error_state.category;
+  if (context->p2g2_a2_staged.used != 0u ||
+      context->p2g2_a2_staged.view != NULL)
+    return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+  et_kernel_error error;
+  if (et_g3c4_capture_kernel(et_a2_kv_cache_transaction_view_begin_v1(
+          context->p2g2_a2_staged.transaction, 0u,
+          &context->p2g2_a2_staged.view, &error), &error) != 0)
+    return et_g3c4_error_state.category;
+  context->p2g2_a2_staged.used = 1u;
+  return 0;
+}
+
+static inline __attribute__((unused)) int64_t
+et_g3c4_p2g2_a2_staged_end(void *context_candidate, void *output_candidate) {
+  et_g3c4_error_reset_internal();
+  et_g3c4_context_internal *context =
+      et_g3c4_p2g2_a2_staged_admit(context_candidate, output_candidate);
+  if (context == NULL) return et_g3c4_error_state.category;
+  if (context->p2g2_a2_staged.used != 1u ||
+      context->p2g2_a2_staged.view == NULL)
+    return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+  et_kernel_error error;
+  if (et_a2_kv_cache_transaction_view_end_v1(
+          &context->p2g2_a2_staged.view, &error) != 0)
     abort();
   return 0;
 }
@@ -3414,6 +3620,23 @@ int64_t et_g3c4_private_output_release_v1(void *candidate) {
     break;
   }
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  /* Recognize the original reservation before using its mutable parent or
+   * tuple. A replacement may be discarded but cannot inherit this lease. */
+  for (et_g3c4_transport_header_internal *entry = et_g3c4_transport_registry;
+       entry != NULL; entry = entry->registry_next) {
+    if (entry->kind != ET_G3C4_CONTEXT_KIND) continue;
+    et_g3c4_context_internal *owner = (et_g3c4_context_internal *)entry;
+    if (owner->p2g2_a2_staged.output != output) continue;
+    if ((output->transport.state == 0u && output->parent_ctx != owner) ||
+        (owner->p2g2_a2_staged.view != NULL &&
+         (owner->budget != 2 || output->transport.state != 0u)))
+      return et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+    if (owner->p2g2_a2_staged.view != NULL)
+      return et_g3c4_p2g2_a2_staged_transition_preflight(owner);
+    break;
+  }
+#endif
   if (output->transport.state == ET_G3C4_CONTEXT_DEAD) return 0;
 #ifdef ET_G3C4_P2_G1_PUBLICATION_PRIVATE
   if (output->transport.state == ET_G3C4_OUTPUT_PUBLISHED) {
@@ -3454,6 +3677,15 @@ int64_t et_g3c4_private_output_release_v1(void *candidate) {
   if (context == NULL ||
       et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  {
+    et_g3c4_context_internal *staged_ctx =
+        et_g3c4_admit_context(output->parent_ctx);
+    if (staged_ctx == NULL ||
+        et_g3c4_p2g2_a2_staged_transition_preflight(staged_ctx) != 0)
+      return et_g3c4_error_state.category;
+  }
 #endif
 #ifdef ET_G3C4_P2_G1_PUBLICATION_PRIVATE
   if (output->parent_ctx != NULL &&
@@ -4083,6 +4315,10 @@ static int et_g3c4_prefill2_reject_owned_aliases(
 
 static void et_g3c4_token_frame_reset(
     et_g3c4_context_internal *context) {
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (context->p2g2_a2_staged.view != NULL) abort();
+  context->p2g2_a2_staged.transaction = NULL;
+#endif
   context->token_frame_transaction = NULL;
   context->token_frame_state = ET_G3C4_TOKEN_FRAME_IDLE;
   context->token_frame_candidate = 0;
@@ -4242,6 +4478,10 @@ int64_t et_g3c4_private_token_frame_stage_v1(
   }
   context = et_g3c4_admit_active_call(candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   if (context->call_kind != 2 ||
       (context->budget != 1 &&
        !ET_G3C4_P2_G2_TUPLE(2, context->budget)) ||
@@ -4337,6 +4577,10 @@ int64_t et_g3c4_private_token_frame_abort_v1(void *candidate) {
   et_g3c4_error_reset_internal();
   context = et_g3c4_admit_active_call(candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   if (context->call_kind != 2)
     return et_g3c4_fail(
         ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
@@ -4455,6 +4699,10 @@ int64_t et_g3c4_private_token_forward_v1(
   }
   context = et_g3c4_admit_active_call(candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   if (context->call_kind != 2 ||
       (context->budget != 1 &&
        !ET_G3C4_P2_G2_TUPLE(2, context->budget)) ||
@@ -5038,6 +5286,10 @@ int64_t et_g3c4_private_prefill3_v1(
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     goto fail;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    goto fail;
+#endif
   old_cache = context->cache;
   if (et_g3c4_capture_kernel(
           et_a2_kv_cache_destroy_v1(&old_cache, &error), &error) != 0)
@@ -5046,6 +5298,9 @@ int64_t et_g3c4_private_prefill3_v1(
   context->cache = candidate_cache;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = candidate_cache;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = candidate_cache;
 #endif
   candidate_cache = NULL;
   memcpy(context->prefill_binding_identities, binding_identities,
@@ -5385,6 +5640,10 @@ int64_t et_g3c4_private_prefill1_v1(
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     goto fail;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    goto fail;
+#endif
   old_cache = context->cache;
   if (et_g3c4_capture_kernel(
           et_a2_kv_cache_destroy_v1(&old_cache, &error), &error) != 0)
@@ -5393,6 +5652,9 @@ int64_t et_g3c4_private_prefill1_v1(
   context->cache = candidate_cache;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = candidate_cache;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = candidate_cache;
 #endif
   candidate_cache = NULL;
   memcpy(context->prefill_binding_identities, binding_identities,
@@ -5519,6 +5781,10 @@ static int64_t et_g3c4_prefill2_impl(
         ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
     return et_g3c4_error_state.category;
   }
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   if (!((context->call_kind == 0 && context->budget == 0) ||
         (context->call_kind == 2 &&
          (context->budget == 0 || context->budget == 1 ||
@@ -5764,6 +6030,10 @@ static int64_t et_g3c4_prefill2_impl(
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     goto fail;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    goto fail;
+#endif
   if (et_g3c4_capture_kernel(
           et_a2_kv_cache_transaction_commit_v1(&transaction, &error),
           &error) != 0)
@@ -5776,6 +6046,10 @@ static int64_t et_g3c4_prefill2_impl(
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     goto fail;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    goto fail;
+#endif
   old_cache = context->cache;
   if (et_g3c4_capture_kernel(
           et_a2_kv_cache_destroy_v1(&old_cache, &error), &error) != 0)
@@ -5784,6 +6058,9 @@ static int64_t et_g3c4_prefill2_impl(
   context->cache = candidate_cache;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = candidate_cache;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = candidate_cache;
 #endif
   candidate_cache = NULL;
   memcpy(context->prefill_binding_identities, binding_identities,
@@ -5971,6 +6248,10 @@ int64_t et_g3c4_private_prompt_prefill_v1(
   et_g3c4_error_reset_internal();
   context = et_g3c4_admit_active_call(context_candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   input = et_g3c4_admit_input(input_candidate, 0);
   if (input == NULL) return et_g3c4_error_state.category;
   if (input->tensor == NULL || (input->length != 1 && input->length != 2))
@@ -6143,6 +6424,10 @@ int64_t et_g3c4_private_token_frame_begin_last_v1(
   }
   context = et_g3c4_admit_active_call(candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   if (context->call_kind != 2 ||
       (context->budget != 1 &&
        !ET_G3C4_P2_G2_TUPLE(2, context->budget)) ||
@@ -6292,6 +6577,10 @@ int64_t et_g3c4_private_token_frame_begin_last_v1(
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   append_counts = et_g3c4_view(
       &append_count, sizeof(append_count), "i64", 1u, append_shape);
   if (et_g3c4_capture_kernel(
@@ -6301,6 +6590,10 @@ int64_t et_g3c4_private_token_frame_begin_last_v1(
     return et_g3c4_error_state.category;
 
   context->token_frame_transaction = transaction;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (ET_G3C4_P2_G2_TUPLE(2, context->budget))
+    context->p2g2_a2_staged.transaction = transaction;
+#endif
   context->token_frame_state = ET_G3C4_TOKEN_FRAME_SAMPLED;
   context->token_frame_candidate = token_candidate;
   memcpy(context->token_frame_successor, successor_candidate,
@@ -7310,6 +7603,10 @@ int64_t et_g3c4_private_p2g2_first_frame_carrier_v1(
   et_g3c4_error_reset_internal();
   context = et_g3c4_admit_active_call(context_candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   input = et_g3c4_admit_input(input_candidate, 0);
   if (input == NULL) return et_g3c4_error_state.category;
   if (et_g3c4_pending_output_lookup(context, &pending) != 0)
@@ -7429,6 +7726,10 @@ static int et_g3c4_p2g2_second_output_clean(
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   if (et_g3c4_capture_i64(et_m3_private_i64_unborrowed_v1(
           output->ids, &error), &error) != 0 ||
       et_g3c4_capture_i64(et_i64_tensor_borrow_begin_v1(
@@ -7503,6 +7804,10 @@ int64_t et_g3c4_private_p2g2_second_frame_carrier_v1(
   et_g3c4_error_reset_internal();
   context = et_g3c4_admit_active_call(context_candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   output = et_g3c4_admit_output(output_candidate, 0);
   if (output == NULL) return et_g3c4_error_state.category;
   if (et_g3c4_p2g2_second_frame_preflight(context) != 0)
@@ -7798,6 +8103,10 @@ int64_t et_g3c4_private_p2g2_prefix_commit_v1(
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
   selected = context->token_frame_candidate;
   /* First-token EOS needs the later terminal publication contract. */
   if (selected == context->generator_policy[5])
@@ -7880,6 +8189,10 @@ int64_t et_g3c4_private_p2g2_prefix_commit_v1(
 
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
 #endif
   /* All fallible work is above this point. The A2 commit must succeed on
@@ -8311,12 +8624,19 @@ int64_t et_g3c4_private_frame_commit_v1(void *candidate) {
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   old_cache = context->p2g2_a2_read.cache;
 #else
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  old_cache = context->p2g2_a2_staged.cache;
+#else
   old_cache = context->cache;
+#endif
 #endif
   if (et_a2_kv_cache_destroy_v1(&old_cache, &error) != 0) abort();
   context->cache = frame->a2_candidate;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   context->p2g2_a2_read.cache = frame->a2_candidate;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  context->p2g2_a2_staged.cache = frame->a2_candidate;
 #endif
   frame->a2_candidate = NULL;
   if (frame->frame_kind == 1) {
@@ -8432,6 +8752,10 @@ int64_t et_g3c4_private_call_prepare_end_v1(void *candidate) {
   et_g3c4_error_reset_internal();
   context = et_g3c4_admit_active_call(candidate);
   if (context == NULL) return et_g3c4_error_state.category;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
 #ifdef ET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE
   if (context->p2g2_prefix_committed != 0u)
     return et_g3c4_fail(
@@ -8511,6 +8835,12 @@ static int64_t et_g3c4_active_call_drain(
   context->p2g2_a2_read.output = NULL;
   context->p2g2_a2_read.used = 0u;
 #endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (context->p2g2_a2_staged.view != NULL) abort();
+  context->p2g2_a2_staged.output = NULL;
+  context->p2g2_a2_staged.transaction = NULL;
+  context->p2g2_a2_staged.used = 0u;
+#endif
   et_g3c4_model_pins_end_internal(&context->pins);
   context->owner->active = NULL;
   context->call_kind = 0;
@@ -8533,6 +8863,10 @@ int64_t et_g3c4_private_call_finish_v1(void *candidate) {
   if (context == NULL) return et_g3c4_error_state.category;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
 #endif
 #ifdef ET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE
@@ -8596,6 +8930,10 @@ int64_t et_g3c4_private_call_abort_v1(void *candidate) {
   if (context == NULL) return et_g3c4_error_state.category;
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
 #endif
 #ifdef ET_G3C4_P2_G1_PUBLICATION_PRIVATE
@@ -8911,6 +9249,10 @@ int64_t et_g3c4_private_p2g2_terminal_commit_v1(
 #endif
 #ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
+    return et_g3c4_error_state.category;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
     return et_g3c4_error_state.category;
 #endif
   /* The validated I1 copy and A2 commit are the no-failure terminal tail. */

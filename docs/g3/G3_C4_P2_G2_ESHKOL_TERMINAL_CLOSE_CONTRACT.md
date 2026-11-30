@@ -162,6 +162,58 @@ READY transaction views belong to a separate phase and type. This scope
 rejects READY and adds no Eshkol binding or external symbol. Call-bound
 staged-view release and Eshkol composition remain separate gates.
 
+### Native call-bound A2 staged-view prerequisite
+
+The optional `ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE` aggregate (requiring
+`ET_G3C4_P2_G2_FIRST_FRAME_PRIVATE`) adds an explicitly sized 40-byte
+`p2g2_a2_staged` suffix (`output`, `cache`, `transaction`, `view`, `used`)
+with `_Static_assert` layout verification across all 16 combinations of
+`PREFIX_COMMIT`, `MANUAL_FRAME_BEGIN`, `CALL_I1_LEASE`, and `CALL_A2_READ`,
+zero macro-off preprocessing drift, and zero new external symbols.
+
+The aggregate records the installed cache at native construction, updates it
+only on legitimate native prefill or manual frame publication, and clears it
+on context/generator close. Reservation binds the first sole P2/G2 pending
+output to the call; replacement outputs cannot inherit this authority.
+Budget-two `token_frame_begin_last` binds the exact staged A2 transaction
+pointer, and `token_frame_reset` clears it while failing closed if a staged
+view remains live. Context admission rejects substituted cache or budget-two
+transaction identities before any provider operation.
+
+Source-private `et_g3c4_p2g2_a2_staged_begin` and `et_g3c4_p2g2_a2_staged_end`
+admit only an active budget-two call in `ET_G3C4_TOKEN_FRAME_READY` (position
+2 first frame or position 3 second frame) with matching original pending
+output, cache, and staged transaction. Begin retains the actual typed
+`et_a2_kv_cache_transaction_view` from `et_a2_kv_cache_transaction_view_begin_v1`
+for layer 0. A failed begin (non-READY phase, wrong identity, outside active
+view, or A2 allocation cut) leaves `view == NULL` and `used == 0`, keeping
+the slot retryable. A successful begin is one-use for that call; call drain
+clears `output`, `transaction`, and `used` and aborts if `view != NULL`.
+
+The staged-view transition guard precedes prefill, sampling, staging, token
+forward, frame abort, first/second carrier bridges, prefix and terminal
+commit (including post-view recheck before the no-failure tail), prepare-end,
+finish, pending output release (with registry lookup independent of mutable
+tuple/parent fields), and call abort. While held, a genuine staged view
+returns A2's `ET_KERNEL_ERROR_INVALID_ARGUMENT` /
+`ET_KERNEL_CODE_PROVIDER_REJECTED` before mutation; tampered cache,
+transaction, output, or parent edges return `ET_G3C4_INVALID_STATE` /
+`ET_G3C4_CODE_IDENTITY`.
+
+Run the focused gate with
+`G3C4_CALL_A2_STAGED_WITNESS=1 CC=clang bash tests/g3c4/test-p2-g2-call-i1-lease.sh EVIDENCE_DIRECTORY`.
+Verified on host Clang 22.1.8 (normal, repeat, and ASan/UBSan/LSan with
+`detect_leaks=1:halt_on_error=1`): standalone staged-A2 `checks=1735`,
+combined I1 + committed-A2 + staged-A2 + P2/G1 publication `checks=1829`,
+16-way `_Static_assert` layout matrix, off/on symbol parity, isolated `#error`,
+macro-off preprocessing (`check-g3c4-p2g2-terminal.py`,
+`check-g3c4-p2g2-terminal-ids-clone.py`), A2-read (`checks=657`/`690`) and
+I1 (`checks=209`/`310`) regressions, all 46 structural checkers, and 20
+compiled semantic mutants. Pinned `eshkol-checked-promotion-llvm21:20260922`
+(`clang-21`) execution remains pending a rerun once host `/run/user/1000`
+tmpfs inode exhaustion (`819364/819365`) is cleared. Eshkol composition of
+the private P2/G2 terminal close coordinator remains the next gate.
+
 ## Constructor retirement prerequisite
 
 The source-private retirement scope preflights an exact current constructor

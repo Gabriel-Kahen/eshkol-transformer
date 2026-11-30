@@ -8,7 +8,10 @@ build="$(mktemp -d "$evidence/build.XXXXXX")"
 trap 'status=$?; if (( status == 0 )); then rm -rf -- "$build"; else
   printf "P2/G2 call I1 failure retained in %s\n" "$build" >&2; fi' EXIT
 a2_witness="${G3C4_CALL_A2_READ_WITNESS:-0}"
+a2_staged_witness="${G3C4_CALL_A2_STAGED_WITNESS:-0}"
 [[ "$a2_witness" == 0 || "$a2_witness" == 1 ]] || exit 2
+[[ "$a2_staged_witness" == 0 || "$a2_staged_witness" == 1 ]] || exit 2
+(( a2_witness + a2_staged_witness <= 1 )) || exit 2
 cc="${CC:-cc}"
 "$cc" --version >"$evidence/compiler.txt"
 cd "$ROOT"
@@ -32,6 +35,9 @@ prerequisite='C4 P2/G2 call I1 lease requires P2/G2 first-frame ownership'
 if [[ "$a2_witness" == 1 ]]; then
   feature=-DET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
   prerequisite='C4 P2/G2 committed A2 read requires P2/G2 first-frame ownership'
+elif [[ "$a2_staged_witness" == 1 ]]; then
+  feature=-DET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  prerequisite='C4 P2/G2 staged A2 view requires P2/G2 first-frame ownership'
 fi
 owner=src/eshkol_transformer/g3c4_model_owner.c
 for mode in off on; do
@@ -93,6 +99,32 @@ if [[ "$a2_witness" == 1 ]]; then
   run_fixture a2-i1 tests/g3c4/test_p2_g2_call_a2_read.c \
     '^G3-C4 P2/G2 call A2 committed read PASS: checks=[1-9][0-9]*$' \
     "${terminal_flags[@]}" -DET_G3C4_P2_G2_CALL_I1_LEASE_PRIVATE \
+    -DET_G3C4_P2_G1_PUBLICATION_PRIVATE
+elif [[ "$a2_staged_witness" == 1 ]]; then
+  for pfx in 0 1; do
+    for man in 0 1; do
+      for i1 in 0 1; do
+        for rd in 0 1; do
+          combo=("${owner_flags[@]}" "$feature")
+          (( pfx )) && combo+=(-DET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE)
+          (( man )) && combo+=(-DET_G3C4_LOGITS_RESERVATION_PRIVATE -DET_G3C4_MANUAL_FRAME_BEGIN_PRIVATE)
+          (( i1 )) && combo+=(-DET_G3C4_P2_G2_CALL_I1_LEASE_PRIVATE)
+          (( rd )) && combo+=(-DET_G3C4_P2_G2_CALL_A2_READ_PRIVATE)
+          "$cc" "${flags[@]}" "${combo[@]}" -fsyntax-only "$owner" \
+            >"$evidence/layout-${pfx}${man}${i1}${rd}.stdout" \
+            2>"$evidence/layout-${pfx}${man}${i1}${rd}.stderr"
+          test ! -s "$evidence/layout-${pfx}${man}${i1}${rd}.stderr"
+        done
+      done
+    done
+  done
+  run_fixture a2-staged tests/g3c4/test_p2_g2_call_a2_staged.c \
+    '^G3-C4 P2/G2 call A2 staged view PASS: checks=[1-9][0-9]*$' \
+    "${terminal_flags[@]}"
+  run_fixture a2-staged-combined tests/g3c4/test_p2_g2_call_a2_staged.c \
+    '^G3-C4 P2/G2 call A2 staged view PASS: checks=[1-9][0-9]*$' \
+    "${terminal_flags[@]}" -DET_G3C4_P2_G2_CALL_I1_LEASE_PRIVATE \
+    -DET_G3C4_P2_G2_CALL_A2_READ_PRIVATE \
     -DET_G3C4_P2_G1_PUBLICATION_PRIVATE
 else
   run_fixture lease tests/g3c4/test_p2_g2_call_i1_lease.c \
