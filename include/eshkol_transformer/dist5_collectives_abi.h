@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define ET_DIST5_ABI_MAJOR 1u
-#define ET_DIST5_ABI_MINOR 1u
+#define ET_DIST5_ABI_MINOR 2u
 #define ET_DIST5_MAX_WORLD_SIZE 64u
 #define ET_DIST5_MAX_BUFFER_BYTES (64u * 1024u * 1024u)
 
@@ -110,6 +110,32 @@ et_dist5_status_t et_dist5_weighted_sgd_f32(
     et_dist5_comm_t *comm, int64_t local_count, const float *local_mean,
     size_t parameter_count, float learning_rate, float *parameters,
     float *global_mean, int64_t *global_count, uint64_t tag, int timeout_ms);
+
+/*
+ * ABI 1.2. Count-weighted masked-token synchronization without forcing an
+ * optimizer update. Each nonempty rank supplies local_count effective tokens
+ * or integer units of sample weight and count finite binary32 local means
+ * (for example, packed objective at index 0 followed by parameter gradients).
+ * For local_count == 0, local_mean is ignored and may be NULL. The global
+ * count must be positive and fit int64_t.
+ *
+ * Ranks accumulate binary64 numerators double(local_count) * double(local_mean)
+ * in ascending rank order under the default floating-point environment, divide
+ * once by double(global_count), and round once to binary32. On success, writes
+ * the synchronized binary32 means to global_mean and the exact count to
+ * global_count. global_mean and global_count must be naturally aligned and
+ * disjoint. local_mean may exactly alias global_mean, or must be naturally
+ * aligned and disjoint from both writable spans when local_count > 0. count is
+ * positive and subject to the buffer byte cap.
+ *
+ * All phases share one timeout. Recoverable validation, count, or numeric
+ * rejection leaves caller outputs untouched and permits communicator reuse.
+ * Kind, tag, or element-count mismatch is fatal to the communicator.
+ */
+et_dist5_status_t et_dist5_weighted_sync_f32(
+    et_dist5_comm_t *comm, int64_t local_count, const float *local_mean,
+    size_t count, float *global_mean, int64_t *global_count, uint64_t tag,
+    int timeout_ms);
 
 #ifdef __cplusplus
 }

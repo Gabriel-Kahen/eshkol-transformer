@@ -1,17 +1,18 @@
 # DIST5 data-parallel collectives
 
-DIST5 ABI 1.1 is a synchronous C11 collective library. Build it with
+DIST5 ABI 1.2 is a synchronous C11 collective library. Build it with
 `bash scripts/build-dist5.sh` and link `build/dist5/libeshkol_dist5.a` with
 `-lm`. The public header is `include/eshkol_transformer/dist5_collectives_abi.h`
 and supports C++17 linkage.
 
-The original ABI 1.0 declarations, symbols, constructor request, and
-collective frames are supported by the ABI 1.1 library. The constructor
+The original ABI 1.0 and ABI 1.1 declarations, symbols, constructor requests,
+and collective frames are supported by the ABI 1.2 library. The constructor
 checks the requested version against its local library. It does not
 negotiate a version with peers. Every participant in a weighted call needs
-the 1.1 entry point. If a participant instead issues a 1.0 collective at
-that sequence, both sides get a fatal kind mismatch. If a participant fails
-to enter the exchange, the participating ranks can time out.
+the matching entry point (`1.1` for `et_dist5_weighted_sgd_f32`, `1.2` for
+`et_dist5_weighted_sync_f32`). If a participant instead issues a different
+collective kind at that sequence, both sides get a fatal kind mismatch. If a
+participant fails to enter the exchange, the participating ranks can time out.
 
 ## Communicator and collectives
 
@@ -38,6 +39,7 @@ The operation tables below use `W` for the world size and `r` for the local rank
 | `et_dist5_reduce_scatter` | Each rank supplies `W * recv_count` elements. After reduction, rank `r` receives slice `[r * recv_count, (r + 1) * recv_count)`. Input and output must be disjoint. |
 | `et_dist5_sync_gradients_f32` | Each rank supplies `count` gradients and receives the equal-rank mean. Exact in-place input and output are supported. Apply optimizer updates only after success. |
 | `et_dist5_weighted_sgd_f32` | Each rank supplies its effective count and packed objective and gradient means. The call stages the count-weighted global objective, gradient, and plain SGD update. |
+| `et_dist5_weighted_sync_f32` | Each rank supplies its effective count and `count` local means (for example, packed objective and gradients). Outputs the count-weighted global binary32 means and exact `global_count` without applying an optimizer update. |
 
 Reductions seed the accumulator with rank 0's operand, then combine ranks
 `1..W-1` in order, regardless of arrival time. Binary32 SUM and MEAN round
@@ -90,6 +92,38 @@ step supports plain SGD with CPU binary32 arrays. Optimizer state,
 checkpointing, canonical TR3 dispatch, and device buffers are outside its
 contract.
 
+## Count-weighted masked-token sync (ABI 1.2)
+
+The ABI 1.2 `et_dist5_weighted_sync_f32` entry point separates count-weighted
+masked-token reduction from optimizer execution so callers can feed synchronized
+gradients into I2 gradient plans and O2 AdamW (or any other optimizer). Each
+active rank supplies a nonnegative `int64_t` `local_count` and `count`
+contiguous, naturally aligned native binary32 means (`count > 0` and
+`count * sizeof(float) <= 64 MiB`). Callers may pack the scalar objective at
+index `0` followed by active parameter gradients, or synchronize gradients
+alone. A zero-count rank (`local_count == 0`) contributes zeros, ignores
+`local_mean` (which may be `NULL`), and still receives `global_mean` and
+`global_count`.
+
+`global_mean` and `global_count` must be naturally aligned and disjoint. Exact
+in-place `local_mean == global_mean` is supported; otherwise, when
+`local_count > 0`, `local_mean` must be naturally aligned, disjoint from both
+writable spans, and finite at every element. All ranks must agree on `tag` and
+`count` (mismatches are fatal to the communicator).
+
+Phase 1 sums nonnegative local counts `N = sum(n_r)` with checked I64
+arithmetic; a zero total or overflow rejects the call with
+`ET_DIST5_ERR_INVALID_ARG`. Phase 2 forms binary64 numerators
+`double(n_r) * double(local_mean_r)` under the default floating-point
+environment, accumulates them on rank 0 in ascending rank order, divides each
+sum once by `double(N)`, checks finiteness, and rounds once to binary32 before
+broadcasting the `count` binary32 means to every rank. Each rank restores its
+incoming floating-point environment. `global_mean` and `global_count` are
+written only after `COMMIT` succeeds; any recoverable validation, count, or
+numeric rejection leaves caller outputs and downstream O2 optimizer state
+untouched and keeps the communicator reusable. Both phases share one monotonic
+timeout deadline.
+
 ## Wire format and failures
 
 Frame words are consecutive host-order `uint64_t` values with no struct padding.
@@ -101,14 +135,17 @@ each call that enters the protocol.
    sequence, sender rank, world size, kind, tag, count, dtype, op, broadcast
    root, and local status. ABI 1.0 kind values 1 through 6 denote barrier,
    broadcast, allreduce, allgather, reduce-scatter, and gradient sync. ABI 1.1
-   adds count, weighted-sum, and update-vote phases as kinds 7 through 9.
-   The count phase uses the count and root fields for parameter size and
-   learning-rate bits, and sends one I64 effective count per rank. The
-   weighted-sum phase carries `P + 1` packed little-endian binary64
-   numerators and returns their binary64 sums. Its dtype word is 3, a
-   private wire value. The vote has no payload. The unused fields are zero.
-   Gradient sync and the weighted step report local finiteness before
-   sending their operands.
+   adds count, weighted-sum, and update-vote phases as kinds 7 through 9. ABI
+   1.2 adds weighted-sync count and sum-mean phases as kinds 10 and 11. The
+   ABI 1.1 count phase uses the count and root fields for parameter size and
+   learning-rate bits, and sends one I64 effective count per rank. The ABI 1.2
+   count phase uses `count` for the element count, sets `root` to zero, and
+   sends one I64 effective count per rank. The weighted-sum phases carry packed
+   little-endian binary64 numerators using dtype word 3 (a private wire value);
+   ABI 1.1 returns binary64 sums while ABI 1.2 divides once by `double(N)` on
+   rank 0 and returns `count` packed binary32 means. The ABI 1.1 vote has no
+   payload. The unused fields are zero. Gradient sync and the weighted
+   operations report local finiteness before sending their operands.
 2. After matching requests, rank 0 sends each contributing worker a GRANT.
    That worker sends the exact number of bytes agreed in preflight. Rank 0
    consumes inputs in ascending rank order and stages the result.
@@ -157,7 +194,9 @@ Weighted SGD's private numerator array occupies up to 128 MiB. During
 that exchange rank 0 can allocate two additional double-sized buffers
 and each worker one, for up to 384 MiB on rank 0 and 256 MiB per worker.
 Afterward each rank stages up to 128 MiB for the binary32 mean and SGD
-update while it holds the numerator array. Remote hosts, heterogeneous
+update while it holds the numerator array. Weighted sync (`et_dist5_weighted_sync_f32`)
+holds up to 384 MiB on rank 0 and 192 MiB per worker (its 128 MiB numerator
+buffer plus a 64 MiB binary32 result buffer). Remote hosts, heterogeneous
 peers, concurrent collectives on one communicator, RDMA, NCCL/RCCL, and GPU buffers are outside
 this implementation. Throughput and scale beyond the smoke workloads have
 not been measured.
@@ -205,3 +244,22 @@ range regressions preserve `FLT_MAX` under unequal counts and
 allreduce rejects the private dtype. The standalone
 collective and equal-rank MOD5 gates remain available. Hosted validation and
 TR3 integration for the ABI 1.1 step are pending.
+
+`bash scripts/test-dist5-weighted-o2.sh` builds ABI 1.2 and runs the 2-rank
+MOD5 GQA -> I2 gradient plan -> O2 AdamW parity witness in optimized C11 and
+ASan/UBSan/LSan (`detect_leaks=1`) builds. Across four masked-token updates
+(with global L2 clipping, linear warmup/decay, decoupled weight decay, unequal
+token counts, and rank-0 / rank-1 zero-count handoffs), it verifies bit-exact
+weight, `exp_avg`, `exp_avg_sq`, option, step-count, and schedule parity
+against a serial weighted-microbatch O2 AdamW reference, tight numeric parity
+against an unpartitioned serial masked-token O2 AdamW reference, byte-identical
+rank replicas, strict objective decrease, floating-point rounding-mode
+restoration, and nine central finite-difference gradient checks. Mid-training
+after step 2, twelve recoverable rejection cases (nonfinite objective/gradient,
+all-zero/negative/overflow counts, zero/oversized element counts, null/aliased
+buffers) confirm caller outputs and live O2 optimizer state remain bit-exact
+unchanged and that recovery (`INT64_MAX` in-place sync plus steps 3–4)
+succeeds. Separate groups verify fatal count, kind (against ABI 1.1 weighted
+SGD and ABI 1.0 barrier), and tag mismatches, three-rank `FLT_MAX` and
+`FLT_TRUE_MIN` range preservation, private dtype rejection, and world-size-1
+ABI 1.0/1.1/1.2 bootstrap and local rejection contracts.

@@ -20,6 +20,7 @@ expected=(
   et_dist5_allgather et_dist5_allreduce et_dist5_barrier et_dist5_broadcast
   et_dist5_comm_create et_dist5_comm_destroy et_dist5_reduce_scatter
   et_dist5_sync_gradients_f32 et_dist5_weighted_sgd_f32
+  et_dist5_weighted_sync_f32
 )
 exports="$(nm -g --defined-only "${archive}" | awk 'NF == 3 {print $2, $3}' | LC_ALL=C sort)"
 if [[ "${exports}" != "$(printf 'T %s\n' "${expected[@]}")" ]]; then
@@ -54,9 +55,16 @@ int main() {
   float mean[] = {0.5f, 1.0f};
   int64_t total = -1;
   const auto status = et_dist5_weighted_sgd_f32(comm, 1, mean, 1, 0.5f,
-                                               &parameter, mean, &total, 0, 1000);
+                                                &parameter, mean, &total, 0, 1000);
+  float sync_out[] = {-1.0f, -1.0f};
+  int64_t sync_total = -1;
+  const auto sync_status = et_dist5_weighted_sync_f32(comm, 3, mean, 2,
+                                                      sync_out, &sync_total, 1,
+                                                      1000);
   et_dist5_comm_destroy(comm);
-  return status != ET_DIST5_OK || total != 1 || parameter != -0.5f;
+  return status != ET_DIST5_OK || total != 1 || parameter != -0.5f ||
+         sync_status != ET_DIST5_OK || sync_total != 3 ||
+         sync_out[0] != 0.5f || sync_out[1] != 1.0f;
 }
 CPP
 "${cxx}" -std=c++17 "${warnings[@]}" "${scratch}/header.cpp" "${archive}" \
