@@ -72,6 +72,22 @@ typedef struct et_spec_paged_round_request_v1 {
   void *context;
 } et_spec_paged_round_request_v1;
 
+typedef struct et_spec_paged_round_stochastic_request_v1 {
+  et_spec_paged_round_model_v1 draft;
+  et_spec_paged_round_model_v1 target;
+  const uint32_t *draft_tokens; /* horizon elements */
+  const float *draft_logits;    /* [horizon, vocab_size] */
+  size_t draft_logit_count;
+  const float *target_logits;   /* [horizon + 1, vocab_size] */
+  size_t target_logit_count;
+  uint32_t horizon;
+  uint32_t vocab_size;
+  et_spec_sampling_params_v1 sampling;
+  et_spec_rng_state_v1 rng;
+  et_spec_paged_recompute_v1 recompute;
+  void *context;
+} et_spec_paged_round_stochastic_request_v1;
+
 typedef struct et_spec_paged_round_result_v1 {
   uint32_t draft_seq_id;
   uint32_t target_seq_id;
@@ -104,6 +120,27 @@ typedef struct et_spec_paged_round_result_v1 {
 et_spec_paged_round_status_v1
 et_spec_paged_round_greedy_v1(const et_spec_paged_round_request_v1 *request,
                               et_spec_paged_round_result_v1 *out);
+
+/* Run a stochastic rejection-sampling round over distinct, model-scoped pools
+ * using et_spec_verify_sample_v1 (SplitMix64 counter RNG with temperature,
+ * top-k, and top-p filtering). Same pool-ownership, prefix-length,
+ * candidate-K/V, recompute-callback, alignment, disjointness, and rollback
+ * guarantees as et_spec_paged_round_greedy_v1, with:
+ * - draft_logits holding [horizon, vocab_size] finite binary32 logits disjoint
+ *   from target_logits and other request buffers, where row i produced
+ *   draft_tokens[i].
+ * - sampling specifying finite temperature >= 0.0 (+0.0 greedy one-hot, -0.0
+ *   rejected), top_k in [1, vocab_size], finite top_p in (0.0, 1.0], and
+ *   eos_token_id (in [0, vocab_size) or ET_SPEC_NO_EOS).
+ * - rng supplying the explicit SplitMix64 (seed, counter) state. On success,
+ *   out->verification.rng_draws and out->verification.next_rng report the
+ *   exact draws consumed and updated RNG state. On failure, out and caller
+ *   inputs (including RNG state) remain untouched and all temporary sequences
+ *   and block references are released.
+ */
+et_spec_paged_round_status_v1 et_spec_paged_round_stochastic_v1(
+    const et_spec_paged_round_stochastic_request_v1 *request,
+    et_spec_paged_round_result_v1 *out);
 
 #ifdef __cplusplus
 }
