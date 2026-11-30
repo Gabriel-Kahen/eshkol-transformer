@@ -506,3 +506,96 @@ continuation proof (MOD5 -> I2 -> detached O2 reconstruction/reload). Full
 Eshkol AOT C2 file LOAD/SAVE continuation with K2 V=256 profile binding,
 cross-process D2/X1/RNG resume, and pinned Ubuntu 22.04 Clang 21 container
 qualification remain separate gates.
+
+## V256 tied and untied Eshkol C2 continuation witness
+
+The opt-in Eshkol C2 continuation witness (`tests/mod5/mod5_v256_c2_witness.esk`,
+`tests/mod5/mod5_v256_c2_witness_bridge.{h,c}`, and `scripts/test-mod5-v256-c2.sh`)
+composes the canonical C2 aggregate (`native/c2_wave2_root.esk`), the explicit
+V=256 K2 storage profile (`native/k2_mod5_v256_extension.esk` compiled under
+opt-in `-DET_K2_PRIVATE_MOD5_V256 -DET_I2_PRIVATE_MOD5_WIDTH16_STORAGE_COPY
+-DET_I2_PRIVATE_MOD5_WIDTH16_V256_STORAGE_COPY`), the MOD5 V=256 staging policy
+(`native/c2_mod5_v256_stage_policy.esk`), the `tests/mod5/mod5_v256_c2_fixture.py`
+T1/D1/D2/X1 inputs, `tests/mod5/mod5_v256_c2_transfer.c`, and the MOD5 K1
+provider (`et_mod5_kernel_provider_v1()`). Default `K2` and ordinary `C2` builds
+remain untouched.
+
+### Contract
+
+- **Untied variant (12 unique parameters / 36 staged descriptors / 126,528 payload bytes)**:
+  12 logical C1 entries (`[8,16]`, `[16,16]`, `[16,32]`, `[32,16]`, `[16]`, and
+  separate `[256,16]` `head.weight` and `token_embedding.weight`) plus 24 O2
+  moments (`exp_avg` and `exp_avg_sq`), organized into two O2 groups (matrices
+  with weight decay `0.015625f` and RMSNorm vectors with weight decay `0.0f`),
+  global-L2 gradient clipping (`clip_max = 0.5f`), and a linear warmup/decay
+  schedule (`warmup = 4`, `total = 6`, `minimum_ratio = 0.25f`, factors
+  `0.25 -> 0.50 -> 0.75 -> 1.00 -> 0.625 -> 0.25`).
+- **Tied variant (11 unique parameters / 34 staged descriptors / 93,760 payload bytes)**:
+  12 logical C1 entries with one canonical `head.weight` /
+  `token_embedding.weight` alias group storing equal-bit `[256,16]` payloads at
+  both paths and summing both gradient contributions into canonical
+  `head.weight`, plus 22 O2 moments.
+- **Admission and restoration**: `c2-checkpoint-load-with-admission-internal`
+  verifies every staged model and moment descriptor against
+  `k2-mod5-v256-request` / `k2-mod5-v256-require` (authenticating the V=256
+  report and rejecting ordinary/forged reports before shape matching) and runs
+  `c2-mod5-v256-check-stage!` before any I2 or O2 reconstruction. The receiver
+  then checks exact T1 tokenizer identity, canonical X1 bytes and fingerprint,
+  and D2 epoch-start cursor match against its freshly opened D2 reader, asserts
+  nonzero `exp_avg` and `exp_avg_sq` for every canonical parameter and equal-bit
+  tied payloads, seeks D2, reconstructs a detached O2 owner, restores a fresh
+  live receiver initialized with a distinct constant-schedule unclipped config,
+  and verifies idempotent `c2-public-trainer-state-release!`.
+- **Continuation equivalence**: for both untied and tied variants, both
+  in-process (`live`) and fresh OS processes (`uninterrupted` 6 updates vs.
+  `produce` 2 updates -> fresh-process `resume` 4 updates) must produce
+  byte-identical C2 checkpoint files (`split`/`2.c2`..`6.c2`), exact D2 cursor
+  bytes matching `fixture.json`'s independent oracle across ordinals `0..6`,
+  exact O2 schedule factors and completed-update counters, and exact binary64
+  loss bits and all 2,048 binary32 logit bits at every shared boundary and
+  post-update-6 doc-0 evaluation.
+- **Negative coverage (zero model decode, clean staging release, untouched files)**:
+  - Forged K2 report (`invalid-argument`), genuine default K2 report on V=256
+    and overlapping `[16]` checkpoints (`unsupported` before shape matching),
+    and ordinary public `c2-public-checkpoint-load` on V=256 images (`unsupported`).
+  - Tied-vs-untied C2 reload mismatch (`shape-mismatch` in stage policy).
+  - Invalid `[16,256]` transposed geometry (`unsupported` in V=256 K2) and
+    non-MOD5 `[16]` roster (`shape-mismatch` in stage policy).
+  - Corrupted C2 checksum / 1-bit flip (`corrupt-data`).
+  - Mismatched X1 `run.seed` (`1730` vs. `1729`), mismatched D2 corpus manifest
+    (alternate D1 corpus), and valid-checksum mismatched T1 byte tokenizer
+    fingerprint (all rejected before live restore with pre-existing output
+    sentinel files preserved untouched).
+  - Released-owner SAVE rejection (`invalid-state`) and no-overwrite existing
+    file rejection (`io`), preserving existing checkpoint bytes.
+
+### Build, test command, and execution status
+
+Run on the pinned Ubuntu 22.04 x86-64 / Clang 21.1.8 / Eshkol `fe9dfd52`
+toolchain (set `MOD5_V256_C2_EVIDENCE_DIR` to an empty absolute directory to
+retain a sealed receipt):
+
+```bash
+bash scripts/test-mod5-v256-c2.sh
+```
+
+Execution status:
+
+- **Host-verified (CachyOS Clang 22.1.8 compatibility checks)**:
+  - Standalone C11 bridge test `tests/mod5/test_mod5_v256_c2_witness_bridge.c`
+    compiled under strict `-std=c11 -O2 -Wall -Wextra -Werror -Wpedantic
+    -Wconversion -Wshadow -Wsign-conversion -ffp-contract=off
+    -fexcess-precision=standard -frounding-math -fno-fast-math` and repeated
+    under ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`) with byte-identical
+    output matching the O2 continuation witness's exact doc-0 binary64 loss bits
+    (`0x4015705f72c099da` untied, `0x4015a92929acfaa6` tied).
+  - Full opt-in native archive `libmod5_v256_c2_witness.a`, `bash -n`,
+    `make test-python-isolation`, `scripts/test-mod5-v256-o2-continuation.sh`,
+    `tests/mod5/test-mod5-v256-c2-transfer.sh`, and static S-expression /
+    symbol / arity / `--no-stdlib` / `--strict-types` / extern-vs-header
+    closure audit pass.
+- **Pending**: Pinned Ubuntu 22.04 / Clang 21.1.8 / Eshkol `fe9dfd52` AOT
+  compilation and execution of `scripts/test-mod5-v256-c2.sh` is pending host
+  `/run/user/1000` inode cleanup (0–1 free inodes blocked container launch at
+  authoring time). This gate is NOT claimed as AOT-qualified until that pinned
+  container replay completes cleanly.
