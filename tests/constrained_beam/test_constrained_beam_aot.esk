@@ -1,0 +1,556 @@
+;;; Compiled Eshkol AOT Constrained Beam Search (BEAM5 + CD5) Driver:
+;;;   - Cross-row DFA-constrained branching to EOS with exact IEEE-754 binary64
+;;;     score parity against the native C oracle (et_constrained_beam_step_v1)
+;;;   - Prompt-in-processor-history repetition penalty with fresh DFA start
+;;;   - Atomic beam-preservation negatives (forbidden-column NaN/+Inf/-Inf,
+;;;     aliasing, misaligned pointers, mismatched dims/index, invalid active &
+;;;     finished histories, exhausted budget, NO_VALID_TOKENS, uninitialized
+;;;     state, invalid handle/creation) verifying byte-for-byte state intactness
+;;;     and clean retry on valid inputs
+;;; Compiled with: eshkol-run --strict-types --optimize 0 --no-stdlib
+
+(extern ptr zalloc i64 i64 :real calloc)
+(extern void release ptr :real free)
+
+;; BEAM5 Eshkol AOT bridge (lifecycle, inspection, finalization, u32/f64 buffers)
+(extern i64 beam-config-bytes :real et_beam_aot_config_bytes)
+(extern i64 beam-state-bytes :real et_beam_aot_state_bytes)
+(extern i64 beam-hyp-bytes :real et_beam_aot_hyp_bytes)
+(extern i32 beam-set-config ptr i64 i64 i64 i64 i64 i64 i64 f64 f64
+        :real et_beam_aot_set_config)
+(extern i32 beam-init ptr ptr ptr i64 :real et_beam_aot_init)
+(extern i32 beam-step ptr ptr i64 :real et_beam_aot_step)
+(extern i32 beam-finalize ptr ptr i64 ptr :real et_beam_aot_finalize)
+(extern i64 beam-active-count ptr :real et_beam_aot_active_count)
+(extern i64 beam-finished-count ptr :real et_beam_aot_finished_count)
+(extern i64 beam-is-done ptr :real et_beam_aot_is_done)
+(extern i64 beam-active-len ptr i64 :real et_beam_aot_active_len)
+(extern i64 beam-active-token ptr i64 i64 :real et_beam_aot_active_token)
+(extern f64 beam-active-log-prob ptr i64 :real et_beam_aot_active_log_prob)
+(extern i64 beam-hyp-seq-len ptr i64 :real et_beam_aot_hyp_seq_len)
+(extern i64 beam-hyp-gen-len ptr i64 :real et_beam_aot_hyp_gen_len)
+(extern i64 beam-hyp-finished ptr i64 :real et_beam_aot_hyp_finished)
+(extern i64 beam-hyp-token ptr i64 i64 :real et_beam_aot_hyp_token)
+(extern f64 beam-hyp-sum-log-prob ptr i64 :real et_beam_aot_hyp_sum_log_prob)
+(extern f64 beam-hyp-score ptr i64 :real et_beam_aot_hyp_score)
+(extern i32 beam-store-u32 ptr i64 i64 i64 :real et_beam_aot_store_u32)
+(extern i64 beam-load-i64 ptr i64 i64 :real et_beam_aot_load_i64)
+(extern i32 beam-store-f64 ptr i64 i64 f64 :real et_beam_aot_store_f64)
+(extern f64 beam-nan-f64 :real et_beam_aot_nan_f64)
+(extern f64 beam-pos-inf-f64 :real et_beam_aot_pos_inf_f64)
+(extern f64 beam-neg-inf-f64 :real et_beam_aot_neg_inf_f64)
+
+;; Constrained Beam Eshkol AOT bridge
+(extern i32 cb-index-create-choices ptr ptr i64 ptr ptr i64 ptr i64 ptr ptr i64 i64
+        :real et_cb_aot_index_create_literal_choices)
+(extern void cb-index-destroy ptr :real et_cb_aot_index_destroy)
+(extern i64 cb-index-vocab-size ptr :real et_cb_aot_index_vocab_size)
+(extern i64 cb-index-eos-id ptr :real et_cb_aot_index_eos_token_id)
+(extern i64 cb-index-num-states ptr :real et_cb_aot_index_num_states)
+(extern i64 cb-index-live-states ptr :real et_cb_aot_index_live_states)
+(extern i64 cb-index-start-state ptr :real et_cb_aot_index_start_state)
+(extern i32 cb-step ptr ptr ptr i64 i64 :real et_cb_aot_step)
+(extern i32 cb-store-f32 ptr i64 i64 f64 :real et_cb_aot_store_f32)
+(extern i32 cb-store-u8 ptr i64 i64 i64 :real et_cb_aot_store_u8)
+(extern i32 cb-copy-bytes ptr ptr i64 :real et_cb_aot_copy_bytes)
+(extern i64 cb-bytes-equal ptr ptr i64 :real et_cb_aot_bytes_equal)
+(extern i64 cb-f64-bits f64 :real et_cb_aot_f64_bits)
+
+;; Reify raw addresses at extern call sites on the pinned LLVM backend.
+(define-syntax ffi-pointer
+  (syntax-rules ()
+    ((_ p) (ptr-add p 0))))
+
+;; Status constants from beam_search_abi.h and constrained_decode_abi.h.
+(define beam-ok 0)
+(define beam-err-invalid-arg -1)
+(define beam-err-nonfinite -2)
+(define beam-err-no-valid-tokens -3)
+(define beam-err-aliasing -4)
+(define beam-err-state -6)
+
+(define cd-ok 0)
+(define cd-err-argument -1)
+(define cd-err-aliasing -18)
+
+;; Token IDs: EOS=0, A=1, B=2, C=3, X=4, AB=5, AC=6, V=7.
+(define tok-eos 0)
+(define tok-a 1)
+(define tok-b 2)
+(define tok-c 3)
+(define tok-x 4)
+(define tok-ab 5)
+(define tok-ac 6)
+(define vocab-v 7)
+
+;; ASCII byte constants.
+(define ch-a 97)
+(define ch-b 98)
+(define ch-c 99)
+(define ch-x 120)
+
+(define (require-check label ok)
+  (unless ok
+    (display "CB AOT FAIL: ") (display label) (newline) (exit 1)))
+
+(define (expect-status label expected actual)
+  (unless (= expected actual)
+    (display "CB AOT FAIL: ") (display label)
+    (display " expected=") (display expected)
+    (display " actual=") (display actual) (newline) (exit 1)))
+
+(define (checked-zalloc bytes)
+  (let ((p (zalloc 1 bytes)))
+    (require-check "allocation failed" (not (= (ptr->usize p) 0)))
+    p))
+
+;; Reusable aligned buffers.
+(define state-bytes (beam-state-bytes))
+(define cfg-buf (checked-zalloc (beam-config-bytes)))
+(define state-buf (checked-zalloc state-bytes))
+(define snap-buf (checked-zalloc state-bytes))
+(define hyps-buf (checked-zalloc (* 4 (beam-hyp-bytes))))
+(define count-buf (checked-zalloc 8))
+(define prompt-buf (checked-zalloc (* 4 16)))
+(define logits-f32-bytes (* 4 16))
+(define logits-f32-buf (checked-zalloc logits-f32-bytes))
+(define logits-f64-bytes (* 8 16))
+(define logits-f64-buf (checked-zalloc logits-f64-bytes))
+
+;; Vocab & choice staging buffers.
+(define choices-bytes-buf (checked-zalloc 16))
+(define choice-offs-buf (checked-zalloc (* 4 4)))
+(define choice-lens-buf (checked-zalloc (* 4 4)))
+(define vocab-bytes-buf (checked-zalloc 16))
+(define tok-offs-buf (checked-zalloc (* 4 8)))
+(define tok-lens-buf (checked-zalloc (* 4 8)))
+(define idx-cell (checked-zalloc 8))
+
+(define (put-u8 buf cap idx val)
+  (expect-status "store-u8" beam-ok (cb-store-u8 (ffi-pointer buf) cap idx val)))
+
+(define (put-u32 buf cap idx val)
+  (expect-status "store-u32" beam-ok (beam-store-u32 (ffi-pointer buf) cap idx val)))
+
+(define (put-f32 idx val)
+  (expect-status "store-f32" beam-ok
+                 (cb-store-f32 (ffi-pointer logits-f32-buf) logits-f32-bytes idx val)))
+
+(define (put-f64 idx val)
+  (expect-status "store-f64" beam-ok
+                 (beam-store-f64 (ffi-pointer logits-f64-buf) logits-f64-bytes idx val)))
+
+(define (set-row-f32 row v0 v1 v2 v3 v4 v5 v6)
+  (let ((base (* row vocab-v)))
+    (put-f32 (+ base 0) v0)
+    (put-f32 (+ base 1) v1)
+    (put-f32 (+ base 2) v2)
+    (put-f32 (+ base 3) v3)
+    (put-f32 (+ base 4) v4)
+    (put-f32 (+ base 5) v5)
+    (put-f32 (+ base 6) v6)))
+
+;; Populate packed vocab bytes "abcxabac" and choice bytes "abac".
+(define (init-tables)
+  ;; Choices: "ab" (off=0, len=2), "ac" (off=2, len=2)
+  (put-u8 choices-bytes-buf 16 0 ch-a)
+  (put-u8 choices-bytes-buf 16 1 ch-b)
+  (put-u8 choices-bytes-buf 16 2 ch-a)
+  (put-u8 choices-bytes-buf 16 3 ch-c)
+  (put-u32 choice-offs-buf 16 0 0)
+  (put-u32 choice-offs-buf 16 1 2)
+  (put-u32 choice-lens-buf 16 0 2)
+  (put-u32 choice-lens-buf 16 1 2)
+  ;; Vocab: EOS="", A="a", B="b", C="c", X="x", AB="ab", AC="ac"
+  (put-u8 vocab-bytes-buf 16 0 ch-a)
+  (put-u8 vocab-bytes-buf 16 1 ch-b)
+  (put-u8 vocab-bytes-buf 16 2 ch-c)
+  (put-u8 vocab-bytes-buf 16 3 ch-x)
+  (put-u8 vocab-bytes-buf 16 4 ch-a)
+  (put-u8 vocab-bytes-buf 16 5 ch-b)
+  (put-u8 vocab-bytes-buf 16 6 ch-a)
+  (put-u8 vocab-bytes-buf 16 7 ch-c)
+  (put-u32 tok-offs-buf 32 0 0)
+  (put-u32 tok-offs-buf 32 1 0)
+  (put-u32 tok-offs-buf 32 2 1)
+  (put-u32 tok-offs-buf 32 3 2)
+  (put-u32 tok-offs-buf 32 4 3)
+  (put-u32 tok-offs-buf 32 5 4)
+  (put-u32 tok-offs-buf 32 6 6)
+  (put-u32 tok-lens-buf 32 0 0)
+  (put-u32 tok-lens-buf 32 1 1)
+  (put-u32 tok-lens-buf 32 2 1)
+  (put-u32 tok-lens-buf 32 3 1)
+  (put-u32 tok-lens-buf 32 4 1)
+  (put-u32 tok-lens-buf 32 5 2)
+  (put-u32 tok-lens-buf 32 6 2))
+
+(define (create-index num-choices vocab eos)
+  (expect-status "create-index" cd-ok
+                 (cb-index-create-choices
+                  (ffi-pointer idx-cell)
+                  (ffi-pointer choices-bytes-buf) 4
+                  (ffi-pointer choice-offs-buf)
+                  (ffi-pointer choice-lens-buf)
+                  num-choices
+                  (ffi-pointer vocab-bytes-buf) 8
+                  (ffi-pointer tok-offs-buf)
+                  (ffi-pointer tok-lens-buf)
+                  vocab eos))
+  (let ((idx (volatile-load ptr idx-cell)))
+    (require-check "non-null index" (not (= (ptr->usize idx) 0)))
+    (require-check "index vocab" (= (cb-index-vocab-size (ffi-pointer idx)) vocab))
+    (require-check "index eos" (= (cb-index-eos-id (ffi-pointer idx)) eos))
+    (require-check "index states > 0" (> (cb-index-num-states (ffi-pointer idx)) 0))
+    (require-check "index live > 0" (> (cb-index-live-states (ffi-pointer idx)) 0))
+    (require-check "index start >= 0" (>= (cb-index-start-state (ffi-pointer idx)) 0))
+    idx))
+
+(define (snapshot-beam)
+  (expect-status "snapshot-beam" beam-ok
+                 (cb-copy-bytes (ffi-pointer snap-buf) (ffi-pointer state-buf)
+                                state-bytes)))
+
+(define (require-beam-unchanged label)
+  (require-check label
+                 (= (cb-bytes-equal (ffi-pointer state-buf) (ffi-pointer snap-buf)
+                                    state-bytes)
+                    1)))
+
+(define (expect-step-atomic label idx logits-ptr rows vocab expected-status)
+  (snapshot-beam)
+  (expect-status label expected-status
+                 (cb-step (ffi-pointer state-buf) idx logits-ptr rows vocab))
+  (require-beam-unchanged label))
+
+;; 1. Cross-row branching to EOS + mid-search atomic negative retry + exact score parity.
+(define (test-cross-row-branching-and-retry)
+  (let ((idx (create-index 2 vocab-v tok-eos))
+        (nan-v (beam-nan-f64))
+        (pinf-v (beam-pos-inf-f64))
+        (ninf-v (beam-neg-inf-f64)))
+    (put-u32 prompt-buf 64 0 tok-x)
+    (put-u32 prompt-buf 64 1 tok-eos)
+    (expect-status "cr config" beam-ok
+                   (beam-set-config (ffi-pointer cfg-buf)
+                                    2 vocab-v tok-eos 3 0 0 0 1.0 1.0))
+    (expect-status "cr init" beam-ok
+                   (beam-init (ffi-pointer state-buf) (ffi-pointer cfg-buf)
+                              (ffi-pointer prompt-buf) 2))
+
+    ;; Step 1: raw maxima (EOS=100, X=90) are forbidden by DFA -> AB outranks A.
+    (set-row-f32 0 100.0 3.0 0.0 0.0 90.0 4.0 0.0)
+    (expect-status "cr step 1" beam-ok
+                   (cb-step (ffi-pointer state-buf) (ffi-pointer idx)
+                            (ffi-pointer logits-f32-buf) 1 vocab-v))
+    (require-check "cr s1 active==2" (= (beam-active-count (ffi-pointer state-buf)) 2))
+    (require-check "cr s1 finished==0" (= (beam-finished-count (ffi-pointer state-buf)) 0))
+    (require-check "cr s1 tok0==AB" (= (beam-active-token (ffi-pointer state-buf) 0 2) tok-ab))
+    (require-check "cr s1 tok1==A" (= (beam-active-token (ffi-pointer state-buf) 1 2) tok-a))
+
+    (let ((s1-lp0 (cb-f64-bits (beam-active-log-prob (ffi-pointer state-buf) 0)))
+          (s1-lp1 (cb-f64-bits (beam-active-log-prob (ffi-pointer state-buf) 1))))
+
+      ;; Prepare Step 2 logits and inject atomic negatives BEFORE valid Step 2.
+      (set-row-f32 0 5.0 0.0 0.0 0.0 90.0 0.0 0.0)
+      (set-row-f32 1 100.0 0.0 1.0 4.0 90.0 0.0 0.0)
+
+      ;; Forbidden-column NaN, +Inf, -Inf on row 1 col X -> ET_BEAM_ERR_NONFINITE (-2).
+      (put-f32 (+ vocab-v tok-x) nan-v)
+      (expect-step-atomic "forbidden col NaN" (ffi-pointer idx)
+                          (ffi-pointer logits-f32-buf) 2 vocab-v
+                          beam-err-nonfinite)
+      (put-f32 (+ vocab-v tok-x) pinf-v)
+      (expect-step-atomic "forbidden col +Inf" (ffi-pointer idx)
+                          (ffi-pointer logits-f32-buf) 2 vocab-v
+                          beam-err-nonfinite)
+      (put-f32 (+ vocab-v tok-x) ninf-v)
+      (expect-step-atomic "forbidden col -Inf" (ffi-pointer idx)
+                          (ffi-pointer logits-f32-buf) 2 vocab-v
+                          beam-err-nonfinite)
+      (put-f32 (+ vocab-v tok-x) 90.0)
+
+      ;; Aliasing: logits pointing at state-buf and interior of state-buf -> -4.
+      (expect-step-atomic "aliasing state base" (ffi-pointer idx)
+                          (ffi-pointer state-buf) 2 vocab-v
+                          beam-err-aliasing)
+      (expect-step-atomic "aliasing state interior" (ffi-pointer idx)
+                          (ptr-add state-buf 16) 2 vocab-v
+                          beam-err-aliasing)
+
+      ;; Misaligned logits and bad dimensions -> -1.
+      (expect-step-atomic "misaligned logits" (ffi-pointer idx)
+                          (ptr-add logits-f32-buf 1) 2 vocab-v
+                          beam-err-invalid-arg)
+      (expect-step-atomic "wrong rows=1" (ffi-pointer idx)
+                          (ffi-pointer logits-f32-buf) 1 vocab-v
+                          beam-err-invalid-arg)
+      (expect-step-atomic "wrong vocab=6" (ffi-pointer idx)
+                          (ffi-pointer logits-f32-buf) 2 6
+                          beam-err-invalid-arg)
+      (expect-step-atomic "negative rows" (ffi-pointer idx)
+                          (ffi-pointer logits-f32-buf) -1 vocab-v
+                          beam-err-invalid-arg)
+
+      ;; Clean retry on Step 2 after all rejections!
+      (expect-status "cr step 2 retry" beam-ok
+                     (cb-step (ffi-pointer state-buf) (ffi-pointer idx)
+                              (ffi-pointer logits-f32-buf) 2 vocab-v))
+      (require-check "cr s2 finished==1" (= (beam-finished-count (ffi-pointer state-buf)) 1))
+      (require-check "cr s2 active==2" (= (beam-active-count (ffi-pointer state-buf)) 2))
+      (require-check "cr s2 b0==[A,C]"
+                     (and (= (beam-active-token (ffi-pointer state-buf) 0 2) tok-a)
+                          (= (beam-active-token (ffi-pointer state-buf) 0 3) tok-c)))
+      (require-check "cr s2 b1==[A,B]"
+                     (and (= (beam-active-token (ffi-pointer state-buf) 1 2) tok-a)
+                          (= (beam-active-token (ffi-pointer state-buf) 1 3) tok-b)))
+
+      (let ((s2-lp0 (cb-f64-bits (beam-active-log-prob (ffi-pointer state-buf) 0)))
+            (s2-lp1 (cb-f64-bits (beam-active-log-prob (ffi-pointer state-buf) 1))))
+
+        ;; Step 3: both remaining active beams finish on EOS.
+        (set-row-f32 0 -100.0 0.0 0.0 0.0 99.0 0.0 0.0)
+        (set-row-f32 1 5.0 0.0 0.0 0.0 90.0 0.0 0.0)
+        (expect-status "cr step 3" beam-ok
+                       (cb-step (ffi-pointer state-buf) (ffi-pointer idx)
+                                (ffi-pointer logits-f32-buf) 2 vocab-v))
+        (require-check "cr done==1" (= (beam-is-done (ffi-pointer state-buf)) 1))
+        (require-check "cr finished==3" (= (beam-finished-count (ffi-pointer state-buf)) 3))
+
+        ;; Stepping a completed beam fails atomically with ET_BEAM_ERR_STATE (-6).
+        (expect-step-atomic "completed beam step" (ffi-pointer idx)
+                            (ffi-pointer logits-f32-buf) 1 vocab-v
+                            beam-err-state)
+
+        ;; Finalize top 2 hypotheses and print exact oracle comparison line.
+        (expect-status "cr finalize" beam-ok
+                       (beam-finalize (ffi-pointer state-buf)
+                                      (ffi-pointer hyps-buf) 2
+                                      (ffi-pointer count-buf)))
+        (require-check "cr count==2" (= (beam-load-i64 (ffi-pointer count-buf) 8 0) 2))
+        (require-check "cr h0 finished & gen_len==2"
+                       (and (= (beam-hyp-finished (ffi-pointer hyps-buf) 0) 1)
+                            (= (beam-hyp-gen-len (ffi-pointer hyps-buf) 0) 2)
+                            (= (beam-hyp-seq-len (ffi-pointer hyps-buf) 0) 4)))
+        (require-check "cr h1 finished & gen_len==3"
+                       (and (= (beam-hyp-finished (ffi-pointer hyps-buf) 1) 1)
+                            (= (beam-hyp-gen-len (ffi-pointer hyps-buf) 1) 3)
+                            (= (beam-hyp-seq-len (ffi-pointer hyps-buf) 1) 5)))
+
+        (display "CROSS_ROW s1_lp0=") (display s1-lp0)
+        (display " s1_lp1=") (display s1-lp1)
+        (display " s2_lp0=") (display s2-lp0)
+        (display " s2_lp1=") (display s2-lp1)
+        (display " h0_toks=")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 0 0)) (display ",")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 0 1)) (display ",")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 0 2)) (display ",")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 0 3))
+        (display " h0_sum=") (display (cb-f64-bits (beam-hyp-sum-log-prob (ffi-pointer hyps-buf) 0)))
+        (display " h0_score=") (display (cb-f64-bits (beam-hyp-score (ffi-pointer hyps-buf) 0)))
+        (display " h1_toks=")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 1 0)) (display ",")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 1 1)) (display ",")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 1 2)) (display ",")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 1 3)) (display ",")
+        (display (beam-hyp-token (ffi-pointer hyps-buf) 1 4))
+        (display " h1_sum=") (display (cb-f64-bits (beam-hyp-sum-log-prob (ffi-pointer hyps-buf) 1)))
+        (display " h1_score=") (display (cb-f64-bits (beam-hyp-score (ffi-pointer hyps-buf) 1)))
+        (newline)))
+    (cb-index-destroy (ffi-pointer idx))))
+
+;; 2. Prompt remains in BEAM5 processor history while DFA starts fresh.
+(define (test-prompt-repetition-penalty)
+  (let ((idx (create-index 1 vocab-v tok-eos)))
+    (put-u32 prompt-buf 64 0 tok-a)
+    (expect-status "rep config" beam-ok
+                   (beam-set-config (ffi-pointer cfg-buf)
+                                    2 vocab-v tok-eos 2 0 0 0 1.0 2.0))
+    (expect-status "rep init" beam-ok
+                   (beam-init (ffi-pointer state-buf) (ffi-pointer cfg-buf)
+                              (ffi-pointer prompt-buf) 1))
+    (set-row-f32 0 100.0 4.0 0.0 0.0 90.0 3.0 0.0)
+    (expect-status "rep step" beam-ok
+                   (cb-step (ffi-pointer state-buf) (ffi-pointer idx)
+                            (ffi-pointer logits-f32-buf) 1 vocab-v))
+    (let ((b0 (beam-active-token (ffi-pointer state-buf) 0 1))
+          (b1 (beam-active-token (ffi-pointer state-buf) 1 1))
+          (lp0 (cb-f64-bits (beam-active-log-prob (ffi-pointer state-buf) 0)))
+          (lp1 (cb-f64-bits (beam-active-log-prob (ffi-pointer state-buf) 1))))
+      (require-check "rep AB outranks A" (and (= b0 tok-ab) (= b1 tok-a)))
+      (display "PROMPT_REP b0_tok=") (display b0)
+      (display " b1_tok=") (display b1)
+      (display " lp0=") (display lp0)
+      (display " lp1=") (display lp1)
+      (newline))
+    (cb-index-destroy (ffi-pointer idx))))
+
+;; 3. Atomic beam-preservation negatives: invalid active/finished histories,
+;;    exhausted budget, NO_VALID_TOKENS, index mismatch + clean retry,
+;;    uninitialized state, and creation failures.
+(define (test-atomic-negatives)
+  (let ((idx (create-index 1 vocab-v tok-eos))
+        (short-idx (create-index 1 (- vocab-v 1) tok-eos))
+        (other-eos-idx (create-index 1 vocab-v tok-x))
+        (ninf-v (beam-neg-inf-f64)))
+
+    ;; 3a. Uninitialized zeroed beam state -> ET_BEAM_ERR_STATE (-6).
+    (let ((zero-state (checked-zalloc state-bytes)))
+      (set-row-f32 0 0.0 0.0 0.0 0.0 0.0 0.0 0.0)
+      (expect-status "zeroed state snap" beam-ok
+                     (cb-copy-bytes (ffi-pointer snap-buf) (ffi-pointer zero-state)
+                                    state-bytes))
+      (expect-status "zeroed state step" beam-err-state
+                     (cb-step (ffi-pointer zero-state) (ffi-pointer idx)
+                              (ffi-pointer logits-f32-buf) 1 vocab-v))
+      (require-check "zeroed state unchanged"
+                     (= (cb-bytes-equal (ffi-pointer zero-state) (ffi-pointer snap-buf)
+                                        state-bytes)
+                        1))
+      (release (ffi-pointer zero-state)))
+
+    ;; 3b. Mismatched index vocab & EOS -> ET_BEAM_ERR_INVALID_ARG (-1), then clean retry.
+    (put-u32 prompt-buf 64 0 tok-x)
+    (expect-status "neg config" beam-ok
+                   (beam-set-config (ffi-pointer cfg-buf)
+                                    2 vocab-v tok-eos 3 0 0 0 1.0 1.0))
+    (expect-status "neg init" beam-ok
+                   (beam-init (ffi-pointer state-buf) (ffi-pointer cfg-buf)
+                              (ffi-pointer prompt-buf) 1))
+    (set-row-f32 0 0.0 3.0 0.0 0.0 90.0 4.0 0.0)
+    (expect-step-atomic "short vocab index" (ffi-pointer short-idx)
+                        (ffi-pointer logits-f32-buf) 1 vocab-v
+                        beam-err-invalid-arg)
+    (expect-step-atomic "wrong eos index" (ffi-pointer other-eos-idx)
+                        (ffi-pointer logits-f32-buf) 1 vocab-v
+                        beam-err-invalid-arg)
+    (expect-step-atomic "invalid handle (state-buf)" (ffi-pointer state-buf)
+                        (ffi-pointer logits-f32-buf) 1 vocab-v
+                        beam-err-invalid-arg)
+    ;; Clean retry succeeds with valid index.
+    (expect-status "mismatch clean retry" beam-ok
+                   (cb-step (ffi-pointer state-buf) (ffi-pointer idx)
+                            (ffi-pointer logits-f32-buf) 1 vocab-v))
+    (require-check "mismatch retry picked AB"
+                   (= (beam-active-token (ffi-pointer state-buf) 0 1) tok-ab))
+
+    ;; 3c. Invalid active history (beam advanced unconstrained with forbidden X).
+    (expect-status "inv-act init" beam-ok
+                   (beam-init (ffi-pointer state-buf) (ffi-pointer cfg-buf)
+                              (ffi-pointer prompt-buf) 1))
+    (put-f64 0 ninf-v) (put-f64 1 0.0) (put-f64 2 ninf-v) (put-f64 3 ninf-v)
+    (put-f64 4 0.0) (put-f64 5 ninf-v) (put-f64 6 ninf-v)
+    (expect-status "inv-act raw step" beam-ok
+                   (beam-step (ffi-pointer state-buf) (ffi-pointer logits-f64-buf) 1))
+    (require-check "inv-act has forbidden X"
+                   (= (beam-active-token (ffi-pointer state-buf) 1 1) tok-x))
+    (set-row-f32 0 0.0 0.0 0.0 0.0 0.0 0.0 0.0)
+    (set-row-f32 1 0.0 0.0 0.0 0.0 0.0 0.0 0.0)
+    (expect-step-atomic "invalid active history" (ffi-pointer idx)
+                        (ffi-pointer logits-f32-buf) 2 vocab-v
+                        beam-err-state)
+
+    ;; 3d. Invalid finished history (premature EOS completion in finished_pool).
+    (expect-status "inv-fin init" beam-ok
+                   (beam-init (ffi-pointer state-buf) (ffi-pointer cfg-buf)
+                              (ffi-pointer prompt-buf) 1))
+    (put-f64 0 1.0) (put-f64 1 0.0) (put-f64 2 ninf-v) (put-f64 3 ninf-v)
+    (put-f64 4 ninf-v) (put-f64 5 ninf-v) (put-f64 6 ninf-v)
+    (expect-status "inv-fin raw step" beam-ok
+                   (beam-step (ffi-pointer state-buf) (ffi-pointer logits-f64-buf) 1))
+    (require-check "inv-fin finished==1"
+                   (= (beam-finished-count (ffi-pointer state-buf)) 1))
+    (expect-step-atomic "invalid finished history" (ffi-pointer idx)
+                        (ffi-pointer logits-f32-buf) 1 vocab-v
+                        beam-err-state)
+
+    ;; 3e. Exhausted budget leaves incomplete prefix intact and rejects extra step.
+    (expect-status "budget config" beam-ok
+                   (beam-set-config (ffi-pointer cfg-buf)
+                                    1 vocab-v tok-eos 1 0 0 0 1.0 1.0))
+    (expect-status "budget init" beam-ok
+                   (beam-init (ffi-pointer state-buf) (ffi-pointer cfg-buf)
+                              (ffi-pointer prompt-buf) 1))
+    (set-row-f32 0 100.0 5.0 0.0 0.0 90.0 1.0 0.0)
+    (expect-status "budget step 1" beam-ok
+                   (cb-step (ffi-pointer state-buf) (ffi-pointer idx)
+                            (ffi-pointer logits-f32-buf) 1 vocab-v))
+    (require-check "budget done==1" (= (beam-is-done (ffi-pointer state-buf)) 1))
+    (expect-step-atomic "exhausted budget step" (ffi-pointer idx)
+                        (ffi-pointer logits-f32-buf) 1 vocab-v
+                        beam-err-state)
+    (expect-status "budget finalize" beam-ok
+                   (beam-finalize (ffi-pointer state-buf) (ffi-pointer hyps-buf)
+                                  1 (ffi-pointer count-buf)))
+    (require-check "budget unfinished prefix A"
+                   (and (= (beam-load-i64 (ffi-pointer count-buf) 8 0) 1)
+                        (= (beam-hyp-finished (ffi-pointer hyps-buf) 0) 0)
+                        (= (beam-hyp-token (ffi-pointer hyps-buf) 0 1) tok-a)))
+
+    ;; 3f. NO_VALID_TOKENS (min_new_tokens masks EOS when only EOS is DFA-allowed).
+    (expect-status "nvt config" beam-ok
+                   (beam-set-config (ffi-pointer cfg-buf)
+                                    1 vocab-v tok-eos 2 2 0 0 1.0 1.0))
+    (expect-status "nvt init" beam-ok
+                   (beam-init (ffi-pointer state-buf) (ffi-pointer cfg-buf)
+                              (ffi-pointer prompt-buf) 1))
+    (set-row-f32 0 0.0 3.0 0.0 0.0 90.0 4.0 0.0)
+    (expect-status "nvt step 1" beam-ok
+                   (cb-step (ffi-pointer state-buf) (ffi-pointer idx)
+                            (ffi-pointer logits-f32-buf) 1 vocab-v))
+    (require-check "nvt step 1 picked AB"
+                   (= (beam-active-token (ffi-pointer state-buf) 0 1) tok-ab))
+    (expect-step-atomic "nvt minlen masks EOS" (ffi-pointer idx)
+                        (ffi-pointer logits-f32-buf) 1 vocab-v
+                        beam-err-no-valid-tokens)
+
+    ;; 3g. Index creation negative checks (invalid args & aliasing).
+    (expect-status "create 0 choices" cd-err-argument
+                   (cb-index-create-choices
+                    (ffi-pointer idx-cell)
+                    (ffi-pointer choices-bytes-buf) 4
+                    (ffi-pointer choice-offs-buf)
+                    (ffi-pointer choice-lens-buf)
+                    0
+                    (ffi-pointer vocab-bytes-buf) 8
+                    (ffi-pointer tok-offs-buf)
+                    (ffi-pointer tok-lens-buf)
+                    vocab-v tok-eos))
+    (expect-status "create aliased out" cd-err-aliasing
+                   (cb-index-create-choices
+                    (ffi-pointer tok-offs-buf)
+                    (ffi-pointer choices-bytes-buf) 4
+                    (ffi-pointer choice-offs-buf)
+                    (ffi-pointer choice-lens-buf)
+                    1
+                    (ffi-pointer vocab-bytes-buf) 8
+                    (ffi-pointer tok-offs-buf)
+                    (ffi-pointer tok-lens-buf)
+                    vocab-v tok-eos))
+
+    (cb-index-destroy (ffi-pointer other-eos-idx))
+    (cb-index-destroy (ffi-pointer short-idx))
+    (cb-index-destroy (ffi-pointer idx))
+    (display "CB_AOT_NEGATIVES PASS") (newline)))
+
+(init-tables)
+(test-cross-row-branching-and-retry)
+(test-prompt-repetition-penalty)
+(test-atomic-negatives)
+(display "CB_AOT_SUMMARY PASS") (newline)
+
+(release (ffi-pointer idx-cell))
+(release (ffi-pointer tok-lens-buf))
+(release (ffi-pointer tok-offs-buf))
+(release (ffi-pointer vocab-bytes-buf))
+(release (ffi-pointer choice-lens-buf))
+(release (ffi-pointer choice-offs-buf))
+(release (ffi-pointer choices-bytes-buf))
+(release (ffi-pointer logits-f64-buf))
+(release (ffi-pointer logits-f32-buf))
+(release (ffi-pointer prompt-buf))
+(release (ffi-pointer count-buf))
+(release (ffi-pointer hyps-buf))
+(release (ffi-pointer snap-buf))
+(release (ffi-pointer state-buf))
+(release (ffi-pointer cfg-buf))
