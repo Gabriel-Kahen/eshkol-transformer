@@ -487,3 +487,54 @@ Normal, repeat, and ASan/UBSan/LSan runs compare all generated logit bits.
 The fixed four-token development fixture supplies a seeded owner for
 `et_eval5_score_mc`. One-shot benchmark manifests require an authenticated
 checkpoint digest and corpus identities from their owning integrations.
+
+## Live contamination audit and benchmark manifest composition
+
+The opt-in composition gate (`tests/eval5/test_eval5_live_audit_manifest.c`
+and `scripts/test-eval5-live-audit-manifest.sh`) composes the admitted
+`et_eval5_run_benchmark`, `et_eval5_audit_contamination`,
+`et_eval5_manifest_write_atomic`, `et_eval5_manifest_read_file`, and
+`et_eval5_manifest_parse` APIs directly with live CPU F32 G3-C4 causal
+forwards (`V=256`, `T=4`) without modifying the EVAL5 public ABI or archive
+export surface.
+
+- **Owner-bound inputs**: stages the canonical raw T1 byte tokenizer
+  (`sha256:eshkol-byte-tokenizer-v1:aabb31f49216963582383a00fd2e85d7c20b658d5bef0e7945344ed6bfe50704`,
+  `vocab=256`) and three validated D1 corpora (`train`, `eval-clean`, and
+  `eval-contaminated`), binding each split's canonical `manifest.etm` SHA-256
+  and parsed D1 tokenizer summary. `checkpoint_sha256` is the SHA-256 of the
+  canonical serialization of all 14 initialized and sealed live G3-C4
+  parameter tensors.
+- **Live scoring and contamination auditing**: executes live causal forwards
+  across the four-byte T1 windows, scores both flattened causal LM rows and MC
+  items (length-normalized and raw modes, including contrast and live-tie
+  cases), and audits both clean and contaminated corpora (exact match +
+  n-gram overlap, n-gram-only partial overlap, and exact-only short document)
+  in token and byte 3-gram modes.
+- **Publication, reproducibility, and oracle parity**: publishes canonical
+  checksummed manifests atomically, verifies byte-for-byte identity across
+  `-O2`, repeat `-O2`, and ASan/UBSan/LSan (`detect_leaks=1`) runs (manifests,
+  checkpoint weights, live logits, and output report), checks C re-parse and
+  canonical re-format round-trips, and validates key order, checksums,
+  digests, audit counts, and binary64 LM/MC scores against an independent
+  stdlib Python oracle (`rel_tol=2e-15` for LM, exact counts for MC).
+- **Negative paths and zero-publication guarantee**: rejects mismatched train
+  or eval tokenizer fingerprints/vocabularies, malformed tokenizer identities,
+  logit/candidate vocabulary mismatches, non-finite live logits (`NaN`,
+  `+Inf`, `-Inf`), malformed document/candidate extents and OOV targets,
+  tampered/resealed manifests and symlinks (`O_NOFOLLOW`), and rejected
+  contamination policies (including audit-first rejection ahead of non-finite
+  metric inputs), verifying untouched output buffers, zero published or
+  temporary `.eval5-manifest.*` files on failure, intact overwrite protection,
+  and byte-identical publication on clean retry.
+
+```bash
+bash scripts/test-eval5-live-audit-manifest.sh
+```
+
+**Scope boundaries**: this gate qualifies standalone native composition over
+the fixed seeded G3-C4 development model and validated T1/D1 fixture corpora;
+installed E3 evaluation integration and general external benchmark harnesses
+remain separate. Verification runs on host CachyOS Clang 22.1.8 are
+compatibility-only evidence until replayed in the pinned Ubuntu 22.04 /
+Clang 21 container environment.
