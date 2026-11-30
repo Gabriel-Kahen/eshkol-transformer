@@ -99,3 +99,14 @@ test "$status" -eq 2 &&
 
 Remove the scratch directory when finished. Use the byte-tokenizer recipe for
 the installed fixed-profile model workflow. [Corpus-to-model tutorial](DOC5_CORPUS_TO_MODEL_TUTORIAL.md)
+
+## Related guides and opt-in Wave 4–5 contracts
+
+See the [API reference](DOC5_API_REFERENCE.md) for the verified source and gate
+index across Waves 0–5. Opt-in Wave 4–5 native libraries, Eshkol AOT bridges,
+and weight interchange tools remain outside the installed CLI3 binary and have
+dedicated Make gates documented in [IO5 quantized interchange](IO5_QUANTIZED_INTERCHANGE.md),
+[DIST5 data-parallel collectives](DIST5_DATA_PARALLEL.md),
+[SPEC5/PKV5 speculative paged-KV rounds](SPEC_PAGED_ROUND.md),
+[BCD5 constrained beam step](CONSTRAINED_BEAM_STEP.md), and
+[PA4-Wider causal attention](PA4_WIDER_ATTENTION.md).

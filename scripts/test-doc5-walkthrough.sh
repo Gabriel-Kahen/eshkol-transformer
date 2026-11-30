@@ -27,8 +27,12 @@ mkdir -p "${scratch}/repo" "${TMPDIR}" "${XDG_CACHE_HOME}"
 # Component builders include checkout-relative build/ outputs. Run them all
 # against the tracked source files in a disposable checkout.
 git ls-files -z --deduplicate | tar --null -T - -cf - | tar -xf - -C "${scratch}/repo"
-cp docs/DOC5_{API_REFERENCE,CORPUS_TO_MODEL_TUTORIAL}.md "${scratch}/repo/docs/"
+cp docs/DOC5_{API_REFERENCE,CORPUS_TO_MODEL_TUTORIAL,BPE_CORPUS_TUTORIAL}.md "${scratch}/repo/docs/"
 cp scripts/test-doc5-walkthrough.sh "${scratch}/repo/scripts/"
+if [[ -d tests/doc5 ]]; then
+  mkdir -p "${scratch}/repo/tests/doc5"
+  cp tests/doc5/*.py "${scratch}/repo/tests/doc5/"
+fi
 cd "${scratch}/repo"
 export BUILD_DIR="${PWD}/build"
 unset ESHKOL_PATH ESHKOL_JIT_CACHE_DIR ESHKOL_AOT_MODULE_CACHE_DIR ESHKOL_LIB_DIR
@@ -67,14 +71,36 @@ while IFS= read -r row; do
   elif [[ ! "${references}" =~ ${span} ]]; then
     die "DOC5 API reference: malformed symbol cell in row: ${row}"
   fi
+  strip_c_comments=0
+  [[ "${source_file}" == *.h ]] && strip_c_comments=1
   reference_remainder="${references}"
   while [[ "${references}" =~ ${span} ]]; do
     symbol="${BASH_REMATCH[1]}"
     reference_remainder="${reference_remainder/"${BASH_REMATCH[0]}"/}"
     references="${references#*"${BASH_REMATCH[0]}"}"
-    awk -v needle="${symbol}" '
+    awk -v needle="${symbol}" -v strip_c="${strip_c_comments}" '
       {
-        rest = $0
+        line = $0
+        if (strip_c) {
+          out = ""
+          i = 1
+          n = length(line)
+          while (i <= n) {
+            c = substr(line, i, 1)
+            nxt = i < n ? substr(line, i + 1, 1) : ""
+            if (in_block) {
+              if (c == "*" && nxt == "/") { in_block = 0; i += 2 }
+              else { i++ }
+              continue
+            }
+            if (c == "/" && nxt == "*") { in_block = 1; out = out " "; i += 2; continue }
+            if (c == "/" && nxt == "/") { break }
+            out = out c
+            i++
+          }
+          line = out
+        }
+        rest = line
         while ((pos = index(rest, needle)) > 0) {
           before = pos > 1 ? substr(rest, pos - 1, 1) : ""
           after = substr(rest, pos + length(needle), 1)
@@ -115,55 +141,63 @@ done < docs/DOC5_API_REFERENCE.md
 (( rows > 0 )) || die 'DOC5 API table is empty'
 printf 'DOC5 API reference: verified %s source rows\n' "${rows}"
 
-tutorial=docs/DOC5_CORPUS_TO_MODEL_TUTORIAL.md
-# Check Make commands in code, and paths in code, prose, and Markdown links.
-awk '
-  function make_references(code,   target) {
-    while (match(code, /(^|[[:space:];(&|])make[[:blank:]]+["\047]?[[:alnum:]_.][[:alnum:]_.-]*/)) {
-      target = substr(code, RSTART, RLENGTH)
-      code = substr(code, RSTART + RLENGTH)
-      sub(/^.*make[[:blank:]]+["\047]?/, "", target)
-      print FNR, "target", target
-    }
-  }
-  /^[[:blank:]]*(```+|~~~+)/ {
-    marker = substr($0, match($0, /[`~]/), 1)
-    if (fence == marker) fence = ""
-    else if (!fence) fence = marker
-    next
-  }
-  {
-    if (fence) make_references($0)
-    else {
-      count = split($0, spans, /`+/)
-      for (i = 2; i < count; i += 2) make_references(spans[i])
-    }
-    line = $0
-    while (match(line, /(^|[^[:alnum:]_./$-])(\.\.?\/)?(docs|include|native|scripts|tests|tools|toolchain|src|internal|benchmarks)\/[[:alnum:]_./+-]+/)) {
-      path = substr(line, RSTART, RLENGTH)
-      line = substr(line, RSTART + RLENGTH)
-      sub(/^[^[:alnum:]_.]/, "", path)
-      sub(/^\.\.?\//, "", path)
-      sub(/\.$/, "", path)
-      print FNR, "path", path
-    }
-    if (!fence) {
-      line = $0
-      while (match(line, /\]\([[:alnum:]_][[:alnum:]_.-]*\.md[)#]/)) {
-        print FNR, "path", "docs/" substr(line, RSTART + 2, RLENGTH - 3)
-        line = substr(line, RSTART + RLENGTH)
+# Check Make commands in code, and paths in code, prose, and Markdown links
+# across all DOC5 reference and tutorial documents.
+for doc in docs/DOC5_API_REFERENCE.md \
+           docs/DOC5_CORPUS_TO_MODEL_TUTORIAL.md \
+           docs/DOC5_BPE_CORPUS_TUTORIAL.md; do
+  awk '
+    function make_references(code,   target) {
+      while (match(code, /(^|[[:space:];(&|])make[[:blank:]]+["\047]?[[:alnum:]_.][[:alnum:]_.-]*/)) {
+        target = substr(code, RSTART, RLENGTH)
+        code = substr(code, RSTART + RLENGTH)
+        sub(/^.*make[[:blank:]]+["\047]?/, "", target)
+        print FNR, "target", target
       }
     }
-  }
-' "${tutorial}" > "${scratch}/tutorial-references"
-while read -r line kind reference; do
-  context="${tutorial}:${line}"
-  case "${kind}" in
-    target) require_make_target "${reference}" "${context}" ;;
-    path) [[ -e "${reference}" ]] || die "${context}: missing path: ${reference}" ;;
-  esac
-done < "${scratch}/tutorial-references"
-printf 'DOC5 tutorial: verified Makefile targets and repository paths\n'
+    /^[[:blank:]]*(```+|~~~+)/ {
+      marker = substr($0, match($0, /[`~]/), 1)
+      if (fence == marker) fence = ""
+      else if (!fence) fence = marker
+      next
+    }
+    {
+      if (fence) make_references($0)
+      else {
+        count = split($0, spans, /`+/)
+        for (i = 2; i < count; i += 2) make_references(spans[i])
+      }
+      line = $0
+      while (match(line, /(^|[^[:alnum:]_./$-])(\.\.?\/)?(docs|include|lib|native|scripts|tests|tools|toolchain|src|internal|benchmarks)\/[[:alnum:]_./+-]+/)) {
+        path = substr(line, RSTART, RLENGTH)
+        line = substr(line, RSTART + RLENGTH)
+        sub(/^[^[:alnum:]_.]/, "", path)
+        sub(/^\.\.?\//, "", path)
+        sub(/\.$/, "", path)
+        print FNR, "path", path
+      }
+      if (!fence) {
+        line = $0
+        while (match(line, /\]\([[:alnum:]_][[:alnum:]_.-]*\.md[)#]/)) {
+          print FNR, "path", "docs/" substr(line, RSTART + 2, RLENGTH - 3)
+          line = substr(line, RSTART + RLENGTH)
+        }
+      }
+    }
+  ' "${doc}" > "${scratch}/doc-references"
+  while read -r line kind reference; do
+    context="${doc}:${line}"
+    case "${kind}" in
+      target) require_make_target "${reference}" "${context}" ;;
+      path) [[ -e "${reference}" ]] || die "${context}: missing path: ${reference}" ;;
+    esac
+  done < "${scratch}/doc-references"
+done
+printf 'DOC5 docs & tutorials: verified Makefile targets, repository paths, and links\n'
+
+if [[ "${DOC5_SKIP_PY_TESTS:-0}" != 1 ]]; then
+  python3 -m unittest -v tests.doc5.test_doc5_source
+fi
 
 if [[ ${1:-} == --check-source ]]; then
   printf 'DOC5 source check: PASS\n'

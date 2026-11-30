@@ -103,9 +103,27 @@ The `limit` field is the stored shard token limit, and `--max-total-tokens 6`
 bounds the total tokens accepted by the command.
 
 The C2 checkpoint holds fixed-profile CPU-f32 training state; it is distinct
-from the C1 logical-parameter format used by IO5. This run establishes one
+from the C1 logical-parameter format used by
+[IO5 quantized interchange](IO5_QUANTIZED_INTERCHANGE.md). This run establishes one
 update, evaluation and one-byte generation for the context-two byte-tokenizer
 profile. It does not establish a general model trainer, longer generation,
 GPU execution, or CPU-v1 release admission. See the [roadmap](ROADMAP.md) for
 their separate gates. Remove the scratch directory and any temporary build
 directory when finished.
+
+## Related guides and opt-in Wave 4–5 contracts
+
+For canonical T2 BPE training and D1 validation with the installed CLI3 binary,
+see the [BPE corpus tutorial](DOC5_BPE_CORPUS_TUTORIAL.md).
+
+The following Wave 4–5 native libraries, Eshkol AOT bridges, and
+interoperability tools are opt-in contracts verified on the pinned Ubuntu 22.04 /
+LLVM 21.1.8 toolchain through their dedicated Make gates (outside the installed
+CLI3 executable and default required CI; indexed in the
+[API reference](DOC5_API_REFERENCE.md)):
+
+- [IO5 quantized interchange](IO5_QUANTIZED_INTERCHANGE.md) (`make test-io5-external-q8-mod5`): native F16/BF16/Q8_0 codecs and external untagged Q8_0 GGUF v3 import with live MOD5-C F32 AOT scoring.
+- [DIST5 data-parallel collectives](DIST5_DATA_PARALLEL.md) (`make test-dist5-weighted-o2`): ABI 1.2 single-host Unix-socket collectives and count-weighted masked-token synchronization for MOD5/I2/O2 AdamW parity.
+- [SPEC5/PKV5 speculative paged-KV rounds](SPEC_PAGED_ROUND.md) (`make test-spec-paged-round`): greedy and stochastic SplitMix64 speculative decoding rounds over model-scoped paged K/V pools.
+- [BCD5 constrained beam step](CONSTRAINED_BEAM_STEP.md) (`make test-constrained-beam`): native constrained beam step and opt-in Eshkol AOT bridge.
+- [PA4-Wider causal attention](PA4_WIDER_ATTENTION.md) (`make test-pa4-wider-m3t`): opt-in K1 CPU-f32 reference and online attention providers verified through M3T transport and multi-step O2 AdamW diagnostics.

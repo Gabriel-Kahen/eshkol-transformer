@@ -64,6 +64,25 @@ or shell command for the indicated component.
 | DATA4 | `internal/data4/lib/data4_report_reader.esk` | `data4-report-validate` | `make test-ci-data4-after-build` | Canonical v2.0 report validation against the D1 summary and exact manifest bytes; v1.0 is rejected. |
 | DATA4 / CLI3 | `native/cli3_data4_extension.esk` | `corpus prepare`, `corpus report-validate`, `data4-report.tsv` | `make test-ci-cli3-after-build`, `bash scripts/test-cli3-data4-installed.sh` | Installed authoring and validation. D1 corpus and report sidecar publish separately. |
 
+## Opt-in Wave 4–5 native, bridge, and interoperability APIs
+
+The entries below index opt-in C11/C++17 native libraries, Eshkol AOT bridges,
+and development/interoperability tools verified on the pinned Ubuntu 22.04 /
+LLVM 21.1.8 toolchain through their dedicated Make gates. They are outside the
+installed CLI3 executable, default TR3/G3 dispatch, and default required CI
+suites; see each linked contract document for exact bounds and remaining open
+integration gates.
+
+| Component | Source | Key symbols or commands | Gate | Scope |
+| --- | --- | --- | --- | --- |
+| PA4-Wider | `include/eshkol_transformer/pa4_wider_attention_abi.h` | `et_pa4_wider_ref_provider_v1`, `et_pa4_wider_online_provider_v1` | `make test-pa4-wider`, `make test-pa4-wider-joint`, `make test-pa4-wider-m3t` | Opt-in K1 ABI 1.0 CPU-f32 causal attention providers (reference and online, `Tk <= 64`, `Dh <= 16`) verified through native M3T transport and multi-step O2 AdamW diagnostics; outside default A2/TR3 dispatch. See [PA4-Wider](PA4_WIDER_ATTENTION.md). |
+| DIST5 | `include/eshkol_transformer/dist5_collectives_abi.h` | `et_dist5_comm_create`, `et_dist5_comm_destroy`, `et_dist5_sync_gradients_f32`, `et_dist5_weighted_sgd_f32`, `et_dist5_weighted_sync_f32` | `make test-dist5`, `make test-dist5-weighted-sgd`, `make test-dist5-weighted-o2` | Opt-in ABI 1.2 single-host Unix-socket collectives and count-weighted masked-token synchronization verified for 2-rank MOD5/I2/O2 AdamW parity; outside default TR3/CLI3 dispatch. See [DIST5](DIST5_DATA_PARALLEL.md). |
+| SPEC5 / PKV5 | `include/eshkol_transformer/spec_paged_round_abi.h` | `et_spec_paged_round_greedy_v1`, `et_spec_paged_round_stochastic_v1`, `et_spec_paged_round_stochastic_request_v1`, `et_spec_paged_round_result_v1` | `make build-spec-paged-round`, `make test-spec-paged-round` | Opt-in greedy and stochastic SplitMix64 speculative decoding rounds over model-scoped paged K/V pools with transactional rollback; consumes caller-supplied CPU-f32 logits and K/V outside default G3/CLI3 dispatch. See [SPEC5/PKV5](SPEC_PAGED_ROUND.md). |
+| BCD5 | `include/eshkol_transformer/constrained_beam_abi.h` | `et_constrained_beam_step_v1` | `make test-constrained-beam`, `make test-beam-cd-live-cpu` | Opt-in zero-allocation failure-atomic native constrained beam step composing BEAM5 and CD5 over caller-supplied CPU-f32 logits; outside default G3/CLI3 dispatch. See [BCD5](CONSTRAINED_BEAM_STEP.md). |
+| BCD5 | `native/constrained_beam_eshkol_bridge.h` | `et_cb_aot_index_create_literal_choices`, `et_cb_aot_index_create_from_artifact`, `et_cb_aot_index_destroy`, `et_cb_aot_step`, `et_cb_aot_copy_bytes`, `et_cb_aot_bytes_equal`, `et_cb_aot_f64_bits` | `make test-constrained-beam`, `bash scripts/test-constrained-beam.sh` | Opt-in Eshkol AOT bridge adding opaque CD5 vocabulary-index lifecycle, fail-closed zero-allocation step dispatch, and checked raw-buffer helpers; outside default G3/CLI3 dispatch. See [BCD5](CONSTRAINED_BEAM_STEP.md). |
+| IO5 | `include/eshkol_transformer/io5_quant_abi.h` | `et_io5_quant_abi_version`, `et_io5_encode_f16`, `et_io5_decode_f16`, `et_io5_encode_bf16`, `et_io5_decode_bf16`, `et_io5_quantize_q8_0`, `et_io5_dequantize_q8_0`, `et_io5_validate_f32_finite` | `make test-io5`, `make test-io5-live-quantized`, `make test-io5-external-q8-mod5` | Opt-in zero-allocation C11/C++17 finite-only F16/BF16 and GGML Q8_0 byte-buffer codecs for lossy C1 weight interchange; no silent pure-Python fallback. See [IO5 quantized interchange](IO5_QUANTIZED_INTERCHANGE.md). |
+| IO5 | `tools/io5/quantized_interchange.py` | `c1-to-safetensors`, `safetensors-to-c1`, `c1-to-gguf`, `gguf-to-c1`, `decode_quantized_gguf`, `--external`, `--tie-head-to-embedding` | `make test-io5-live-quantized`, `make test-io5-external-q8-mod5`, `bash scripts/test-io5-external-q8-mod5.sh` | Opt-in development/interop CLI (fails closed if the native codec library is absent) for lossy F16/BF16 safetensors and F16/Q8_0 GGUF v3 interchange with C1, including external untagged Q8_0 GGUF v3 import and live MOD5-C F32 AOT scoring; distinct from installed CLI3 C2 checkpoints. See [IO5 quantized interchange](IO5_QUANTIZED_INTERCHANGE.md). |
+
 ## Build and validation
 
 | Component | Source | Key symbols or commands | Gate | Scope |
@@ -74,5 +93,7 @@ or shell command for the indicated component.
 | B0 | `scripts/test-b0.sh` | — | `make test-b0`, `make benchmark-attention-supported` | Benchmark evidence for the specifically measured host, build and shapes. |
 
 See the [public API contract](PUBLIC_API_CONTRACT.md) for signatures and
-ownership conventions, the [roadmap](ROADMAP.md) for admission state, and the
-[walkthrough](DOC5_CORPUS_TO_MODEL_TUTORIAL.md) for a reproducible test run.
+ownership conventions, the [roadmap](ROADMAP.md) for admission state, the
+[corpus-to-model walkthrough](DOC5_CORPUS_TO_MODEL_TUTORIAL.md) for the
+installed byte-corpus recipe, and the [BPE corpus tutorial](DOC5_BPE_CORPUS_TUTORIAL.md)
+for canonical T2 BPE training and D1 validation.
