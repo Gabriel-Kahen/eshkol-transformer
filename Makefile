@@ -27,7 +27,10 @@ SHELL := /usr/bin/bash
 	test-e1 test-e1b \
 	test-i1 test-i2 test-i2-native test-k1 test-k2 test-l2 test-l3s test-e3-metrics \
 	test-mod5 test-mod5-aot test-mod5-c2 test-mod5-o2-continuation \
-	test-mp4 test-mp4-mod5 test-ac4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-n2 test-n3k \
+	test-mod5-v256-o2-continuation \
+	test-mp4 test-mp4-mod5 test-mp4-o2-scaler-resume \
+	test-ac4 test-ac4-mp4-o2-replay \
+	test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-n2 test-n3k \
 	test-g3s test-o2 test-tr3-o test-p1 test-p1-native test-python-isolation test-q0 \
 	test-reference-formats test-t1 test-t2 test-t2-trainer test-t2-native-corpus test-data4-pipeline \
 	test-beam-search test-constrained-decode test-paged-kv test-spec-decode \
@@ -40,7 +43,7 @@ SHELL := /usr/bin/bash
 	test-tr3-c-i2-restore-current-main test-tr3-c-o2-restore-current-main \
 	smoke smoke-after-build benchmark benchmark-after-build benchmark-attention \
 	benchmark-attention-supported test-amd4 test-dist5 test-dist5-mod5 \
-	test-dist5-weighted-sgd test-eval5 clean
+	test-dist5-weighted-sgd test-eval5 test-eval5-live-audit-manifest clean
 
 toolchain:
 	/usr/bin/bash scripts/bootstrap-eshkol.sh
@@ -309,14 +312,23 @@ test-mod5-aot:
 test-mod5-o2-continuation:
 	/usr/bin/bash scripts/test-mod5-o2-continuation.sh
 
+test-mod5-v256-o2-continuation:
+	/usr/bin/bash scripts/test-mod5-v256-o2-continuation.sh
+
 test-mod5-c2:
 	/usr/bin/bash scripts/test-mod5-c2.sh
 
 test-mp4-mod5:
 	/usr/bin/bash scripts/test-mp4-mod5.sh
 
+test-mp4-o2-scaler-resume:
+	/usr/bin/bash scripts/test-mp4-o2-scaler-resume.sh
+
 test-ac4:
 	/usr/bin/bash scripts/test-ac4.sh
+
+test-ac4-mp4-o2-replay:
+	/usr/bin/bash scripts/test-ac4-mp4-o2-replay.sh
 
 test-pa4-wider:
 	/usr/bin/bash scripts/test-pa4-wider.sh
@@ -422,6 +434,9 @@ test-dist5-weighted-sgd:
 
 test-eval5:
 	/usr/bin/bash scripts/test-eval5.sh
+
+test-eval5-live-audit-manifest:
+	/usr/bin/bash scripts/test-eval5-live-audit-manifest.sh
 
 .PHONY: test-io5-gguf test-io5-live-quantized
 test-io5-gguf:

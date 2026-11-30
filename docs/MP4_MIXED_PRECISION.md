@@ -327,8 +327,10 @@ ASan/UBSan/LSan (`detect_leaks=1`) build:
   internal handles/builders on both live trained and fresh targets, followed by
   immediate clean retry.
 
-Limitations: model compute, master weights, and O2 optimizer state remain CPU
-F32 while MP4 handles narrow gradient storage and unscaling. Embedding the
-44-byte `et_mp4_loss_scaler_v1` record inside a `C2` checkpoint file container
-and wiring mixed-precision scaler persistence into the `TR3` trainer remain
-separate follow-up work.
+Limitations: current validation of `scripts/test-mp4-o2-scaler-resume.sh` ran
+on host CachyOS Clang 22.1.8 (compatibility-only); pinned Ubuntu 22.04 / Clang
+21.1.8 container replay is pending. Model compute, master weights, and O2
+optimizer state remain CPU F32 while MP4 handles narrow gradient storage and
+unscaling. Embedding the 44-byte `et_mp4_loss_scaler_v1` record inside a `C2`
+checkpoint file container and wiring mixed-precision scaler persistence into the
+`TR3` trainer remain separate follow-up work.

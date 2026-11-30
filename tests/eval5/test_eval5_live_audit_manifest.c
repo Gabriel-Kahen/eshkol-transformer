@@ -322,7 +322,7 @@ static void run_live_g3c4_forwards(
     uint8_t checkpoint_sha256[ET_EVAL5_SHA256_BYTES],
     live_window clean_windows[CLEAN_CASES],
     live_window contam_windows[CONTAM_4B_CASES]) {
-  unsigned char identities[14];
+  static unsigned char identities[14];
   void *owner = et_g3c4_private_model_owner_create_seeded_v1(1729);
   CHECK(owner != NULL);
   for (int64_t i = 0; i < (int64_t)COUNT(identities); ++i)
