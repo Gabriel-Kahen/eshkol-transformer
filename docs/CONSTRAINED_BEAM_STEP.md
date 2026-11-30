@@ -41,16 +41,96 @@ the index are borrowed for the call.
 The native leaf follows BEAM5's limits of 8 beams, 4096 vocabulary tokens, and
 256 total tokens per hypothesis. It stages a fixed-size binary64 matrix, one
 F32 row, and one BEAM5 state on the calling thread's stack. The optimized
-pinned x86-64 build requires 378,808 bytes (about 370 KiB) of automatic storage for the wrapper
-frame, plus the called functions' frames. The leaf does not allocate on the heap. It consumes caller-provided
-logits and has no model, tokenizer, G3, CLI or AOT dispatch integration.
+pinned x86-64 build requires 378,808 bytes (about 370 KiB) of automatic storage
+for the wrapper frame, plus the called functions' frames. The native step does
+not allocate on the heap. It consumes caller-provided logits and has no model,
+tokenizer, G3, or CLI dispatch integration.
 
-Run `CC=clang-21 CXX=clang++-21 make test-constrained-beam` on the repository's
-Ubuntu 22.04 / Clang 21.1.8 image
-`sha256:68e2e292a255c9b42206e2298d12770aea7594ff9b82219460cb27ee28dbdc99`.
-The gate checks the C++ header and native object symbols, then runs optimized
-and sanitizer tests for cross-row branching, normalized scores, processor
-ordering, completion, failure atomicity, and the maximum supported geometry.
+## Opt-in Eshkol AOT bridge
+
+For compiled Eshkol AOT callers (`--strict-types --optimize 0 --no-stdlib`),
+include `native/constrained_beam_eshkol_bridge.h` and link
+`native/constrained_beam_eshkol_bridge.c` alongside the BEAM5 AOT bridge and
+native BEAM5, CD5, and constrained-beam archives:
+
+- `libeshkol_transformer_constrained_beam_aot.a` (`native/constrained_beam_eshkol_bridge.c`)
+- `libeshkol_transformer_constrained_beam.a` (`native/constrained_beam.c`)
+- `libeshkol_transformer_beam_search_aot.a` (`native/beam_search_eshkol_bridge.c`)
+- `libeshkol_transformer_beam_search.a` (`native/beam_search.c`)
+- `libeshkol_transformer_constrained_decode.a` (`native/constrained_decode.c`)
+
+```sh
+eshkol-run --strict-types --optimize 0 --no-stdlib \
+  -L build/constrained_beam -L build/beam_search -L build/constrained_decode \
+  --lib eshkol_transformer_constrained_beam_aot \
+  --lib eshkol_transformer_constrained_beam \
+  --lib eshkol_transformer_beam_search_aot \
+  --lib eshkol_transformer_beam_search \
+  --lib eshkol_transformer_constrained_decode \
+  tests/constrained_beam/test_constrained_beam_aot.esk \
+  -o constrained-beam-aot
+```
+
+The bridge accepts raw `void *` buffer and handle pointers so Eshkol FFI
+addresses (including misaligned `ptr-add` values) are validated fail-closed
+without misaligned-pointer UB:
+
+- **Opaque CD5 index lifecycle (`et_cd_status`)**:
+  `et_cb_aot_index_create_literal_choices` and
+  `et_cb_aot_index_create_from_artifact` validate alignment, bounds
+  (`2 <= vocab_size <= 4096`, `1 <= num_choices <= 256`,
+  `token_len <= 256`), and output-cell disjointness, preserving
+  `*out_index_cell` untouched on any error. Inspect live handles with
+  `et_cb_aot_index_{vocab_size,eos_token_id,num_states,live_states,start_state}`
+  (returning `-1` on invalid handles) and destroy each handle at most once with
+  `et_cb_aot_index_destroy`.
+- **Constrained beam step dispatch (`et_beam_status`)**:
+  `et_cb_aot_step` validates pointer alignment, handle magic, non-negative
+  dimensions, and handle/beam/logit disjointness before delegating to
+  `et_constrained_beam_step_v1`. It performs zero heap allocations and preserves
+  the full caller-owned `et_beam_state_v1` byte for byte on any error.
+- **Checked buffer & bit-inspection helpers**:
+  `et_cb_aot_store_f32`, `et_cb_aot_load_f32`, `et_cb_aot_store_u8`,
+  `et_cb_aot_load_u8`, `et_cb_aot_copy_bytes`, `et_cb_aot_bytes_equal`, and
+  `et_cb_aot_f64_bits`.
+
+### Gate and verified limitations
+
+Run `CC=clang-21 CXX=clang++-21 make test-constrained-beam` (or
+`bash scripts/test-constrained-beam.sh`) on the repository's pinned Ubuntu 22.04
+/ LLVM 21.1.8 toolchain (`toolchain/eshkol.lock`). The gate verifies:
+
+1. Deterministic static archive builds (built twice from fresh directories and
+   compared byte for byte) and exact `nm` export/import symbol audits for both
+   `constrained_beam.o` (zero heap allocation) and
+   `constrained_beam_eshkol_bridge.o`.
+2. C++17 header compilation and linkage across both
+   `eshkol_transformer/constrained_beam_abi.h` and
+   `constrained_beam_eshkol_bridge.h`.
+3. Optimized (`-O2`, with `--wrap=malloc/calloc/realloc/free` enforcing zero
+   heap allocation inside `et_cb_aot_step`) and ASan/UBSan/LSan
+   (`detect_leaks=1:halt_on_error=1`) native C11 tests covering cross-row
+   branching, normalized scores, processor ordering, completion, artifact
+   parsing/tamper rejection, failure atomicity, and maximum geometry.
+4. Two fresh pinned Eshkol AOT compilations
+   (`--strict-types --optimize 0 --no-stdlib`) of
+   `tests/constrained_beam/test_constrained_beam_aot.esk`, verifying
+   **byte-identical ELF** binaries, identical stdout, bit-exact IEEE-754
+   binary64 score parity against the native C oracle, and atomic
+   beam-preservation negatives (forbidden-column NaN/+Inf/-Inf, invalid active
+   and finished histories, aliasing, misaligned pointers, mismatched index,
+   exhausted budget, `ET_BEAM_ERR_NO_VALID_TOKENS`) leaving caller beam state
+   intact for clean retry.
+
+Verified limitations:
+
+- Bounded to BEAM5 geometry (`1..8` beams, `2..4096` vocabulary tokens,
+  `<= 256` total sequence tokens per hypothesis).
+- Index creation allocates heap storage for the handle and CD5 tables (caller
+  must call `et_cb_aot_index_destroy`); `et_cb_aot_step` performs zero heap
+  allocations.
+- Consumes caller-provided CPU binary32 logits and caller-supplied grammars;
+  public model forward, tokenizer, G3, and CLI dispatch remain separate.
 
 ## Live CPU witness
 
