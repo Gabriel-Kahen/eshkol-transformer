@@ -56,6 +56,7 @@ SUITES = (
     "bpe-boundary",
     "shard-loader",
     "data4-corpus",
+    "tr3-public-installed",
     "c2-format",
     "c2-state",
     "c2-save",

@@ -13,7 +13,70 @@ ENGINE = ".github/workflows/full-coverage.yml"
 
 class TopologyTests(unittest.TestCase):
     def test_current_complete_graph(self):
-        self.assertEqual(check(ROOT), 23)
+        self.assertEqual(check(ROOT), 24)
+
+    def test_tr3_public_installed_inventory_and_failure_propagation(self):
+        engine = (ROOT / ENGINE).read_text()
+        make = (ROOT / "Makefile").read_text()
+        script = (ROOT / "scripts/test-tr3-public-installed-linked.sh").read_text()
+        entry = ("          - suite: tr3-public-installed\n"
+                 "            test_target: test-ci-tr3-public-after-build\n"
+                 "            timeout: 120\n")
+        command = "/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host"
+        mutations = [
+            (ENGINE, engine, entry, ""),
+            (ENGINE, engine, entry, entry + entry),
+            (ENGINE, engine, entry, entry.replace("timeout: 120", "timeout: 3")),
+            (ENGINE, engine, entry, entry + "            if: false\n"),
+            (ENGINE, engine, " || matrix.suite == 'tr3-public-installed'", ""),
+            ("Makefile", make, command, ":"),
+            ("Makefile", make, command, command + " || true"),
+            ("Makefile", make, command, "/usr/bin/bash scripts/test-tr3-public-installed-linked.sh"),
+            ("tests/ci/evidence.py", (ROOT / "tests/ci/evidence.py").read_text(),
+             '    "tr3-public-installed",\n', ""),
+            ("scripts/test-tr3-public-installed-linked.sh", script, "verify_toolchain", ":"),
+            ("scripts/test-tr3-public-installed-linked.sh", script,
+             "${RUNNER_TEMP:-${TMPDIR:-/tmp}}", "/tmp"),
+            ("scripts/test-tr3-public-installed-linked.sh", script,
+             "ESHKOL_ARENA_POISON=1", "ESHKOL_ARENA_POISON=0"),
+            ("scripts/test-tr3-public-installed-linked.sh", script,
+             "tests.tr3_public_installed.check_unequal_reference",
+             "tests.tr3_public_installed.disabled_reference"),
+            ("scripts/test-tr3-public-installed-linked.sh", script,
+             "tests.tr3_public_installed.check_one_batch_overfit",
+             "tests.tr3_public_installed.disabled_overfit"),
+            ("scripts/test-tr3-public-installed-linked.sh", script,
+             "tests.tr3_public_installed.check_heldout",
+             "tests.tr3_public_installed.disabled_heldout"),
+            ("scripts/test-tr3-public-installed-linked.sh", script,
+             "TR3-PUBLIC-FRESH-RESUME-PASS", "TR3-PUBLIC-FRESH-RESUME-SKIPPED"),
+        ]
+        for path, text, before, after in mutations:
+            with self.subTest(path=path, mutation=before):
+                self.assertIn(before, text)
+                with self.assertRaises((AssertionError, KeyError)):
+                    check(ROOT, {path: text.replace(before, after)})
+
+        failed = "test-tr3-public-installed-linked.sh"
+        for target in ("test-after-build", "test-acceptance-predecessors-after-build",
+                       "test-ci-tr3-public-after-build"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "Makefile").write_text(make)
+                (root / "scripts").mkdir()
+                for name in set(re.findall(r"scripts/([a-zA-Z0-9_.-]+\.sh)", make)):
+                    (root / "scripts" / name).write_text(
+                        "#!/usr/bin/bash\necho " + name + " \"$*\" >> called\n" +
+                        ("exit 73\n" if name == failed else "exit 0\n"))
+                result = subprocess.run(["make", target], cwd=root, capture_output=True,
+                                        text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Error 73", result.stderr)
+                calls = (root / "called").read_text().splitlines()
+                self.assertEqual(calls[-1], f"{failed} --host")
+                self.assertEqual(
+                    sum(1 for line in calls if line.startswith(failed)), 1
+                )
 
     def test_data4_inventory_and_failure_propagation(self):
         engine = (ROOT / ENGINE).read_text()

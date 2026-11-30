@@ -14,6 +14,7 @@ SHELL := /usr/bin/bash
 	test-ci-tokenizer-bpe-after-build \
 	test-ci-tokenizer-bpe-boundary-after-build test-ci-dataset-after-build \
 	test-ci-dataset-resources-after-build test-ci-data4-after-build \
+	test-ci-tr3-public-after-build test-tr3-public-installed \
 	test-doc5-source test-doc5 \
 	test-ci-topology \
 	test-a0 test-a2 test-b0 test-c1 test-c2 test-c2-codec test-c2-core \
@@ -162,6 +163,7 @@ test-after-build:
 	/usr/bin/bash scripts/test-cli3-ci.sh
 	/usr/bin/bash scripts/test-data4-source.sh
 	/usr/bin/bash scripts/test-data4-native.sh
+	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
 
 test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test.sh
@@ -201,6 +203,7 @@ test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test-cli3-ci.sh
 	/usr/bin/bash scripts/test-data4-source.sh
 	/usr/bin/bash scripts/test-data4-native.sh
+	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
 
 test-acceptance-c2-after-build:
 	/usr/bin/bash scripts/test-c2.sh
@@ -284,6 +287,12 @@ test-ci-dataset-resources-after-build:
 test-ci-data4-after-build:
 	/usr/bin/bash scripts/test-data4-source.sh
 	/usr/bin/bash scripts/test-data4-native.sh
+
+test-ci-tr3-public-after-build:
+	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
+
+test-tr3-public-installed: configure
+	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
 
 test-ci-topology:
 	/usr/bin/bash scripts/check-ci-topology.sh

@@ -22,6 +22,7 @@ SUITES = [
     ("bpe-boundary", "test-ci-tokenizer-bpe-boundary-after-build", 75),
     ("shard-loader", "test-ci-dataset-after-build", 75),
     ("data4-corpus", "test-ci-data4-after-build", 75),
+    ("tr3-public-installed", "test-ci-tr3-public-after-build", 120),
 ] + [(f"c2-{g}", f"test-ci-c2-{g}-after-build", 240) for g in GROUPS]
 FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test.sh", "check_a0_api_contract.sh", "test-k1.sh", "test-a2.sh",
@@ -30,7 +31,7 @@ FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test-k2.sh", "test-n2.sh", "test-n3k.sh", "test-g3s.sh", "test-o2.sh", "test-tr3-o.sh",
     "test-x1.sh",
     "test-p1.sh", "test-d1.sh", "test-d2.sh", "test-e3-d2.sh", "test-c1.sh", "test-c2.sh",
-    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh",
+    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host",
 )]
 CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
 
@@ -209,7 +210,9 @@ def check(root, overrides=None):
         "Upload tested CLI3 binary"}
     assert suite.count("if:") == 3
     for name in ("Select pinned oracle Python", "Install pinned development oracle"):
-        assert field(ss[name], 8, "if") == "matrix.suite == 'native-numerics' || matrix.suite == 'native-optimizer' || matrix.suite == 'model-composition'"
+        assert field(ss[name], 8, "if") == (
+            "matrix.suite == 'native-numerics' || matrix.suite == 'native-optimizer' "
+            "|| matrix.suite == 'model-composition' || matrix.suite == 'tr3-public-installed'")
     assert run(ss["Build suite prerequisites"]) == [
         "started=$SECONDS", 'if [[ "${{ matrix.suite }}" == canonical-build ]]; then',
         "  make clean && make build", "else",
@@ -381,6 +384,36 @@ def check(root, overrides=None):
     assert targets["test-ci-data4-after-build"] == [
         "/usr/bin/bash scripts/test-data4-source.sh",
         "/usr/bin/bash scripts/test-data4-native.sh"]
+    assert targets["test-ci-tr3-public-after-build"] == [
+        "/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host"]
+    assert targets["test-tr3-public-installed"] == [
+        "/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host"]
+    tr3_public = read("scripts/test-tr3-public-installed-linked.sh")
+    for required in (
+        "set -euo pipefail",
+        "verify_toolchain",
+        "${RUNNER_TEMP:-${TMPDIR:-/tmp}}",
+        "ESHKOL_JIT_CACHE=0",
+        "ESHKOL_ARENA_POISON=1",
+        "tests.tr3_public_installed.test_overfit_source_contract",
+        "tests.tr3_public_installed.test_overfit_checker",
+        "tests.tr3_public_installed.test_heldout_checker",
+        "tests.tr3_public_installed.check_unequal_reference",
+        "tests.tr3_public_installed.check_unequal_witness",
+        "tests.tr3_public_installed.check_one_batch_overfit",
+        "tests.tr3_public_installed.check_heldout",
+        'cmp "${source_manifest}" "${evidence}/source-closure.txt"',
+        'cmp native/tr3_public_installed_exports.txt "${out}/global-defined.txt"',
+        'cmp "${undefined_manifest}" \\\n  "${evidence}/undefined-symbols.txt"',
+        "TR3-PUBLIC-OPERANDS-PASS",
+        "TR3-PUBLIC-METRICS-LINKED-PASS",
+        "TR3-PUBLIC-STEP-AOT-PASS",
+        "TR3-PUBLIC-FRESH-RESUME-PASS",
+        "TR3-PUBLIC-EVALUATE-AOT-PASS",
+        "TR3-HELDOUT-AOT-PASS",
+        "TR3-PUBLIC-METRICS-BRIDGE-PASS",
+    ):
+        assert required in tr3_public, required
     evidence_tree = ast.parse(read("tests/ci/evidence.py"))
     evidence_suites = [node for node in evidence_tree.body if isinstance(node, ast.Assign)
                       and any(isinstance(t, ast.Name) and t.id == "SUITES" for t in node.targets)]
