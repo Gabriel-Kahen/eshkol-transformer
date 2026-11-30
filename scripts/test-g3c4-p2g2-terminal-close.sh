@@ -175,7 +175,7 @@ WRAPPER
     done
   done
   local fault status log_prefix
-  for fault in tail-unarmed tail-stale-head; do
+  for fault in tail-unarmed tail-stale-head escaped-tamper; do
     log_prefix="$evidence/$mode-failstop-$fault"
     status=0
     "${runtime[@]}" ESHKOL_ARENA_POISON=1 \

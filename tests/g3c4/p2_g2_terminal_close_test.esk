@@ -81,7 +81,18 @@
               (newline)
               (tc-flush)
               (g3c4-p2g2-terminal-close-commit-tail! dummy))
-            (exit 2))))
+            (if (string=? mode "escaped-tamper")
+                (let ((gen (g3c4-generator-create-internal
+                             model tokenizer (config 'greedy 7 #f))))
+                  (display "P2/G2 terminal close intentional escaped-tamper fail-stop")
+                  (newline)
+                  (tc-flush)
+                  (g3c4-p2g2-terminal-close-probed-internal gen prompt-a
+                    (lambda (stage view)
+                      (if (eq? stage 'before-terminal-commit)
+                          (let ((bundle (vector-ref view 2)))
+                            (vector-set! bundle 0 (make-bytevector 1 0)))))))
+                (exit 2)))))
   (exit 3))
 
 (define (verify-terminal-shell generator input expected-count)
@@ -212,8 +223,8 @@
                     (check "begin I1 + staged-A2 leases"
                            (and (= (tc-i1-lease native out-native 1) 0)
                                 (= (tc-a2-staged native out-native 1) 0)))
-                    (check "held leases reject abort in-region"
-                           (rejects? 'invalid-state (lambda () (abort!))))
+                    (check "held staged-A2 + I1 leases reject abort in-region"
+                           (rejects? 'invalid-argument (lambda () (abort!))))
                     (check "end staged-A2 lease"
                            (= (tc-a2-staged native out-native 0) 0))
                     (check "held I1 lease alone still rejects abort"
@@ -241,11 +252,14 @@
                     (check "begin post-prefix I1 + staged-A2 leases"
                            (and (= (tc-i1-lease native out-native 1) 0)
                                 (= (tc-a2-staged native out-native 1) 0)))
-                    (check "post-prefix held leases reject abort"
+                    (check "post-prefix held staged-A2 + I1 leases reject abort"
+                           (rejects? 'invalid-argument (lambda () (abort!))))
+                    (check "end post-prefix staged-A2 lease"
+                           (= (tc-a2-staged native out-native 0) 0))
+                    (check "post-prefix held I1 lease alone still rejects abort"
                            (rejects? 'invalid-state (lambda () (abort!))))
-                    (check "end post-prefix staged-A2 + I1 leases"
-                           (and (= (tc-a2-staged native out-native 0) 0)
-                                (= (tc-i1-lease native out-native 0) 0)))
+                    (check "end post-prefix I1 lease"
+                           (= (tc-i1-lease native out-native 0) 0))
                     (check "post-prefix abort succeeds" (abort!))
                     (g3c4-fail 'unsupported 'fixture "controlled P3 rollback"))))))))
     (check "P3 rollback restored registry, anchors, cache len 3"
@@ -253,15 +267,33 @@
            (eq? (vector-ref g3c4-p2g2-terminal-anchors 0) prev-t-anchors)
            (= (tc-idle native) 1)
            (= (tc-cache-len native) 3)))
-    ;; 4. Tampering tests rejected before commit, preserving clean retry.
-    (check "carrier substitution before terminal commit rejected recoverably"
-      (rejects? 'invalid-state
+    ;; 4. In-region carrier substitution is rejected recoverably; repairing it
+    ;;    before unwind allows clean abort rollback and subsequent clean retry.
+    (check "carrier substitution before terminal commit rejected in-region"
+      (rejects? 'unsupported
         (lambda ()
           (g3c4-p2g2-terminal-close-probed-internal gen prompt-a
             (lambda (stage view)
               (if (eq? stage 'before-terminal-commit)
-                  (let ((bundle (vector-ref view 2)))
-                    (vector-set! bundle 0 (make-bytevector 1 0)))))))))
+                  (let* ((bundle (vector-ref view 2))
+                         (abort! (vector-ref view 4))
+                         (verify! (vector-ref view 5))
+                         (orig (vector-ref bundle 0)))
+                    (vector-set! bundle 0 (make-bytevector 1 0))
+                    (check "substituted carrier fails verify-state in-region"
+                           (rejects? 'invalid-state (lambda () (verify!))))
+                    (check "substituted carrier fails abort in-region"
+                           (rejects? 'invalid-state (lambda () (abort!))))
+                    (vector-set! bundle 0 orig)
+                    (check "repaired carrier authenticates and aborts cleanly"
+                           (and (verify!) (abort!)))
+                    (g3c4-fail 'unsupported 'fixture
+                               "controlled post-tamper rollback"))))))))
+    (check "post-tamper rollback restored registry, anchors, and idle state"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-anchors 0) prev-t-anchors)
+           (= (tc-idle native) 1)
+           (= (tc-cache-len native) 3)))
     (check "clean retry succeeds after rollbacks and tamper rejection"
       (vector? (verify-terminal-shell gen prompt-a 2)))
     (g3c4-p2g2-terminal-carriers-retire! earlier-bundle)
