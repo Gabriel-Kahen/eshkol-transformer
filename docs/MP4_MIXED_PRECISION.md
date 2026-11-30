@@ -251,3 +251,84 @@ scaled peaks at rejection were 70,400 for F16 and approximately
 `3.3995008e38` for BF16. The model computation, master weights and optimizer
 state use CPU F32. This witness covers gradient storage and scaler behavior
 during an in-process optimizer trajectory.
+
+## Scaler-record persistence and O2 AdamW continuation
+
+The scaler-resume continuation witness composes the admitted 44-byte
+checksummed `et_mp4_loss_scaler_encode_v1` / `et_mp4_loss_scaler_decode_v1`
+record with the existing `MOD5` GQA parameter snapshots and `O2` AdamW state
+snapshot/reconstruction/load APIs without changing any MP4 or O2 ABI.
+
+### Staged reload contract
+
+Callers restoring a coupled `O2` optimizer and `MP4` loss scaler must stage
+validation before mutating live state:
+
+1. Decode the 44-byte scaler record into temporary storage with
+   `et_mp4_loss_scaler_decode_v1` (verifying length, magic, CRC-32/ISO-HDLC,
+   version 1, and all scaler invariants).
+2. Reconstruct the `et_o2_optimizer_state` via
+   `et_o2_optimizer_state_reconstruct_{create,set,prepare,commit}_v1`, always
+   aborting any uncommitted builder.
+3. Load the reconstructed state into the live `O2` optimizer via
+   `et_o2_optimizer_load_state_v1` and release the temporary state handle.
+4. Commit the decoded `et_mp4_loss_scaler_v1` only after both decode and `O2`
+   load return success.
+
+Under this protocol, any malformed scaler record, corrupted O2 moment or
+option, reconstruct commit failure, or target shape mismatch leaves both the
+live `O2` optimizer (weights, `exp_avg`, `exp_avg_sq`, options, completed
+updates, and schedule factor) and the live `MP4` scaler byte-for-byte
+unchanged, allowing an immediate clean retry on the same live objects.
+
+### Coverage and limitations
+
+```bash
+bash scripts/test-mp4-o2-scaler-resume.sh
+```
+
+`tests/mp4/test_mp4_o2_scaler_resume.c` exercises both `f16` and `bf16` on the
+admitted CPU-f32 `MOD5` GQA fixture (9 parameter tensors, 400 active
+parameters) against the built `libeshkol_transformer_mod5.a` and
+`libeshkol_transformer_mp4.a` archives (`-O2`) and a sanitized
+ASan/UBSan/LSan (`detect_leaks=1`) build:
+
+- **Numerical gradient check**: verifies all 400 active parameters by central
+  finite differences (`h = 2^-9`) against both raw `MOD5` F32 gradients and
+  `MP4` narrow-stored/unscaled F32 gradients (`atol=2e-5, rtol=0.005` for
+  `f16`; `atol=1e-4, rtol=0.02` for `bf16`).
+- **Bit-exact save/reload continuation**: compares an uninterrupted 7-attempt
+  control trajectory (6 accepted AdamW updates across linear warmup and decay
+  plus 1 calibrated finite-overflow narrowing rejection at attempt 2 causing
+  scaler backoff and zero gradient-plan/optimizer-step calls, followed by
+  same-target retry, regrowth, and clamped growth) against two split
+  save/reload trajectories using unaligned 44-byte wire buffers, fresh `MOD5`
+  parameters, fresh `O2` optimizers, and fresh scalers:
+  - Boundary (a): save/reload after attempt 0 (pending growth,
+    `clean_steps == 1` of 2, `completed == 1`), resuming directly into scale
+    growth, overflow backoff, retry, regrowth, and linear decay.
+  - Boundary (b): save/reload after attempt 2 (post-backoff,
+    `scale == max_scale / 2`, `clean_steps == 0`, `completed == 2`), resuming
+    directly into the identical-target retry, regrowth, and linear decay.
+  - Every attempt checks bit-exact parity of raw/scaled/narrow/unscaled
+    gradients, statuses, weights, `exp_avg`, `exp_avg_sq`, per-parameter
+    options, completed-update counter, schedule factor, scaler struct and
+    re-encoded 44-byte record, and loss bits, plus fresh-process `cmp` parity
+    across normal, repeat, and sanitized runs.
+- **Negative reload and clean retry**: rejects `NULL`, truncated (`0..43`), and
+  oversized (`45..46`) buffers; all 352 single-bit checksum mutations; wrong
+  magic and unsupported versions (`0`, `2`, `UINT32_MAX`) with recomputed valid
+  CRCs; non-finite and out-of-contract decoded `scale`, `growth_factor`,
+  `backoff_factor`, `growth_interval`, `clean_steps`, `min_scale`, and
+  `max_scale` fields with recomputed valid CRCs; tampered O2 moments (`NaN`
+  `exp_avg`, negative `exp_avg_sq`), invalid O2 options (`beta1 = 1`),
+  reconstruct commit faults, and wrong-shape target models — confirming
+  untouched live O2 state, untouched live scaler bytes, and zero leaked O2
+  internal handles/builders on both live trained and fresh targets, followed by
+  immediate clean retry.
+
+Limitations: model compute, master weights, and O2 optimizer state remain CPU
+F32 while MP4 handles narrow gradient storage and unscaling. Embedding the
+44-byte `et_mp4_loss_scaler_v1` record inside a `C2` checkpoint file container
+and wiring mixed-precision scaler persistence into the `TR3` trainer remain
+separate follow-up work.
