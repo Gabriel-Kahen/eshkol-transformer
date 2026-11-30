@@ -1,0 +1,747 @@
+;;; Opt-in P2/G2 multi-token (1..2 token + EOS) generation result facade.
+;;; Load after g3c4_p2g2_terminal_i1_clone_extension.esk.
+;;; Never install this source over the existing G1/CLI3 generation facades;
+;;; existing G1/CLI3 surfaces retain zero drift until separate package admission.
+
+(extern void g3c4-p2g2-facade-fail-stop i64 :real _Exit)
+
+;;; Observable detached G2/EOS facade result root, paired with unforgeable
+;;; lexical shadow proofs inside the closure below.
+(define g3c4-p2g2-facade-results (vector '()))
+
+(define (g3c4-p2g2-facade-enabled?)
+  (and (vector-ref g3c4-p2g2-ownership-gate 0)
+       (g3c4-call-tuple? 2 2)))
+
+(define (g3c4-p2g2-facade-rethrow caught operation)
+  (let ((unreachable
+          (if (transformer-error? caught)
+              (et-e1b-private-raise
+                (transformer-error-category caught) operation
+                "P2/G2 generation facade rejected the request"
+                (transformer-error-details caught) #f)
+              (et-e1b-private-raise
+                'internal operation
+                "P2/G2 generation facade dependency failed" '() #f))))
+    unreachable))
+
+(define-syntax g3c4-p2g2-facade-boundary
+  (syntax-rules ()
+    ((_ operation body ...)
+     (guard (caught (#t (g3c4-p2g2-facade-rethrow caught operation)))
+       body ...))))
+
+(define (g3c4-p2g2-facade-result-record-for shell)
+  (let loop ((remaining (vector-ref g3c4-p2g2-facade-results 0)))
+    (cond ((null? remaining) #f)
+          ((eq? (vector-ref (car remaining) 0) shell) (car remaining))
+          (else (loop (cdr remaining))))))
+
+(define (g3c4-p2g2-facade-tombstone-record! record)
+  (vector-set! record 0 #f)
+  (vector-set! record 1 #f)
+  (vector-set! record 2 #f)
+  (vector-set! record 3 #f)
+  (vector-set! record 4 #f)
+  (vector-set! record 5 #f)
+  (vector-set! record 6 #f)
+  (vector-set! record 7 #f)
+  (vector-set! record 8 'dead)
+  (vector-set! record 9 #f)
+  #t)
+
+(define (g3c4-p2g2-facade-rng-copy snapshot)
+  (vector g3c4-rng-algorithm
+          (vector-ref snapshot 1)
+          (vector-ref snapshot 2)
+          (vector-ref snapshot 3)
+          (vector-ref snapshot 4)))
+
+(define (g3c4-p2g2-facade-rng-equal? a b)
+  (and (g3c4-rng-snapshot? a)
+       (g3c4-rng-snapshot? b)
+       (= (vector-ref a 1) (vector-ref b 1))
+       (= (vector-ref a 2) (vector-ref b 2))
+       (= (vector-ref a 3) (vector-ref b 3))
+       (= (vector-ref a 4) (vector-ref b 4))))
+
+(define (g3c4-p2g2-facade-profile-config config operation)
+  (let ((slots (make-vector 16 #f))
+        (has-rng #f)
+        (rng-shell #f))
+    (let walk ((tail config) (index 0))
+      (if (= index 16)
+          (if (not (null? tail))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 config must have exactly eight pairs"))
+          (if (not (and (pair? tail) (pair? (cdr tail))))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 config must be a proper flat list")
+              (let ((key (car tail)) (value (car (cdr tail))))
+                (if (and (eq? key ':profile)
+                         (not (eq? value 'diagnostic-c4-p2g2)))
+                    (g3c4-fail 'invalid-argument operation
+                               "P2/G2 facade requires profile diagnostic-c4-p2g2"))
+                (if (eq? key ':rng)
+                    (begin (set! has-rng #t) (set! rng-shell value)))
+                (vector-set! slots index key)
+                (vector-set! slots (+ index 1)
+                  (if (eq? key ':profile) g3c4-model-profile value))
+                (walk (cdr (cdr tail)) (+ index 2))))))
+    (if has-rng
+        (let ((rng-raw (g3c4-registry-find rng-shell operation)))
+          (if (not (and (vector? rng-raw) (= (vector-length rng-raw) 12)
+                        (eq? (vector-ref rng-raw 1) 'rng)))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 :rng must be a registered C4 RNG"))))
+    (list (vector-ref slots 0) (vector-ref slots 1)
+          (vector-ref slots 2) (vector-ref slots 3)
+          (vector-ref slots 4) (vector-ref slots 5)
+          (vector-ref slots 6) (vector-ref slots 7)
+          (vector-ref slots 8) (vector-ref slots 9)
+          (vector-ref slots 10) (vector-ref slots 11)
+          (vector-ref slots 12) (vector-ref slots 13)
+          (vector-ref slots 14) (vector-ref slots 15))))
+
+(define (g3c4-p2g2-facade-stop-reason-valid? reason)
+  (or (eq? reason 'eos) (eq? reason 'max-new-tokens)))
+
+(define (g3c4-p2g2-facade-bytes-equal? left right count)
+  (and (bytevector? left) (bytevector? right)
+       (= (bytevector-length left) count)
+       (= (bytevector-length right) count)
+       (let loop ((index 0))
+         (if (= index count) #t
+             (and (= (bytevector-u8-ref left index)
+                     (bytevector-u8-ref right index))
+                  (loop (+ index 1)))))))
+
+(define (g3c4-p2g2-facade-t1-decode-ids tokenizer id0 id1 count operation)
+  (if (not (and (m3t-exact-i64? count) (or (= count 1) (= count 2))
+                (m3t-exact-i64? id0) (>= id0 0) (<= id0 255)
+                (if (= count 1)
+                    (= id1 0)
+                    (and (m3t-exact-i64? id1) (>= id1 0) (<= id1 255)))))
+      (g3c4-fail 'invalid-state operation
+                 "P2/G2 generated token IDs out of raw V256 bounds"))
+  (let* ((staging-bytes (* count 8))
+         (staging (make-bytevector staging-bytes 0)))
+    (guard (caught
+             (#t
+               (g3c4-p2g2-zero-bytes! staging staging-bytes)
+               (if (transformer-error? caught)
+                   (raise caught)
+                   (g3c4-fail 'internal operation
+                              "P2/G2 canonical T1 decode failed"))))
+      (t1-core-write-i64-le! staging 0 id0)
+      (if (= count 2) (t1-core-write-i64-le! staging 8 id1))
+      (let ((decoded (t1-private-tokenizer-decode-staging tokenizer staging)))
+        (g3c4-p2g2-zero-bytes! staging staging-bytes)
+        (if (not (and (bytevector? decoded)
+                      (= (bytevector-length decoded) count)
+                      (= (bytevector-u8-ref decoded 0) id0)
+                      (if (= count 2)
+                          (= (bytevector-u8-ref decoded 1) id1)
+                          #t)))
+            (g3c4-fail 'invalid-state operation
+                       "P2/G2 canonical T1 decode disagrees with token IDs"))
+        decoded))))
+
+(define g3c4-p2g2-facade-result-entry-live #f)
+(define g3c4-p2g2-facade-generator-create #f)
+(define g3c4-p2g2-facade-generator-close! #f)
+(define g3c4-p2g2-facade-input-create #f)
+(define g3c4-p2g2-facade-tensor-release! #f)
+(define g3c4-p2g2-facade-generate-probed! #f)
+(define g3c4-p2g2-facade-generate! #f)
+(define g3c4-p2g2-facade-result-token-count #f)
+(define g3c4-p2g2-facade-result-stop-reason #f)
+(define g3c4-p2g2-facade-result-ids-handle #f)
+(define g3c4-p2g2-facade-result-ids #f)
+(define g3c4-p2g2-facade-result-text #f)
+(define g3c4-p2g2-facade-result-cache-length #f)
+(define g3c4-p2g2-facade-result-rng #f)
+(define g3c4-p2g2-facade-result-release! #f)
+
+(let ((facade-proofs (vector '())))
+  (define (proof-for shell)
+    (let loop ((remaining (vector-ref facade-proofs 0)))
+      (cond ((null? remaining) #f)
+            ((eq? (vector-ref (car remaining) 0) shell) (car remaining))
+            (else (loop (cdr remaining))))))
+
+  (define (tombstone-proof! proof)
+    (let ((text-copy (vector-ref proof 5)))
+      (if (bytevector? text-copy)
+          (g3c4-p2g2-zero-bytes! text-copy (bytevector-length text-copy))))
+    (vector-set! proof 0 #f)
+    (vector-set! proof 1 #f)
+    (vector-set! proof 2 #f)
+    (vector-set! proof 3 #f)
+    (vector-set! proof 4 #f)
+    (vector-set! proof 5 #f)
+    (vector-set! proof 6 #f)
+    (vector-set! proof 7 #f)
+    (vector-set! proof 8 #f)
+    #t)
+
+  (define (live-result-tuple shell operation)
+    (let ((entry (g3c4-registry-find shell operation)))
+      (if (not (and (vector? entry) (= (vector-length entry) 12)
+                    (eq? (vector-ref entry 1) 'p2g2-facade-result)))
+          (g3c4-fail 'invalid-argument operation
+                     "identity is not a P2/G2 generation result"))
+      (let* ((record (g3c4-p2g2-facade-result-record-for shell))
+             (proof (proof-for shell)))
+        (if (not (and (= (g3c4-p2g2-terminal-shell-count shell) 1)
+                      record (vector? record) (= (vector-length record) 10)
+                      proof (vector? proof) (= (vector-length proof) 9)
+                      (eq? (vector-ref entry 0) shell)
+                      (eq? (vector-ref entry 2) 'live)
+                      (vector-ref entry 3)
+                      (eq? (vector-ref entry 4) #f)
+                      (eq? (vector-ref entry 5) #f)
+                      (eq? (vector-ref entry 6) #f)
+                      (m3t-exact-i64? (vector-ref entry 7))
+                      (or (= (vector-ref entry 7) 1)
+                          (= (vector-ref entry 7) 2))
+                      (bytevector? (vector-ref entry 8))
+                      (= (bytevector-length (vector-ref entry 8))
+                         (vector-ref entry 7))
+                      (m3t-exact-i64? (vector-ref entry 9))
+                      (= (vector-ref entry 9) (+ (vector-ref entry 7) 2))
+                      (eq? (vector-ref entry 10) #f)
+                      (eq? (vector-ref entry 11) g3c4-model-profile)
+                      (eq? (vector-ref record 0) shell)
+                      (eq? (vector-ref record 1) entry)
+                      (eq? (vector-ref record 2) (vector-ref entry 3))
+                      (m3t-exact-i64? (vector-ref record 3))
+                      (= (vector-ref record 3) (vector-ref entry 7))
+                      (g3c4-p2g2-facade-stop-reason-valid? (vector-ref record 4))
+                      (if (= (vector-ref entry 7) 1)
+                          (eq? (vector-ref record 4) 'eos)
+                          #t)
+                      (eq? (vector-ref record 5) (vector-ref entry 8))
+                      (m3t-exact-i64? (vector-ref record 6))
+                      (= (vector-ref record 6) (vector-ref entry 9))
+                      (g3c4-rng-snapshot? (vector-ref record 7))
+                      (eq? (vector-ref record 8) 'live)
+                      (eq? (vector-ref record 9) record)
+                      (eq? (vector-ref proof 0) shell)
+                      (eq? (vector-ref proof 1) entry)
+                      (eq? (vector-ref proof 2) (vector-ref entry 3))
+                      (= (vector-ref proof 3) (vector-ref entry 7))
+                      (eq? (vector-ref proof 4) (vector-ref record 4))
+                      (g3c4-p2g2-facade-bytes-equal?
+                        (vector-ref entry 8) (vector-ref proof 5)
+                        (vector-ref entry 7))
+                      (= (vector-ref proof 6) (vector-ref entry 9))
+                      (g3c4-p2g2-facade-rng-equal?
+                        (vector-ref record 7) (vector-ref proof 7))
+                      (eq? (vector-ref proof 8) record)))
+            (g3c4-fail 'invalid-state operation
+                       "P2/G2 generation result shell or proof is not live"))
+        (vector entry record proof))))
+
+  (set! g3c4-p2g2-facade-result-entry-live
+    (lambda (shell operation)
+      (vector-ref (live-result-tuple shell operation) 0)))
+
+  (set! g3c4-p2g2-facade-generator-create
+    (lambda (model tokenizer config)
+      (let ((operation 'g3c4-p2g2-facade-generator-create))
+        (g3c4-p2g2-facade-boundary operation
+          (if (not (g3c4-p2g2-facade-enabled?))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 generation facade is disabled"))
+          ;; Authenticate the C4 model before config translation.
+          (g3c4-model-entry-live model operation #f)
+          (let* ((translated
+                   (g3c4-p2g2-facade-profile-config config operation))
+                 (normalized (g3c4-normalize-config translated operation))
+                 (policy (vector-ref normalized 0))
+                 (source-kind (vector-ref normalized 1))
+                 (source (vector-ref normalized 2)))
+            (if (not (= (vector-ref policy 5) 2))
+                (g3c4-fail 'invalid-argument operation
+                           "P2/G2 facade requires exact max-new-tokens 2"))
+            (g3c4-generator-create-with-source
+              model tokenizer operation
+              (lambda () normalized)
+              (lambda (entry)
+                (or (eq? source-kind 'seed)
+                    (eq? entry
+                         (g3c4-rng-entry-live
+                           (vector-ref source 0) operation))))))))))
+
+  (set! g3c4-p2g2-facade-generator-close!
+    (lambda (generator)
+      (let ((operation 'g3c4-p2g2-facade-generator-close!))
+        (g3c4-p2g2-facade-boundary operation
+          (let ((entry (g3c4-registry-find generator operation)))
+            (if (not (and (vector? entry) (= (vector-length entry) 12)
+                          (eq? (vector-ref entry 1) 'generator)))
+                (g3c4-fail 'invalid-argument operation
+                           "identity is not a P2/G2 generator"))
+            (g3c4-generator-close-internal! generator))))))
+
+  (set! g3c4-p2g2-facade-input-create
+    (lambda (encoded)
+      (let ((operation 'g3c4-p2g2-facade-input-create))
+        (g3c4-p2g2-facade-boundary operation
+          (if (not (g3c4-p2g2-facade-enabled?))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 generation facade is disabled"))
+          (if (not (t1-wave1-tensor-admitted? encoded))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 input requires a same-aggregate T1 tensor"))
+          (g3c4-p2g2-owned-input-create encoded)))))
+
+  (set! g3c4-p2g2-facade-tensor-release!
+    (lambda (tensor)
+      (let ((operation 'g3c4-p2g2-facade-tensor-release!))
+        (g3c4-p2g2-facade-boundary operation
+          (let ((entry (g3c4-registry-find tensor operation)))
+            (if (not (and (vector? entry) (= (vector-length entry) 12)))
+                (g3c4-fail 'invalid-argument operation
+                           "identity is not a releasable P2/G2 tensor"))
+            (let ((kind (vector-ref entry 1)))
+              (cond ((eq? kind 'input)
+                     (generation-tensor-release-internal! tensor))
+                    ((eq? kind 'p2g2-terminal-ids)
+                     (g3c4-p2g2-terminal-ids-clone-release-internal! tensor))
+                    (else
+                      (g3c4-fail 'invalid-argument operation
+                                 "identity is not a releasable P2/G2 tensor")))))))))
+
+  (set! g3c4-p2g2-facade-generate-probed!
+    (lambda (generator input probe)
+      (let ((operation 'g3c4-p2g2-facade-generate!))
+        (g3c4-p2g2-facade-boundary operation
+          (if (not (g3c4-p2g2-facade-enabled?))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 generation facade is disabled"))
+          (if (and probe (not (procedure? probe)))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 generation probe must be #f or procedure"))
+          ;; Sibling scope #1: authenticate generator/input kinds, exact
+          ;; budget-2 policy, eval model, raw V256 tokenizer, and native idle
+          ;; preflight before mutating cache, RNG, or any shell registry.
+          (let* ((preflight
+                   (m3-call operation
+                     (if (not (g3c4-p2g2-facade-enabled?))
+                         (g3c4-fail 'invalid-argument operation
+                                    "P2/G2 generation facade is disabled"))
+                     (let ((gen-raw (g3c4-registry-find generator operation)))
+                       (if (not (and (vector? gen-raw)
+                                     (= (vector-length gen-raw) 12)
+                                     (eq? (vector-ref gen-raw 1) 'generator)))
+                           (g3c4-fail 'invalid-argument operation
+                                      "identity is not a C4 generator")))
+                     (let ((in-raw (g3c4-registry-find input operation)))
+                       (if (not (and (vector? in-raw)
+                                     (= (vector-length in-raw) 12)
+                                     (eq? (vector-ref in-raw 1) 'input)))
+                           (g3c4-fail 'invalid-argument operation
+                                      "identity is not a C4 input")))
+                     (let* ((idle-verify
+                              (g3c4-p2g2-terminal-idle-input-preflight
+                                generator input operation))
+                            (admission (idle-verify generator input))
+                            (tokenizer (vector-ref admission 6))
+                            (policy (vector-ref admission 9))
+                            (policy-eos (vector-ref policy 6)))
+                       (vector tokenizer policy-eos))))
+                 (tokenizer (vector-ref preflight 0))
+                 (policy-eos (vector-ref preflight 1)))
+            (if probe
+                (probe 'before-terminal-close (vector generator input)))
+            ;; Sibling scope #2: run the audited same-call P2/G2 terminal close
+            ;; coordinator (rolls back P2/P3 cache and RNG on any pre-commit
+            ;; failure and leaves zero live terminal shells on failure).
+            (let* ((terminal-shell
+                     (g3c4-p2g2-terminal-close-internal generator input))
+                   (owned-terminal (vector terminal-shell))
+                   (owned-clone (vector #f))
+                   (expected-cell (vector #f))
+                   (expected-len (vector 0))
+                   (decoded-cell (vector #f))
+                   (decoded-len (vector 0))
+                   (published (vector #f)))
+              (guard (caught
+                       (#t
+                         (if (vector-ref expected-cell 0)
+                             (begin
+                               (g3c4-p2g2-zero-bytes!
+                                 (vector-ref expected-cell 0)
+                                 (vector-ref expected-len 0))
+                               (vector-set! expected-cell 0 #f)))
+                         (if (vector-ref decoded-cell 0)
+                             (begin
+                               (g3c4-p2g2-zero-bytes!
+                                 (vector-ref decoded-cell 0)
+                                 (vector-ref decoded-len 0))
+                               (vector-set! decoded-cell 0 #f)))
+                         (if (not (vector-ref published 0))
+                             (begin
+                               (if (vector-ref owned-clone 0)
+                                   (guard (cleanup-err
+                                            (#t (g3c4-p2g2-facade-fail-stop 134)))
+                                     (g3c4-p2g2-terminal-ids-clone-release-internal!
+                                       (vector-ref owned-clone 0))
+                                     (vector-set! owned-clone 0 #f)))
+                               (if (vector-ref owned-terminal 0)
+                                   (guard (cleanup-err
+                                            (#t (g3c4-p2g2-facade-fail-stop 134)))
+                                     (g3c4-p2g2-terminal-output-release-internal!
+                                       (vector-ref owned-terminal 0))
+                                     (vector-set! owned-terminal 0 #f)))))
+                         (raise caught)))
+                ;; Sibling scope #3: obtain detached 72-byte native snapshot.
+                (let ((snap
+                        (g3c4-p2g2-terminal-output-snapshot-internal
+                          terminal-shell)))
+                  (if (not (g3c4-p2g2-terminal-ids-snapshot-valid? snap))
+                      (g3c4-fail 'internal operation
+                                 "P2/G2 terminal snapshot is malformed"))
+                  (let* ((id0 (vector-ref snap 0))
+                         (id1 (vector-ref snap 1))
+                         (count (vector-ref snap 2))
+                         (cache-length (vector-ref snap 3))
+                         (rng-snap (vector-ref snap 4))
+                         ;; Sibling scope #4: cross-verify terminal anchor
+                         ;; branch and selected text against policy EOS.
+                         (verified-meta
+                           (m3-call operation
+                             (let* ((term-entry
+                                      (g3c4-p2g2-terminal-output-entry-live
+                                        terminal-shell operation))
+                                    (term-anchor
+                                      (g3c4-p2g2-terminal-anchor-for
+                                        terminal-shell))
+                                    (branch (vector-ref term-anchor 7))
+                                    (term-text (vector-ref term-entry 8))
+                                    (term-count (vector-ref term-entry 7))
+                                    (term-cache (vector-ref term-entry 9)))
+                               (if (not (and term-anchor
+                                             (= term-count count)
+                                             (= term-cache cache-length)
+                                             (bytevector? term-text)
+                                             (= (bytevector-length term-text)
+                                                count)
+                                             (= (bytevector-u8-ref term-text 0)
+                                                id0)
+                                             (if (= count 1)
+                                                 (and (= cache-length 3)
+                                                      (= id1 0)
+                                                      (m3t-exact-i64? policy-eos)
+                                                      (= id0 policy-eos)
+                                                      (eq? branch 'first-eos))
+                                                 (and (= cache-length 4)
+                                                      (= (bytevector-u8-ref
+                                                           term-text 1) id1)
+                                                      (not (and (m3t-exact-i64?
+                                                                  policy-eos)
+                                                                (= id0
+                                                                   policy-eos)))
+                                                      (if (and (m3t-exact-i64?
+                                                                 policy-eos)
+                                                               (= id1
+                                                                  policy-eos))
+                                                          (eq? branch
+                                                               'second-eos)
+                                                          (eq? branch
+                                                               'second-non-eos))))))
+                                   (g3c4-fail 'invalid-state operation
+                                              "P2/G2 terminal metadata disagrees with EOS policy"))
+                               (let ((stop-reason
+                                       (if (or (eq? branch 'first-eos)
+                                               (eq? branch 'second-eos))
+                                           'eos
+                                           'max-new-tokens)))
+                                 (vector stop-reason
+                                         (bytevector-copy term-text 0 count))))))
+                         (stop-reason (vector-ref verified-meta 0))
+                         (expected-text (vector-ref verified-meta 1)))
+                    (vector-set! expected-cell 0 expected-text)
+                    (vector-set! expected-len 0 count)
+                    (if probe
+                        (probe 'after-snapshot
+                               (vector terminal-shell snap stop-reason)))
+                    ;; Sibling scope #5: materialize detached logical I1 clone.
+                    (let ((clone-list
+                            (g3c4-p2g2-terminal-output-ids-clone-internal
+                              terminal-shell)))
+                      (if (not (and (pair? clone-list)
+                                    (null? (cdr clone-list))))
+                          (g3c4-fail 'internal operation
+                                     "P2/G2 detached I1 clone list is malformed"))
+                      (let ((clone-shell (car clone-list)))
+                        (vector-set! owned-clone 0 clone-shell)
+                        (if probe
+                            (probe 'after-clone
+                                   (vector terminal-shell clone-shell snap)))
+                        ;; Sibling scope #6: read back detached I1 clone and
+                        ;; verify exact parity with snapshot.
+                        (let ((clone-read
+                                (g3c4-p2g2-terminal-ids-clone-read-internal
+                                  clone-shell)))
+                          (if (not (and (vector? clone-read)
+                                        (= (vector-length clone-read) 3)
+                                        (= (vector-ref clone-read 0) count)
+                                        (equal? (vector-ref clone-read 1)
+                                                (list count))
+                                        (vector? (vector-ref clone-read 2))
+                                        (= (vector-length
+                                             (vector-ref clone-read 2))
+                                           count)
+                                        (= (vector-ref
+                                             (vector-ref clone-read 2) 0)
+                                           id0)
+                                        (if (= count 2)
+                                            (= (vector-ref
+                                                 (vector-ref clone-read 2) 1)
+                                               id1)
+                                            #t)))
+                              (g3c4-fail 'invalid-state operation
+                                         "P2/G2 detached I1 clone disagrees with snapshot")))
+                        ;; Canonical T1 decode of the generated IDs, verified
+                        ;; byte-for-byte against the surviving terminal bytes.
+                        (let ((decoded
+                                (g3c4-p2g2-facade-t1-decode-ids
+                                  tokenizer id0 id1 count operation)))
+                          (vector-set! decoded-cell 0 decoded)
+                          (vector-set! decoded-len 0 count)
+                          (if (not (g3c4-p2g2-facade-bytes-equal?
+                                     decoded expected-text count))
+                              (g3c4-fail 'invalid-state operation
+                                         "P2/G2 T1 decoded bytes disagree with terminal text"))
+                          (g3c4-p2g2-zero-bytes! expected-text count)
+                          (vector-set! expected-cell 0 #f)
+                          (if probe
+                              (probe 'after-decode
+                                     (vector terminal-shell clone-shell
+                                             decoded)))
+                          ;; Sibling scope #7: strictly release the private
+                          ;; 'p2g2-terminal-output shell BEFORE publishing so
+                          ;; zero live terminal output shells escape.
+                          (g3c4-p2g2-terminal-output-release-internal!
+                            terminal-shell)
+                          (vector-set! owned-terminal 0 #f)
+                          (if probe
+                              (probe 'after-terminal-release
+                                     (vector clone-shell decoded)))
+                          ;; Sibling scope #8: verify detached clone survived
+                          ;; terminal output release and publish the detached
+                          ;; 'p2g2-facade-result shell atomically.
+                          (m3-call operation
+                            (g3c4-p2g2-terminal-ids-clone-entry-live
+                              clone-shell operation)
+                            (let* ((result-shell
+                                     (vector 'g3c4-p2g2-facade-result-private))
+                                   (rng-record
+                                     (g3c4-p2g2-facade-rng-copy rng-snap))
+                                   (rng-proof
+                                     (g3c4-p2g2-facade-rng-copy rng-snap))
+                                   (text-proof
+                                     (bytevector-copy decoded 0 count))
+                                   (entry
+                                     (vector result-shell 'p2g2-facade-result
+                                             'live clone-shell #f #f #f count
+                                             decoded cache-length #f
+                                             g3c4-model-profile))
+                                   (record
+                                     (vector result-shell entry clone-shell
+                                             count stop-reason decoded
+                                             cache-length rng-record 'live #f))
+                                   (mark-self (vector-set! record 9 record))
+                                   (proof
+                                     (vector result-shell entry clone-shell
+                                             count stop-reason text-proof
+                                             cache-length rng-proof record))
+                                   (entry-node
+                                     (cons entry (vector-ref g3c4-registry 0)))
+                                   (record-node
+                                     (cons record
+                                           (vector-ref g3c4-p2g2-facade-results
+                                                       0)))
+                                   (proof-node
+                                     (cons proof (vector-ref facade-proofs 0))))
+                              (vector-set! g3c4-registry 0 entry-node)
+                              (vector-set! g3c4-p2g2-facade-results 0
+                                           record-node)
+                              (vector-set! facade-proofs 0 proof-node)
+                              (vector-set! owned-clone 0 #f)
+                              (vector-set! decoded-cell 0 #f)
+                              (vector-set! published 0 #t)
+                              result-shell))))))))))))))
+
+  (set! g3c4-p2g2-facade-generate!
+    (lambda (generator input)
+      (g3c4-p2g2-facade-generate-probed! generator input #f)))
+
+  (set! g3c4-p2g2-facade-result-token-count
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-token-count))
+        (g3c4-p2g2-facade-boundary operation
+          (m3-call operation
+            (if (not (g3c4-p2g2-facade-enabled?))
+                (g3c4-fail 'invalid-argument operation
+                           "P2/G2 generation facade is disabled"))
+            (let ((verified (live-result-tuple result operation)))
+              (vector-ref (vector-ref verified 0) 7)))))))
+
+  (set! g3c4-p2g2-facade-result-stop-reason
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-stop-reason))
+        (g3c4-p2g2-facade-boundary operation
+          (m3-call operation
+            (if (not (g3c4-p2g2-facade-enabled?))
+                (g3c4-fail 'invalid-argument operation
+                           "P2/G2 generation facade is disabled"))
+            (let ((verified (live-result-tuple result operation)))
+              (vector-ref (vector-ref verified 1) 4)))))))
+
+  (set! g3c4-p2g2-facade-result-ids-handle
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-ids-handle))
+        (g3c4-p2g2-facade-boundary operation
+          (m3-call operation
+            (if (not (g3c4-p2g2-facade-enabled?))
+                (g3c4-fail 'invalid-argument operation
+                           "P2/G2 generation facade is disabled"))
+            (let* ((verified (live-result-tuple result operation))
+                   (clone-shell (vector-ref (vector-ref verified 0) 3)))
+              (g3c4-p2g2-terminal-ids-clone-entry-live clone-shell operation)
+              (list clone-shell)))))))
+
+  (set! g3c4-p2g2-facade-result-ids
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-ids))
+        (g3c4-p2g2-facade-boundary operation
+          ;; Sibling scope #1: authenticate result shell and clone identity.
+          (let* ((meta
+                   (m3-call operation
+                     (if (not (g3c4-p2g2-facade-enabled?))
+                         (g3c4-fail 'invalid-argument operation
+                                    "P2/G2 generation facade is disabled"))
+                     (let* ((verified (live-result-tuple result operation))
+                            (entry (vector-ref verified 0))
+                            (clone-shell (vector-ref entry 3))
+                            (count (vector-ref entry 7)))
+                       (g3c4-p2g2-terminal-ids-clone-entry-live
+                         clone-shell operation)
+                       (vector clone-shell count))))
+                 (clone-shell (vector-ref meta 0))
+                 (count (vector-ref meta 1))
+                 ;; Sibling scope #2: detached native I1 clone readback.
+                 (clone-read
+                   (g3c4-p2g2-terminal-ids-clone-read-internal clone-shell)))
+            ;; Sibling scope #3: reauthenticate result and verify readback
+            ;; parity with authenticated bytes; return batched [1, count] shape.
+            (m3-call operation
+              (let* ((verified (live-result-tuple result operation))
+                     (entry (vector-ref verified 0))
+                     (decoded (vector-ref entry 8)))
+                (if (not (and (= (vector-ref entry 7) count)
+                              (eq? (vector-ref entry 3) clone-shell)
+                              (vector? clone-read)
+                              (= (vector-length clone-read) 3)
+                              (= (vector-ref clone-read 0) count)
+                              (equal? (vector-ref clone-read 1) (list count))
+                              (vector? (vector-ref clone-read 2))
+                              (= (vector-length (vector-ref clone-read 2))
+                                 count)
+                              (= (vector-ref (vector-ref clone-read 2) 0)
+                                 (bytevector-u8-ref decoded 0))
+                              (if (= count 2)
+                                  (= (vector-ref (vector-ref clone-read 2) 1)
+                                     (bytevector-u8-ref decoded 1))
+                                  #t)))
+                    (g3c4-fail 'invalid-state operation
+                               "P2/G2 detached I1 IDs disagree with result"))
+                (vector count
+                        (list 1 count)
+                        (vector-copy (vector-ref clone-read 2))))))))))
+
+  (set! g3c4-p2g2-facade-result-text
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-text))
+        (g3c4-p2g2-facade-boundary operation
+          (m3-call operation
+            (if (not (g3c4-p2g2-facade-enabled?))
+                (g3c4-fail 'invalid-argument operation
+                           "P2/G2 generation facade is disabled"))
+            (let* ((verified (live-result-tuple result operation))
+                   (entry (vector-ref verified 0))
+                   (count (vector-ref entry 7))
+                   (decoded (vector-ref entry 8)))
+              (list (bytevector-copy decoded 0 count))))))))
+
+  (set! g3c4-p2g2-facade-result-cache-length
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-cache-length))
+        (g3c4-p2g2-facade-boundary operation
+          (m3-call operation
+            (if (not (g3c4-p2g2-facade-enabled?))
+                (g3c4-fail 'invalid-argument operation
+                           "P2/G2 generation facade is disabled"))
+            (let ((verified (live-result-tuple result operation)))
+              (vector-ref (vector-ref verified 0) 9)))))))
+
+  (set! g3c4-p2g2-facade-result-rng
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-rng))
+        (g3c4-p2g2-facade-boundary operation
+          (m3-call operation
+            (if (not (g3c4-p2g2-facade-enabled?))
+                (g3c4-fail 'invalid-argument operation
+                           "P2/G2 generation facade is disabled"))
+            (let* ((verified (live-result-tuple result operation))
+                   (record (vector-ref verified 1)))
+              (g3c4-p2g2-facade-rng-copy (vector-ref record 7))))))))
+
+  (set! g3c4-p2g2-facade-result-release!
+    (lambda (result)
+      (let ((operation 'g3c4-p2g2-facade-result-release!))
+        (g3c4-p2g2-facade-boundary operation
+          ;; Sibling scope #1: authenticate exact kind, dead idempotence, or
+          ;; live clone handle without nesting m3-call around clone release.
+          (let ((action
+                  (m3-call operation
+                    (let ((entry (g3c4-registry-find result operation)))
+                      (if (not (and (vector? entry) (= (vector-length entry) 12)
+                                    (eq? (vector-ref entry 1)
+                                         'p2g2-facade-result)))
+                          (g3c4-fail 'invalid-argument operation
+                                     "identity is not a P2/G2 generation result"))
+                      (if (and (g3c4-dead-entry? entry 'p2g2-facade-result)
+                               (= (g3c4-p2g2-terminal-shell-count result) 1)
+                               (not (proof-for result))
+                               (not (g3c4-p2g2-facade-result-record-for result))
+                               (eq? (vector-ref entry 3) #f))
+                          'already-dead
+                          (let* ((verified (live-result-tuple result operation))
+                                 (live (vector-ref verified 0)))
+                            (vector 'release (vector-ref live 3))))))))
+            (if (eq? action 'already-dead)
+                #t
+                (let ((clone-shell (vector-ref action 1)))
+                  ;; Sibling scope #2: release owned detached I1 clone first.
+                  ;; Held genuine I1 borrow rejects recoverably BEFORE any
+                  ;; facade result mutation.
+                  (g3c4-p2g2-terminal-ids-clone-release-internal! clone-shell)
+                  ;; Sibling scope #3: scrub retained text and tombstone entry,
+                  ;; record, and lexical shadow proof.
+                  (m3-call operation
+                    (let* ((verified (live-result-tuple result operation))
+                           (live (vector-ref verified 0))
+                           (record (vector-ref verified 1))
+                           (proof (vector-ref verified 2))
+                           (count (vector-ref live 7))
+                           (decoded (vector-ref live 8)))
+                      (g3c4-p2g2-zero-bytes! decoded count)
+                      (g3c4-entry-dead! live)
+                      (g3c4-p2g2-facade-tombstone-record! record)
+                      (tombstone-proof! proof)
+                      #t))))))))))

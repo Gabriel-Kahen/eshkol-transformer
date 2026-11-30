@@ -269,6 +269,11 @@ def check_confinement():
         "tests/g3c4/p2_g2_terminal_i1_clone_native.c",
         "tests/g3c4/p2_g2_terminal_i1_clone_test.esk",
         "tests/g3c4/p2_g2_terminal_i1_clone_feature_off_test.esk",
+        "native/g3c4_p2g2_facade_extension.esk",
+        "native/g3c4_p2g2_facade_source_closure.txt",
+        "tests/g3c4/p2_g2_facade_test.esk",
+        "tests/g3c4/p2_g2_facade_feature_off_test.esk",
+        "scripts/check-g3c4-p2g2-facade.py",
         "tests/g3c4/test_p2_g2_terminal_idle_input.py",
         "tests/q0/test_python_isolation.py",
     }

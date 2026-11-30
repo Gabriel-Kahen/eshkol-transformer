@@ -1,0 +1,511 @@
+(load "m3_package_root.esk")
+(load "g3c4_i2_construction_extension.esk")
+(load "g3c4_model_extension.esk")
+(load "g3c4_call_entry_extension.esk")
+(load "g3c4_t1_output_decode_extension.esk")
+(load "g3c4_output_envelope_extension.esk")
+(load "g3c4_p2g2_ownership_extension.esk")
+(load "g3c4_p2g2_protected_scope_extension.esk")
+(load "g3c4_p2g2_t1_prefix_coordinator_extension.esk")
+(load "g3c4_p2g2_terminal_idle_input_extension.esk")
+(load "g3c4_p2g2_terminal_carriers_extension.esk")
+(load "g3c4_p2g2_terminal_carrier_retirement_extension.esk")
+(load "g3c4_p2g2_terminal_close_extension.esk")
+(load "g3c4_p2g2_terminal_i1_clone_extension.esk")
+(load "g3c4_p2g2_facade_extension.esk")
+
+(extern i64 fc-idle ptr
+        :real et_g3c4_terminal_close_test_idle_v1)
+(extern i64 fc-cache-len ptr
+        :real et_g3c4_terminal_close_test_cache_len_v1)
+(extern i64 fc-clone-borrow ptr i64
+        :real et_g3c4_terminal_i1_clone_test_borrow_v1)
+(extern i64 fc-clone-state ptr
+        :real et_g3c4_terminal_i1_clone_test_state_v1)
+(extern i64 fc-clone-shape ptr
+        :real et_g3c4_terminal_i1_clone_test_shape_v1)
+(extern i64 fc-live-clones
+        :real et_g3c4_terminal_i1_clone_test_live_count_v1)
+(extern void fc-fail-alloc i64
+        :real et_g3c4_terminal_i1_clone_test_fail_alloc_v1)
+(extern i64 fc-live-outputs
+        :real et_g3c4_facade_test_live_terminal_output_count_v1)
+(extern i64 fc-gen-rng-word ptr i64
+        :real et_g3c4_facade_test_generator_rng_word_v1)
+(extern i64 fc-input-length ptr i64
+        :real et_g3c4_facade_test_input_length_v1)
+
+(define checks 0)
+(define (check label condition)
+  (if condition (set! checks (+ checks 1))
+      (begin (display "G3-C4 P2/G2 facade FAIL: ")
+             (display label) (newline) (exit 1))))
+
+(define (rejects-op? category operation thunk)
+  (guard (caught
+           (#t (and (transformer-error? caught)
+                    (eq? (transformer-error-category caught) category)
+                    (eq? (transformer-error-operation caught) operation)
+                    (list? (transformer-error-details caught))
+                    (eq? (transformer-error-cause caught) #f))))
+    (thunk) #f))
+
+(define (facade-config sampling seed eos)
+  (list ':profile 'diagnostic-c4-p2g2 ':sampling sampling
+        ':temperature-bits 1065353216
+        ':top-k (if (eq? sampling 'greedy) 256 17)
+        ':top-p-bits (if (eq? sampling 'greedy) 1065353216 1056964608)
+        ':max-new-tokens 2 ':eos eos ':seed seed))
+
+(define (capture-gen-rng gen-native)
+  (vector (fc-gen-rng-word gen-native 0)
+          (fc-gen-rng-word gen-native 1)
+          (fc-gen-rng-word gen-native 2)
+          (fc-gen-rng-word gen-native 3)))
+
+(define (rng-matches-gen? rng-snap gen-native)
+  (and (g3c4-rng-snapshot? rng-snap)
+       (= (vector-ref rng-snap 1) (fc-gen-rng-word gen-native 0))
+       (= (vector-ref rng-snap 2) (fc-gen-rng-word gen-native 1))
+       (= (vector-ref rng-snap 3) (fc-gen-rng-word gen-native 2))
+       (= (vector-ref rng-snap 4) (fc-gen-rng-word gen-native 3))))
+
+(define tokenizer
+  (t1-private-register-core
+    (t1-tokenizer-core-create 'raw '() '() '())))
+(define model (g3c4-model-create-seeded-internal 1729))
+(define prompt-a
+  (g3c4-p2g2-facade-input-create
+    (t1-wave1-tokenizer-encode tokenizer (bytevector 0 255))))
+(define prompt-b
+  (g3c4-p2g2-facade-input-create
+    (t1-wave1-tokenizer-encode tokenizer (bytevector 7 11))))
+
+(define (verify-generation-case
+          generator input expected-count expected-reason expected-cache
+          expected-draws)
+  (let* ((gen-entry (g3c4-generator-entry-call-ready generator 'fixture))
+         (gen-native (vector-ref gen-entry 3))
+         (ctr-before (fc-gen-rng-word gen-native 2))
+         (outputs-before (fc-live-outputs))
+         (clones-before (fc-live-clones))
+         (result (g3c4-p2g2-facade-generate! generator input)))
+    (check "zero live terminal outputs remain after facade generate"
+           (= (fc-live-outputs) outputs-before))
+    (check "exactly one detached I1 clone published"
+           (= (fc-live-clones) (+ clones-before 1)))
+    (check "generator returned cleanly to idle with zero leases"
+           (= (fc-idle gen-native) 1))
+    (let* ((count (g3c4-p2g2-facade-result-token-count result))
+           (reason (g3c4-p2g2-facade-result-stop-reason result))
+           (cache-len (g3c4-p2g2-facade-result-cache-length result))
+           (ids-val (g3c4-p2g2-facade-result-ids result))
+           (ids-vec (vector-ref ids-val 2))
+           (text-list (g3c4-p2g2-facade-result-text result))
+           (text-bv (car text-list))
+           (rng-snap (g3c4-p2g2-facade-result-rng result))
+           (clone-list (g3c4-p2g2-facade-result-ids-handle result))
+           (clone-shell (car clone-list))
+           (clone-entry
+             (g3c4-p2g2-terminal-ids-clone-entry-live clone-shell 'fixture))
+           (clone-native (vector-ref clone-entry 3))
+           (id0 (vector-ref ids-vec 0))
+           (id1 (if (= count 2) (vector-ref ids-vec 1) 0)))
+      (check "exact token count, stop reason, and cache length"
+             (and (= count expected-count)
+                  (eq? reason expected-reason)
+                  (= cache-len expected-cache)
+                  (= (fc-cache-len gen-native) expected-cache)))
+      (check "detached I1 [1, count] shape and native [count] backing"
+             (and (vector? ids-val) (= (vector-length ids-val) 3)
+                  (= (vector-ref ids-val 0) expected-count)
+                  (equal? (vector-ref ids-val 1) (list 1 expected-count))
+                  (= (vector-length ids-vec) expected-count)
+                  (pair? clone-list) (null? (cdr clone-list))
+                  (= (fc-clone-state clone-native) 1)
+                  (= (fc-clone-shape clone-native) expected-count)))
+      (check "decoded text matches canonical T1 decode of generated IDs"
+             (let ((t1-expected
+                     (g3c4-p2g2-facade-t1-decode-ids
+                       tokenizer id0 id1 count 'fixture)))
+               (and (pair? text-list) (null? (cdr text-list))
+                    (bytevector? text-bv)
+                    (= (bytevector-length text-bv) expected-count)
+                    (g3c4-p2g2-facade-bytes-equal?
+                      text-bv t1-expected expected-count))))
+      (check "exact RNG state progression matches generator"
+             (and (rng-matches-gen? rng-snap gen-native)
+                  (= (vector-ref rng-snap 3) (+ ctr-before expected-draws))))
+      ;; Mutating detached text/RNG return values must not corrupt result.
+      (bytevector-u8-set! text-bv 0 (bitwise-and (+ id0 1) 255))
+      (vector-set! rng-snap 3 (+ (vector-ref rng-snap 3) 99))
+      (check "returned text and RNG are fresh detached copies"
+             (and (= (bytevector-u8-ref
+                       (car (g3c4-p2g2-facade-result-text result)) 0)
+                     id0)
+                  (= (vector-ref (g3c4-p2g2-facade-result-rng result) 3)
+                     (+ ctr-before expected-draws))))
+      (vector result id0 id1))))
+
+(define (run-positive-paths)
+  ;; 1. Greedy budget-2 non-EOS across prompt-a and prompt-b, verifying
+  ;;    consecutive generation & detached survival across generator close.
+  (let* ((g-greedy (g3c4-p2g2-facade-generator-create
+                     model tokenizer (facade-config 'greedy 7 #f)))
+         (r1-info (verify-generation-case
+                    g-greedy prompt-a 2 'max-new-tokens 4 0))
+         (r1 (vector-ref r1-info 0))
+         (first-a (vector-ref r1-info 1))
+         (second-a (vector-ref r1-info 2))
+         (r2-info (verify-generation-case
+                    g-greedy prompt-b 2 'max-new-tokens 4 0))
+         (r2 (vector-ref r2-info 0)))
+    (check "generator close succeeds while detached results stay live"
+           (and (g3c4-p2g2-facade-generator-close! g-greedy)
+                (g3c4-p2g2-facade-generator-close! g-greedy)
+                (= (g3c4-p2g2-facade-result-token-count r1) 2)
+                (= (g3c4-p2g2-facade-result-token-count r2) 2)
+                (= (vector-ref (vector-ref (g3c4-p2g2-facade-result-ids r1) 2) 0)
+                   first-a)
+                (= (vector-ref (vector-ref (g3c4-p2g2-facade-result-ids r1) 2) 1)
+                   second-a)))
+    ;; Held I1 borrow on r1's detached clone blocks read and release recoverably.
+    (let* ((clone-shell (car (g3c4-p2g2-facade-result-ids-handle r1)))
+           (clone-entry
+             (g3c4-p2g2-terminal-ids-clone-entry-live clone-shell 'fixture))
+           (clone-native (vector-ref clone-entry 3)))
+      (check "open I1 borrow on detached clone" (= (fc-clone-borrow clone-native 1) 0))
+      (check "held clone borrow rejects facade ids read and release recoverably"
+             (and (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-ids
+                    (lambda () (g3c4-p2g2-facade-result-ids r1)))
+                  (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-release!
+                    (lambda () (g3c4-p2g2-facade-result-release! r1)))
+                  (= (fc-clone-state clone-native) 1)))
+      (check "end I1 borrow on detached clone" (= (fc-clone-borrow clone-native 0) 0)))
+    (check "release r1 and r2 idempotently leaves zero live clones/outputs"
+           (and (g3c4-p2g2-facade-result-release! r1)
+                (g3c4-p2g2-facade-result-release! r1)
+                (g3c4-p2g2-facade-result-release! r2)
+                (g3c4-p2g2-facade-result-release! r2)
+                (= (fc-live-outputs) 0)
+                (= (fc-live-clones) 0)))
+    ;; 2. First-token EOS (greedy: count 1, 'eos, cache 3, 0 draws).
+    (let* ((g-eos1 (g3c4-p2g2-facade-generator-create
+                     model tokenizer (facade-config 'greedy 7 first-a)))
+           (res-info (verify-generation-case
+                       g-eos1 prompt-a 1 'eos 3 0))
+           (res (vector-ref res-info 0)))
+      (check "first-EOS emitted exact first token"
+             (= (vector-ref res-info 1) first-a))
+      (g3c4-p2g2-facade-result-release! res)
+      (g3c4-p2g2-facade-generator-close! g-eos1))
+    ;; 3. Second-token EOS (greedy: count 2, 'eos, cache 4, 0 draws).
+    (let ((eos2 (if (= second-a first-a)
+                    (bitwise-and (+ first-a 1) 255)
+                    second-a)))
+      (let* ((g-eos2 (g3c4-p2g2-facade-generator-create
+                       model tokenizer (facade-config 'greedy 7 eos2)))
+             (expected-reason (if (= second-a first-a) 'max-new-tokens 'eos))
+             (res-info (verify-generation-case
+                         g-eos2 prompt-a 2 expected-reason 4 0))
+             (res (vector-ref res-info 0)))
+        (g3c4-p2g2-facade-result-release! res)
+        (g3c4-p2g2-facade-generator-close! g-eos2))))
+  ;; 4. Categorical: budget-2 non-EOS (+2 draws), first-EOS (+1 draw),
+  ;;    second-EOS (+2 draws), and explicit :rng constructor.
+  (let* ((g-cat (g3c4-p2g2-facade-generator-create
+                  model tokenizer (facade-config 'categorical 19 #f)))
+         (cat-info (verify-generation-case
+                     g-cat prompt-b 2 'max-new-tokens 4 2))
+         (cat-res (vector-ref cat-info 0))
+         (cat-id0 (vector-ref cat-info 1))
+         (cat-id1 (vector-ref cat-info 2)))
+    (g3c4-p2g2-facade-result-release! cat-res)
+    (g3c4-p2g2-facade-generator-close! g-cat)
+    (let* ((g-cat-eos1 (g3c4-p2g2-facade-generator-create
+                         model tokenizer
+                         (facade-config 'categorical 19 cat-id0)))
+           (eos1-info (verify-generation-case
+                        g-cat-eos1 prompt-b 1 'eos 3 1))
+           (eos1-res (vector-ref eos1-info 0)))
+      (check "categorical first-EOS emitted exact token and advanced RNG by 1"
+             (= (vector-ref eos1-info 1) cat-id0))
+      (g3c4-p2g2-facade-result-release! eos1-res)
+      (g3c4-p2g2-facade-generator-close! g-cat-eos1))
+    (if (not (= cat-id1 cat-id0))
+        (let* ((g-cat-eos2 (g3c4-p2g2-facade-generator-create
+                             model tokenizer
+                             (facade-config 'categorical 19 cat-id1)))
+               (eos2-info (verify-generation-case
+                            g-cat-eos2 prompt-b 2 'eos 4 2))
+               (eos2-res (vector-ref eos2-info 0)))
+          (g3c4-p2g2-facade-result-release! eos2-res)
+          (g3c4-p2g2-facade-generator-close! g-cat-eos2)))
+    ;; Seeded :rng owner accepted by facade generator-create.
+    (let* ((rng (g3c4-rng-create-seeded-internal 31))
+           (g-rng (g3c4-p2g2-facade-generator-create
+                    model tokenizer
+                    (list ':profile 'diagnostic-c4-p2g2 ':sampling 'categorical
+                          ':temperature-bits 1065353216 ':top-k 17
+                          ':top-p-bits 1056964608 ':max-new-tokens 2
+                          ':eos #f ':rng rng)))
+           (rng-info (verify-generation-case
+                       g-rng prompt-a 2 'max-new-tokens 4 2)))
+      (g3c4-p2g2-facade-result-release! (vector-ref rng-info 0))
+      (g3c4-p2g2-facade-generator-close! g-rng)
+      (g3c4-rng-release-internal! rng))))
+
+(define (run-negative-and-rollback-tests)
+  ;; 1. Invalid budget/profile/EOS/config rejections.
+  (check "rejects P2/G1 and raw C4 profiles on P2/G2 facade"
+         (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (list ':profile 'diagnostic-c4-p2g1 ':sampling 'greedy
+                          ':temperature-bits 1065353216 ':top-k 256
+                          ':top-p-bits 1065353216 ':max-new-tokens 2
+                          ':eos #f ':seed 7))))
+              (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (list ':profile 'diagnostic-c4 ':sampling 'greedy
+                          ':temperature-bits 1065353216 ':top-k 256
+                          ':top-p-bits 1065353216 ':max-new-tokens 2
+                          ':eos #f ':seed 7))))))
+  (check "rejects invalid budgets (0, 1, 3) and invalid EOS (-1, 256, symbol)"
+         (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (list ':profile 'diagnostic-c4-p2g2 ':sampling 'greedy
+                          ':temperature-bits 1065353216 ':top-k 256
+                          ':top-p-bits 1065353216 ':max-new-tokens 1
+                          ':eos #f ':seed 7))))
+              (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (list ':profile 'diagnostic-c4-p2g2 ':sampling 'greedy
+                          ':temperature-bits 1065353216 ':top-k 256
+                          ':top-p-bits 1065353216 ':max-new-tokens 0
+                          ':eos #f ':seed 7))))
+              (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (list ':profile 'diagnostic-c4-p2g2 ':sampling 'greedy
+                          ':temperature-bits 1065353216 ':top-k 256
+                          ':top-p-bits 1065353216 ':max-new-tokens 3
+                          ':eos #f ':seed 7))))
+              (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (facade-config 'greedy 7 -1))))
+              (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (facade-config 'greedy 7 256))))
+              (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                (lambda ()
+                  (g3c4-p2g2-facade-generator-create model tokenizer
+                    (facade-config 'greedy 7 'eos))))))
+  (check "rejects wrong-kind and dead :rng, foreign model/tokenizer"
+         (let ((dead-rng (g3c4-rng-create-seeded-internal 5)))
+           (g3c4-rng-release-internal! dead-rng)
+           (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                  (lambda ()
+                    (g3c4-p2g2-facade-generator-create model tokenizer
+                      (list ':profile 'diagnostic-c4-p2g2 ':sampling 'greedy
+                            ':temperature-bits 1065353216 ':top-k 256
+                            ':top-p-bits 1065353216 ':max-new-tokens 2
+                            ':eos #f ':rng prompt-a))))
+                (rejects-op? 'invalid-state 'g3c4-p2g2-facade-generator-create
+                  (lambda ()
+                    (g3c4-p2g2-facade-generator-create model tokenizer
+                      (list ':profile 'diagnostic-c4-p2g2 ':sampling 'greedy
+                            ':temperature-bits 1065353216 ':top-k 256
+                            ':top-p-bits 1065353216 ':max-new-tokens 2
+                            ':eos #f ':rng dead-rng))))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                  (lambda ()
+                    (g3c4-p2g2-facade-generator-create
+                      (vector 'foreign-model) tokenizer
+                      (facade-config 'greedy 7 #f))))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+                  (lambda ()
+                    (g3c4-p2g2-facade-generator-create
+                      model (vector 'foreign-tok)
+                      (facade-config 'greedy 7 #f)))))))
+
+  ;; 2. Budget-1 generator, foreign/released/wrong-kind handles, P1 input,
+  ;;    train-mode model, and rollback atomicity preserving cache & RNG!
+  (let* ((g-b1 (g3c4-generator-create-internal
+                 model tokenizer
+                 (list ':profile 'diagnostic-c4 ':sampling 'greedy
+                       ':temperature-bits 1065353216 ':top-k 256
+                       ':top-p-bits 1065353216 ':max-new-tokens 1
+                       ':eos #f ':seed 3)))
+         (gen (g3c4-p2g2-facade-generator-create
+                model tokenizer (facade-config 'categorical 41 #f)))
+         (gen-entry (g3c4-generator-entry-call-ready gen 'fixture))
+         (gen-native (vector-ref gen-entry 3))
+         (baseline-info (verify-generation-case
+                          gen prompt-a 2 'max-new-tokens 4 2))
+         (baseline-res (vector-ref baseline-info 0))
+         (saved-rng (capture-gen-rng gen-native))
+         (in-entry (g3c4-input-entry-live prompt-b 'fixture))
+         (in-native (vector-ref in-entry 3)))
+    (check "rejects budget-1 generator on P2/G2 facade"
+           (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+             (lambda () (g3c4-p2g2-facade-generate! g-b1 prompt-b))))
+    (g3c4-generator-close-internal! g-b1)
+    (check "rejects foreign and wrong-kind generator/input handles"
+           (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+                  (lambda () (g3c4-p2g2-facade-generate! (vector 'foreign) prompt-b)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+                  (lambda () (g3c4-p2g2-facade-generate! gen (vector 'foreign))))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+                  (lambda () (g3c4-p2g2-facade-generate! prompt-b prompt-b)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+                  (lambda () (g3c4-p2g2-facade-generate! gen gen)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+                  (lambda () (g3c4-p2g2-facade-generate! baseline-res prompt-b)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+                  (lambda () (g3c4-p2g2-facade-generate! gen baseline-res)))))
+    ;; P1 input rejection preserves cache and RNG.
+    (check "mutate prompt-b to P1 length" (= (fc-input-length in-native 1) 0))
+    (check "P1 input rejected with shape-mismatch"
+           (rejects-op? 'shape-mismatch 'g3c4-p2g2-facade-generate!
+             (lambda () (g3c4-p2g2-facade-generate! gen prompt-b))))
+    (check "restore prompt-b to P2 length" (= (fc-input-length in-native 2) 0))
+    ;; Train-mode model rejected with invalid-state, preserving cache & RNG.
+    (module-train! model)
+    (check "train-mode model rejected with invalid-state"
+           (rejects-op? 'invalid-state 'g3c4-p2g2-facade-generate!
+             (lambda () (g3c4-p2g2-facade-generate! gen prompt-b))))
+    (module-eval! model)
+    ;; Probe error before terminal close preserves cache & RNG.
+    (check "pre-close probe error preserves cache and RNG"
+           (and (rejects-op? 'invalid-state 'g3c4-p2g2-facade-generate!
+                  (lambda ()
+                    (g3c4-p2g2-facade-generate-probed! gen prompt-b
+                      (lambda (stage view)
+                        (if (eq? stage 'before-terminal-close)
+                            (g3c4-fail 'invalid-state 'probe "abort pre-close"))))))
+                (= (fc-cache-len gen-native) 4)
+                (equal? (capture-gen-rng gen-native) saved-rng)
+                (= (fc-live-outputs) 0)))
+    ;; Post-commit probe failures (after-snapshot, after-clone, after-decode,
+    ;; after-terminal-release) and native I1 alloc cut before clone MUST release
+    ;; both terminal output and any detached clone with zero leaks!
+    (let ((clones-now (fc-live-clones)))
+      (let stage-loop
+        ((stages '(after-snapshot after-clone after-decode
+                   after-terminal-release)))
+        (if (not (null? stages))
+            (let ((target-stage (car stages)))
+              (check "post-commit probe failure leaks zero outputs or clones"
+                     (and (rejects-op? 'invalid-state 'g3c4-p2g2-facade-generate!
+                            (lambda ()
+                              (g3c4-p2g2-facade-generate-probed! gen prompt-b
+                                (lambda (stage view)
+                                  (if (eq? stage target-stage)
+                                      (g3c4-fail 'invalid-state 'probe "inject"))))))
+                          (= (fc-live-outputs) 0)
+                          (= (fc-live-clones) clones-now)))
+              (stage-loop (cdr stages)))))
+      (check "I1 alloc cut before clone cleans up terminal output with zero leaks"
+             (and (rejects-op? 'internal 'g3c4-p2g2-facade-generate!
+                    (lambda ()
+                      (g3c4-p2g2-facade-generate-probed! gen prompt-b
+                        (lambda (stage view)
+                          (if (eq? stage 'after-snapshot)
+                              (fc-fail-alloc 1))))))
+                  (begin (fc-fail-alloc -1) #t)
+                  (= (fc-live-outputs) 0)
+                  (= (fc-live-clones) clones-now))))
+    ;; Clean retry succeeds after all negative & rollback cases!
+    (let ((retry-info (verify-generation-case
+                        gen prompt-b 2 'max-new-tokens 4 2)))
+      (g3c4-p2g2-facade-result-release! (vector-ref retry-info 0)))
+    ;; Wrong-kind handles rejected across every result accessor & release.
+    (check "wrong-kind handles rejected across result accessors and release"
+           (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-token-count
+                  (lambda () (g3c4-p2g2-facade-result-token-count gen)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-stop-reason
+                  (lambda () (g3c4-p2g2-facade-result-stop-reason prompt-a)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-ids-handle
+                  (lambda () (g3c4-p2g2-facade-result-ids-handle (vector 'foreign))))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-ids
+                  (lambda () (g3c4-p2g2-facade-result-ids gen)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-text
+                  (lambda () (g3c4-p2g2-facade-result-text prompt-a)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-cache-length
+                  (lambda () (g3c4-p2g2-facade-result-cache-length (vector 'foreign))))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-rng
+                  (lambda () (g3c4-p2g2-facade-result-rng gen)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-release!
+                  (lambda () (g3c4-p2g2-facade-result-release! gen)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-close!
+                  (lambda () (g3c4-p2g2-facade-generator-close! baseline-res)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-tensor-release!
+                  (lambda () (g3c4-p2g2-facade-tensor-release! baseline-res)))))
+    ;; Forged 'dead flip on live result rejected instead of leaking clone.
+    (let ((res-entry (g3c4-p2g2-facade-result-entry-live baseline-res 'fixture)))
+      (vector-set! res-entry 2 'dead)
+      (check "forged dead flip on live facade result rejected by lexical proof"
+             (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-release!
+               (lambda () (g3c4-p2g2-facade-result-release! baseline-res))))
+      (vector-set! res-entry 2 'live))
+    ;; Dynamic feature-off rejects accessors/generate while still releasing!
+    (vector-set! g3c4-p2g2-ownership-gate 0 #f)
+    (check "dynamic feature-off rejects accessors and still releases live result"
+           (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+                  (lambda () (g3c4-p2g2-facade-generate! gen prompt-a)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-ids
+                  (lambda () (g3c4-p2g2-facade-result-ids baseline-res)))
+                (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-text
+                  (lambda () (g3c4-p2g2-facade-result-text baseline-res)))
+                (g3c4-p2g2-facade-result-release! baseline-res)
+                (g3c4-p2g2-facade-result-release! baseline-res)
+                (= (fc-live-clones) 0)
+                (= (fc-live-outputs) 0)))
+    (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+    ;; Released result fails closed on all accessors.
+    (check "released result fails closed on all accessors"
+           (and (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-token-count
+                  (lambda () (g3c4-p2g2-facade-result-token-count baseline-res)))
+                (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-stop-reason
+                  (lambda () (g3c4-p2g2-facade-result-stop-reason baseline-res)))
+                (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-ids
+                  (lambda () (g3c4-p2g2-facade-result-ids baseline-res)))
+                (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-text
+                  (lambda () (g3c4-p2g2-facade-result-text baseline-res)))
+                (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-cache-length
+                  (lambda () (g3c4-p2g2-facade-result-cache-length baseline-res)))
+                (rejects-op? 'invalid-state 'g3c4-p2g2-facade-result-rng
+                  (lambda () (g3c4-p2g2-facade-result-rng baseline-res)))))
+    ;; Closed generator and released input fail closed with invalid-state.
+    (g3c4-p2g2-facade-generator-close! gen)
+    (check "closed generator rejected with invalid-state"
+           (rejects-op? 'invalid-state 'g3c4-p2g2-facade-generate!
+             (lambda () (g3c4-p2g2-facade-generate! gen prompt-a))))))
+
+(define (run-all)
+  (run-positive-paths)
+  (run-negative-and-rollback-tests)
+  (g3c4-p2g2-facade-tensor-release! prompt-a)
+  (g3c4-p2g2-facade-tensor-release! prompt-b)
+  (check "released input rejected with invalid-state on live generator"
+         (let ((g (g3c4-p2g2-facade-generator-create
+                    model tokenizer (facade-config 'greedy 7 #f))))
+           (let ((ok (rejects-op? 'invalid-state 'g3c4-p2g2-facade-generate!
+                       (lambda () (g3c4-p2g2-facade-generate! g prompt-a)))))
+             (g3c4-p2g2-facade-generator-close! g)
+             ok)))
+  (check "final live outputs and clones are zero and m3-call is idle"
+         (and (= (fc-live-outputs) 0)
+              (= (fc-live-clones) 0)
+              (not (vector-ref m3-call-state 0))))
+  (display "G3-C4 P2/G2 facade PASS: checks=")
+  (display checks)
+  (newline))
+
+(run-all)

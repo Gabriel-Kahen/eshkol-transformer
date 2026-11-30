@@ -439,3 +439,99 @@ Verified on host Clang 22.1.8:
   `G3C4_TERMINAL_I1_CLONE_HOST_ONLY=1`) remains pending host `/run/user/1000`
   tmpfs inode recovery and has NOT been claimed as executed. Public G2 facade
   and dispatch widening remain separate later gates.
+
+## Opt-in P2/G2 multi-token (1..2 + EOS) generation result facade
+
+`native/g3c4_p2g2_facade_extension.esk` adds the opt-in, feature-guarded P2/G2
+multi-token (`1..2` token + EOS) generation result facade on top of
+`native/g3c4_p2g2_terminal_i1_clone_extension.esk`, with zero modifications to
+`src/eshkol_transformer/g3c4_model_owner.c`,
+`src/eshkol_transformer/g3c4_context_internal.h`, or any installed G1/CLI3
+generation facade (`cli3_generate_*`, `g3g_*`,
+`g3c4_public_generation_dispatch_extension.esk`,
+`g3c4_public_output_adapter_extension.esk`):
+
+- **Opt-in profile and zero G1/CLI3 drift**: gated by
+  `(and (vector-ref g3c4-p2g2-ownership-gate 0) (g3c4-call-tuple? 2 2))`,
+  admits only `:profile 'diagnostic-c4-p2g2` with exact `:max-new-tokens 2`,
+  `:eos` in `#f | 0..255`, greedy/categorical policy, and `:seed` or live
+  registered `:rng`. Rejects feature-off generation/accessor calls with
+  `invalid-argument` while preserving explicit release of already-published
+  owners. Every raised error crosses `g3c4-p2g2-facade-boundary` with exact E1
+  category, facade operation symbol, bounded details, and `cause #f`.
+- **Single-call sibling composition with strict terminal output release**:
+  `g3c4-p2g2-facade-generate!` preflights idle generator/input kinds, exact
+  budget-2 policy, eval model, raw V256 tokenizer, and native idle preflight
+  before mutating cache or RNG, then composes in strictly non-nested sibling
+  `m3-call` scopes:
+  1. `g3c4-p2g2-terminal-close-internal`,
+  2. `g3c4-p2g2-terminal-output-snapshot-internal` (authenticating branch vs
+     policy EOS -> `'eos` or `'max-new-tokens`),
+  3. `g3c4-p2g2-terminal-output-ids-clone-internal` +
+     `g3c4-p2g2-terminal-ids-clone-read-internal`,
+  4. canonical T1 raw-byte decode (`t1-private-tokenizer-decode-staging`),
+     checked byte-for-byte against surviving terminal bytes,
+  5. strict `g3c4-p2g2-terminal-output-release-internal!` **before** publishing
+     the detached `'p2g2-facade-result` owner (paired with lexical shadow proof
+     `facade-proofs` and observable `g3c4-p2g2-facade-results`).
+  Any pre-publication failure scrubs temporary buffers, releases any owned
+  detached clone and private terminal output (fail-stopping with `_Exit(134)` on
+  impossible cleanup failure), and leaves zero live `'p2g2-terminal-output`
+  shells.
+- **Detached G2/EOS result surface and lifecycle**:
+  - `g3c4-p2g2-facade-generator-create` / `g3c4-p2g2-facade-generator-close!`
+  - `g3c4-p2g2-facade-input-create` / `g3c4-p2g2-facade-tensor-release!`
+  - `g3c4-p2g2-facade-generate!` (1-token first-EOS: count `1`, `'eos`, cache
+    `3`; 2-token second-EOS: count `2`, `'eos`, cache `4`; 2-token non-EOS:
+    count `2`, `'max-new-tokens`, cache `4`)
+  - `g3c4-p2g2-facade-result-token-count` (`1` or `2`),
+    `g3c4-p2g2-facade-result-stop-reason` (`'eos` or `'max-new-tokens`),
+    `g3c4-p2g2-facade-result-ids-handle` (`(list clone-shell)`),
+    `g3c4-p2g2-facade-result-ids` (`#(count (1 count) #(id0 ...))` live readback
+    from the detached I1 clone with batched `[1, count]` shape),
+    `g3c4-p2g2-facade-result-text` (`(list fresh-bytevector)` matching canonical
+    T1 decode),
+    `g3c4-p2g2-facade-result-cache-length` (`3` or `4`),
+    `g3c4-p2g2-facade-result-rng` (fresh detached 5-slot Philox snapshot), and
+    `g3c4-p2g2-facade-result-release!` (releases detached I1 clone first so held
+    genuine I1 borrows reject recoverably before Eshkol mutation, scrubs text,
+    tombstones entry/record/proof, and is idempotent on genuinely dead results
+    while rejecting forged `'dead` flips).
+
+### P2/G2 facade verification commands and status
+
+- Host-runnable native + static gate:
+  `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-facade.sh EVIDENCE_DIRECTORY`
+  (also accepts `G3C4_P2G2_FACADE_HOST_ONLY=1`).
+- Full pinned strict-AOT gate (Ubuntu 22.04 x86-64, Eshkol `fe9dfd52`, Clang 21.1.8):
+  `bash scripts/test-g3c4-p2g2-facade.sh EVIDENCE_DIRECTORY`
+
+Verified on host Clang 22.1.8:
+- `scripts/check-g3c4-p2g2-facade.py --cc clang`: source closure (216 files),
+  S-expression AST, extern ABI (`externs=1`, `_Exit` only), call arities,
+  zero nested `m3-call`, strict preflight/close/snapshot/clone/read/decode/
+  terminal-release/publish ordering, 14-mutant contract checks, opt-in
+  confinement, and macro-off preprocessing (`check-g3c4-p2g2-terminal.py`,
+  `check-g3c4-p2g2-terminal-ids-clone.py`) PASS.
+- Native C11 combined lease + facade composition gate
+  (`tests/g3c4/test_p2_g2_facade_native.c`): normal `-O2`, repeat, and
+  ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`) `checks=2037`, zero extra
+  native symbols in `g3c4_model_owner.c`, and C11 `-Wall -Wextra -Werror -Wpedantic`
+  compilation of `tests/g3c4/p2_g2_facade_native.c` PASS.
+- Deep `.esk` static audit across `native/g3c4_p2g2_facade_extension.esk`,
+  `tests/g3c4/p2_g2_facade_test.esk`, and
+  `tests/g3c4/p2_g2_facade_feature_off_test.esk`: 34 loaded files, 934 defined
+  symbols, 11 checked externs, 0 unknown heads, 0 invalid E1 categories PASS.
+- Regressions: `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh`
+  (`checks=2884`/`398`), `G3C4_TERMINAL_CLOSE_HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-close.sh`
+  (`checks=3199`), 51 standalone `scripts/check-g3c4-*.py` structural/macro-off
+  checkers, `tests/g3c4/test_mutations.py --cc clang --k1 native/kernel_abi.c`
+  (20 compiled semantic mutants), `make test-python-isolation`,
+  `test_p2_g2_terminal_idle_input`, `test_p2_g2_first_enrollment`,
+  `test_handler_order`, and `bash -n` PASS.
+- **Pending**: Pinned Eshkol `fe9dfd52` + Clang 21.1.8 AOT execution
+  (`scripts/test-g3c4-p2g2-facade.sh` without `HOST_ONLY=1` /
+  `G3C4_P2G2_FACADE_HOST_ONLY=1`) remains pending host `/run/user/1000` tmpfs
+  inode recovery (`IFree=1`, 100% used) and has NOT been claimed as executed.
+  Installed `transformer.generation` / CLI3 dispatch admission remains a
+  separate later package gate.
