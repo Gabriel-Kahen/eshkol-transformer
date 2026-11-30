@@ -40,7 +40,7 @@ SHELL := /usr/bin/bash
 	test-tr3-c-i2-restore-current-main test-tr3-c-o2-restore-current-main \
 	smoke smoke-after-build benchmark benchmark-after-build benchmark-attention \
 	benchmark-attention-supported test-amd4 test-dist5 test-dist5-mod5 \
-	test-dist5-weighted-sgd test-eval5 clean
+	test-dist5-weighted-sgd test-dist5-weighted-o2 test-eval5 clean
 
 toolchain:
 	/usr/bin/bash scripts/bootstrap-eshkol.sh
@@ -420,15 +420,21 @@ test-dist5-mod5:
 test-dist5-weighted-sgd:
 	/usr/bin/bash scripts/test-dist5-weighted-sgd.sh
 
+test-dist5-weighted-o2:
+	/usr/bin/bash scripts/test-dist5-weighted-o2.sh
+
 test-eval5:
 	/usr/bin/bash scripts/test-eval5.sh
 
-.PHONY: test-io5-gguf test-io5-live-quantized
+.PHONY: test-io5-gguf test-io5-live-quantized test-io5-external-q8-mod5
 test-io5-gguf:
 	/usr/bin/bash scripts/test-io5-gguf.sh
 
 test-io5-live-quantized:
 	/usr/bin/bash scripts/test-io5-live-quantized.sh
+
+test-io5-external-q8-mod5:
+	/usr/bin/bash scripts/test-io5-external-q8-mod5.sh
 
 # Optional Wave 5 leaf gates; no default build or CI suite consumes them.
 test-beam-search:
