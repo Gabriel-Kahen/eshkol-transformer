@@ -342,3 +342,73 @@ the different provider preflights. A2 evaluates arithmetic during
 preflight, while the bounded values in this fixture take the Wider
 finite-scan path. These results characterize joint K1 dispatch on this
 host and shape mix.
+
+## Wider-sequence MOD5 block and O2 AdamW qualification
+
+`scripts/test-pa4-wider-scaling-o2.sh` builds and runs
+`tests/pa4_wider/test_pa4_wider_scaling_o2.c` against the linked
+`libeshkol_transformer_pa4_wider.a` and `libeshkol_transformer_mod5.a` archives
+at `-O2` (with repeat execution) and direct sources under ASan/UBSan/LSan
+(`detect_leaks=1:halt_on_error=1`), requiring byte-identical stdout across all
+three runs.
+
+Each configuration composes a multi-head causal transformer block using K1
+`MOD5` `kernel.rmsnorm` and `kernel.swiglu` tiled across verified MOD5 row
+shapes (`[1,8,16]`, `[2,8,16]`, `[2,8,32]`, `[1,16,32]`, `[1,16,64]`), Q/K/V/O
+and FFN dense projections, `PA4-Wider` (`reference` vs `online`) causal
+attention, residual connections, an 8-way LM head (`W_LM`) with cross-entropy
+loss, `I2` gradient plans, and 6-step linear-schedule `O2` AdamW updates
+(`warmup=2`, `total=6`, `min_ratio=0.25`, `lr=0.015625`, `beta1=0.875`,
+`beta2=0.96875`, `eps=2^-20`, `weight_decay=0.015625`).
+
+### Qualification contract and measured results (host Clang 22.1.8)
+
+The following measurements were collected on host x86-64 with Clang 22.1.8
+(compatibility-only host verification; pinned Clang 21.1.8 container replay in
+`eshkol-r0-debug:20260928` is pending while container runtime inodes are
+constrained). `native/pa4_wider_attention_provider.c` required no changes.
+
+- **Step-0 forward/backward contract**: Every element of attention `O`, block
+  `logits`, `dQ/dK/dV`, all 10 block parameter gradients (`dW`), and f32 `loss`
+  met the strict `3e-7 + 3e-6 * max(abs(ref), abs(online))` tolerance across
+  all five shapes. Isolated `online` backward given `reference` `dO` matched
+  `reference` `dQ`, `dK`, and `dV` bit-for-bit on every shape.
+- **Online-softmax branch coverage**: Both online-softmax paths (running-max
+  rescale and non-rescale) executed on every shape, including `T=16, 32, 64`.
+- **Central finite-difference checks**: 912 Richardson-extrapolated two-step
+  central finite-difference checks (`h = 2^-6, 2^-7`) across `T4_MHA`,
+  `T8_GQA`, `T16_GQA`, and `T32_MQA` (84 full-block parameter/input coordinates
+  plus 30 direct attention Q/K/V coordinates per provider per shape) passed
+  with tolerance `3e-5 + 2e-3 * abs(analytic)`. Measured maxima across all 912
+  checks: full-block `5.032e-06` (`reference`) / `5.212e-06` (`online`); direct
+  attention Q/K/V `2.116e-06` (`reference`) / `2.985e-06` (`online`).
+- **Multi-step O2 AdamW drift (6 steps)**: All five configs decreased loss,
+  maintained identical `completed_updates` and linear `schedule_factor` bits,
+  exercised nonzero `exp_avg`/`exp_avg_sq` on all 10 parameters, and stayed
+  within `2e-5 + 2e-4 * max(abs(ref), abs(online))` across weights, moments,
+  logits, gradients, and loss.
+
+| Config | `[B,Hq,Hkv,T,T,Dh]` | Online branches (rescale / non-rescale) | Step-0 `O` max abs | 6-step `W` max abs / rel | 6-step `exp_avg` max abs | 6-step `exp_avg_sq` max abs | 6-step `loss` ref -> final (`diff`) |
+|---|---|---:|---:|---:|---:|---:|---|
+| `T4_MHA` | `[2,4,4,4,4,4]` | 132 / 156 | `2.980e-08` | `1.192e-07` / `2.992e-05` | `5.588e-09` | `4.657e-10` | `2.006391 -> 1.693543` (`0.000e+00`) |
+| `T8_GQA` | `[2,4,2,8,8,4]` | 378 / 966 | `1.192e-07` | `1.192e-07` / `2.469e-04` | `6.519e-09` | `1.746e-10` | `2.014438 -> 1.758459` (`0.000e+00`) |
+| `T16_GQA` | `[2,4,2,16,16,8]` | 1,235 / 4,525 | `1.192e-07` | `2.511e-06` / `2.606e-03` | `3.446e-08` | `3.783e-10` | `2.273187 -> 1.321107` (`2.384e-07`) |
+| `T32_MQA` | `[2,4,1,32,32,8]` | 3,266 / 20,542 | `1.192e-07` | `1.952e-06` / `1.082e-03` | `7.101e-09` | `2.619e-10` | `2.343891 -> 1.768689` (`2.384e-07`) |
+| `T64_GQA` | `[2,4,2,64,64,8]` | 8,678 / 88,090 | `1.788e-07` | `9.790e-06` / `5.950e-04` | `2.020e-08` | `1.746e-10` | `2.195042 -> 1.762881` (`0.000e+00`) |
+
+- **Negative and failure-atomic boundary checks + clean retry**: At `T16_GQA`
+  and `T64_GQA`, both `reference` and `online` injected 13 boundary faults
+  after 2 active AdamW steps (malformed mask byte on forward/backward,
+  out-of-bounds `T=65` on both direct `validate_call` and K1 dispatch for
+  forward/backward, mismatched Q/K/V shapes, and `NaN`/`+Inf`/`-Inf` in
+  `Q`/`K`/`V`/`dO`). Every fault rejected with structured K1 error metadata,
+  left output sentinel bytes untouched, preserved live parameter bits,
+  `ET_F32_GRADIENT_ABSENT` metadata, `O2` moments/options/counters/schedule,
+  and `O2`/`I2` live object counts bit-for-bit, and clean retry matched an
+  uninterrupted twin model bit-for-bit.
+
+### Reproduce wider-sequence O2 qualification
+
+```bash
+CC=clang CXX=clang++ bash scripts/test-pa4-wider-scaling-o2.sh
+```
