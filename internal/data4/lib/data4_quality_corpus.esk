@@ -22,17 +22,28 @@
   (syntax-rules ()
     ((_ pointer) (ptr-add pointer 0))))
 
-(define (data4-quality-fail category message)
-  (t1-core-fail category 'data4-quality-corpus-write! message))
+(define data4-quality-report-maximum-bytes 65536)
+(define data4-quality-receipt-maximum-bytes 131072)
+(define data4-quality-receipt-filename "data4-quality-receipt.tsv")
 
-(define (data4-quality-require-status status stage)
+(define (data4-quality-fail-op category operation message)
+  (t1-core-fail category operation message))
+
+(define (data4-quality-fail category message)
+  (data4-quality-fail-op category 'data4-quality-corpus-write! message))
+
+(define (data4-quality-require-status-op status operation stage)
   (if (not (= status 0))
-      (data4-quality-fail
+      (data4-quality-fail-op
        (cond ((or (= status -1) (= status -5) (= status -6)) 'invalid-argument)
              ((or (= status -7) (= status -8) (= status -9)) 'corrupt-data)
              ((= status -12) 'unsupported)
              (else 'internal))
+       operation
        (string-append stage " (DATA4-Q status " (number->string status) ")"))))
+
+(define (data4-quality-require-status status stage)
+  (data4-quality-require-status-op status 'data4-quality-corpus-write! stage))
 
 (define (data4-quality-int-in? value lower upper)
   (and (real? value) (integer? value) (exact? value)
@@ -236,3 +247,434 @@
                  (et-d1-private-token-corpus-write
                   directory fingerprint vocab shard-token-limit tokens))
     receipt))
+
+;;; Filter and deduplicate raw documents in memory without publishing D1.
+;;; Returns #(kept-documents kept-source-ids quality-report-bytes), where
+;;; kept-documents has the input shape ((source-id bytevector) ...).
+(define (data4-quality-filter documents config)
+  (let* ((snapshot (data4-quality-snapshot documents))
+         (prepared (data4-quality-prepare snapshot config))
+         (kept-documents
+          (let loop ((rest (vector-ref prepared 0)) (reversed '()))
+            (if (null? rest) (data4-reverse reversed)
+                (loop (cdr rest)
+                      (cons (list (caar rest) (cdar rest)) reversed))))))
+    (vector kept-documents (vector-ref prepared 1) (vector-ref prepared 2))))
+
+(define (data4-quality-hex64? text)
+  (and (string? text)
+       (= (string-length text) 64)
+       (let loop ((index 0))
+         (if (= index 64) #t
+             (let ((code (char->integer (string-ref text index))))
+               (and (or (and (>= code 48) (<= code 57))
+                        (and (>= code 97) (<= code 102)))
+                    (loop (+ index 1))))))))
+
+(define (data4-quality-split-tabs text)
+  (let ((length (string-length text)))
+    (let loop ((index 0) (start 0) (out '()))
+      (if (= index length)
+          (data4-reverse (cons (substring text start index) out))
+          (if (char=? (string-ref text index) #\tab)
+              (loop (+ index 1) (+ index 1)
+                    (cons (substring text start index) out))
+              (loop (+ index 1) start out))))))
+
+(define (data4-quality-parse-decimal text minimum maximum operation)
+  (let ((length (string-length text)))
+    (if (or (= length 0)
+            (and (> length 1) (char=? (string-ref text 0) #\0)))
+        (data4-quality-fail-op 'corrupt-data operation
+                               "noncanonical decimal integer in quality receipt"))
+    (let loop ((index 0) (value 0))
+      (if (= index length)
+          (begin
+            (if (< value minimum)
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "quality receipt integer below minimum"))
+            value)
+          (let ((digit (- (char->integer (string-ref text index)) 48)))
+            (if (or (< digit 0) (> digit 9)
+                    (> value (quotient (- maximum digit) 10)))
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "quality receipt integer out of range"))
+            (loop (+ index 1) (+ (* value 10) digit)))))))
+
+(define (data4-quality-verify-native-report! report-bytes operation)
+  (if (not (bytevector? report-bytes))
+      (data4-quality-fail-op 'invalid-argument operation
+                             "quality report must be a bytevector"))
+  (let ((size (bytevector-length report-bytes)))
+    (if (not (data4-quality-int-in? size 65 data4-quality-report-maximum-bytes))
+        (data4-quality-fail-op 'corrupt-data operation
+                               "quality report size is out of bounds"))
+    (data4-quality-with-buffer
+     size
+     (lambda (buffer)
+       (data4-quality-store! buffer report-bytes)
+       (data4-quality-require-status-op
+        (data4-quality-verify-report (data4-quality-pointer buffer) size)
+        operation "verify embedded quality report")
+       #t))))
+
+(define (data4-quality-read-file-checked path maximum operation)
+  (if (not (t2-wave2-valid-file-path? path))
+      (data4-quality-fail-op 'invalid-argument operation "invalid file path"))
+  (let ((size
+         (guard (caught (#t (data4-quality-fail-op 'io operation
+                                                   "checked file size query failed")))
+           (file-size path))))
+    (if (not (data4-quality-int-in? size 0 maximum))
+        (data4-quality-fail-op 'corrupt-data operation
+                               "file size exceeds checked read limit"))
+    (let* ((bytes (make-bytevector size 0))
+           (status (t1-native-read-exact path bytes size maximum)))
+      (if (not (= status 0))
+          (data4-quality-fail-op 'io operation "checked no-follow file read failed"))
+      bytes)))
+
+(define (data4-quality-receipt-check-ascii bytes operation)
+  (if (not (bytevector? bytes))
+      (data4-quality-fail-op 'invalid-argument operation
+                             "quality receipt must be a bytevector"))
+  (let ((size (bytevector-length bytes)))
+    (if (or (= size 0) (> size data4-quality-receipt-maximum-bytes)
+            (not (= (bytevector-u8-ref bytes (- size 1)) 10)))
+        (data4-quality-fail-op 'corrupt-data operation
+                               "invalid quality receipt size or final LF"))
+    (let loop ((index 0))
+      (if (< index size)
+          (let ((code (bytevector-u8-ref bytes index)))
+            (if (not (or (= code 9) (= code 10)
+                         (and (>= code 32) (<= code 126))))
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "quality receipt is not canonical ASCII"))
+            (loop (+ index 1)))))
+    size))
+
+(define (data4-quality-receipt-next-line bytes offset size operation)
+  (if (>= offset size)
+      (data4-quality-fail-op 'corrupt-data operation "truncated quality receipt"))
+  (let loop ((index offset))
+    (if (= index size)
+        (data4-quality-fail-op 'corrupt-data operation "unterminated quality receipt line")
+        (if (= (bytevector-u8-ref bytes index) 10)
+            (vector (utf8->string (bytevector-copy bytes offset index))
+                    (+ index 1))
+            (loop (+ index 1))))))
+
+(define (data4-quality-receipt-exact-line bytes offset size expected operation)
+  (let ((entry (data4-quality-receipt-next-line bytes offset size operation)))
+    (if (not (string=? (vector-ref entry 0) expected))
+        (data4-quality-fail-op 'corrupt-data operation
+                               (string-append "unexpected quality receipt line; expected "
+                                              expected)))
+    (vector-ref entry 1)))
+
+(define (data4-quality-receipt-kv bytes offset size key operation)
+  (let* ((entry (data4-quality-receipt-next-line bytes offset size operation))
+         (fields (data4-quality-split-tabs (vector-ref entry 0))))
+    (if (or (not (pair? fields)) (not (pair? (cdr fields)))
+            (not (null? (cddr fields)))
+            (not (string=? (car fields) key)))
+        (data4-quality-fail-op 'corrupt-data operation
+                               (string-append "invalid quality receipt field: " key)))
+    (vector (cadr fields) (vector-ref entry 1))))
+
+(define (data4-quality-receipt-check-version line operation)
+  (let ((fields (data4-quality-split-tabs line)))
+    (if (or (not (equal? (data4-bounded-length fields 4) 3))
+            (not (string=? (car fields) "version")))
+        (data4-quality-fail-op 'corrupt-data operation
+                               "wrong quality receipt version field"))
+    (let ((major (data4-quality-parse-decimal (cadr fields) 0 t1-core-max-i64 operation))
+          (minor (data4-quality-parse-decimal (car (cddr fields)) 0 t1-core-max-i64 operation)))
+      (if (or (not (= major 1)) (not (= minor 0)))
+          (data4-quality-fail-op 'version-mismatch operation
+                                 "unsupported DATA4-Q receipt version; expected 1.0")))))
+
+(define (data4-quality-receipt-kept-docs embedded-report operation)
+  (let ((size (bytevector-length embedded-report)))
+    (let skip ((index 0) (offset 0))
+      (if (= index 18)
+          (let ((field (data4-quality-receipt-kv embedded-report offset size
+                                                 "kept-documents" operation)))
+            (data4-quality-parse-decimal (vector-ref field 0) 0 data4-max-documents
+                                         operation))
+          (let ((entry (data4-quality-receipt-next-line embedded-report offset size
+                                                        operation)))
+            (skip (+ index 1) (vector-ref entry 1)))))))
+
+;;; Format a canonical versioned eshkol-data4-quality-receipt v1.0 bytevector
+;;; binding the verified native DATA4-Q report to the published D1 summary and
+;;; complete manifest.etm bytes.
+(define (data4-quality-receipt-format summary manifest-bytes quality-report-bytes)
+  (let ((operation 'data4-quality-receipt-format))
+    (if (not (bytevector? manifest-bytes))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "manifest bytes must be a bytevector"))
+    (if (not (data4-quality-int-in? (bytevector-length manifest-bytes)
+                                    1 data4-manifest-maximum-bytes))
+        (data4-quality-fail-op 'corrupt-data operation
+                               "manifest size is out of bounds"))
+    (data4-quality-verify-native-report! quality-report-bytes operation)
+    (let* ((fingerprint (et-d1-private-token-corpus-summary-tokenizer-fingerprint summary))
+           (vocab (et-d1-private-token-corpus-summary-vocab-size summary))
+           (shard-limit (et-d1-private-token-corpus-summary-shard-token-limit summary))
+           (shard-count (et-d1-private-token-corpus-summary-shard-count summary))
+           (total-tokens (et-d1-private-token-corpus-summary-total-tokens summary))
+           (expected-shards
+            (if (= total-tokens 0) 0
+                (+ (quotient (- total-tokens 1) shard-limit) 1)))
+           (manifest-sha256 (t1-core-hex (t1-core-sha256 manifest-bytes)))
+           (report-size (bytevector-length quality-report-bytes))
+           (report-sha256 (t1-core-hex (t1-core-sha256 quality-report-bytes))))
+      (if (or (not (data4-quality-hex64? fingerprint))
+              (not (data4-quality-int-in? vocab 1 t1-core-max-i64))
+              (not (data4-quality-int-in? shard-limit 1 data4-max-tokens))
+              (not (data4-quality-int-in? total-tokens 0 data4-max-tokens))
+              (not (= shard-count expected-shards)))
+          (data4-quality-fail-op 'corrupt-data operation
+                                 "D1 summary values are inconsistent"))
+      (let* ((header
+              (string->utf8
+               (string-append
+                "format\teshkol-data4-quality-receipt\n"
+                "version\t1\t0\n"
+                "tokenizer-fingerprint\t" fingerprint "\n"
+                "vocabulary-size\t" (number->string vocab) "\n"
+                "shard-token-limit\t" (number->string shard-limit) "\n"
+                "shard-count\t" (number->string shard-count) "\n"
+                "total-tokens\t" (number->string total-tokens) "\n"
+                "manifest-sha256\t" manifest-sha256 "\n"
+                "quality-report-bytes\t" (number->string report-size) "\n"
+                "quality-report-sha256\t" report-sha256 "\n"
+                "quality-report-begin\n")))
+             (trailer-prefix
+              (string->utf8 "quality-report-end\nchecksum-algorithm\tsha256\n"))
+             (prefix (t1-core-concat (list header quality-report-bytes trailer-prefix)))
+             (outer-sha256 (t1-core-hex (t1-core-sha256 prefix)))
+             (checksum-line
+              (string->utf8 (string-append "checksum\t" outer-sha256 "\n")))
+             (receipt (t1-core-concat (list prefix checksum-line))))
+        (if (> (bytevector-length receipt) data4-quality-receipt-maximum-bytes)
+            (data4-quality-fail-op 'corrupt-data operation
+                                   "formatted quality receipt exceeds maximum size"))
+        receipt))))
+
+;;; Pure verification of a manifest-bound quality receipt against a validated D1
+;;; summary and complete manifest.etm bytes. Returns
+;;; #(d1-summary embedded-report-bytes manifest-sha256).
+(define (data4-quality-receipt-validate receipt-bytes summary manifest-bytes)
+  (let ((operation 'data4-quality-receipt-validate))
+    (if (not (bytevector? manifest-bytes))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "manifest bytes must be a bytevector"))
+    (if (not (data4-quality-int-in? (bytevector-length manifest-bytes)
+                                    1 data4-manifest-maximum-bytes))
+        (data4-quality-fail-op 'corrupt-data operation
+                               "manifest size is out of bounds"))
+    (let* ((size (data4-quality-receipt-check-ascii receipt-bytes operation))
+           (o1 (data4-quality-receipt-exact-line
+                receipt-bytes 0 size "format\teshkol-data4-quality-receipt" operation))
+           (ver-entry (data4-quality-receipt-next-line receipt-bytes o1 size operation)))
+      (data4-quality-receipt-check-version (vector-ref ver-entry 0) operation)
+      (let* ((fp-field (data4-quality-receipt-kv
+                        receipt-bytes (vector-ref ver-entry 1) size
+                        "tokenizer-fingerprint" operation))
+             (fingerprint (vector-ref fp-field 0))
+             (vocab-field (data4-quality-receipt-kv
+                           receipt-bytes (vector-ref fp-field 1) size
+                           "vocabulary-size" operation))
+             (vocab (data4-quality-parse-decimal
+                     (vector-ref vocab-field 0) 1 t1-core-max-i64 operation))
+             (limit-field (data4-quality-receipt-kv
+                           receipt-bytes (vector-ref vocab-field 1) size
+                           "shard-token-limit" operation))
+             (shard-limit (data4-quality-parse-decimal
+                           (vector-ref limit-field 0) 1 data4-max-tokens operation))
+             (shards-field (data4-quality-receipt-kv
+                            receipt-bytes (vector-ref limit-field 1) size
+                            "shard-count" operation))
+             (shard-count (data4-quality-parse-decimal
+                           (vector-ref shards-field 0) 0 data4-max-tokens operation))
+             (tokens-field (data4-quality-receipt-kv
+                            receipt-bytes (vector-ref shards-field 1) size
+                            "total-tokens" operation))
+             (total-tokens (data4-quality-parse-decimal
+                            (vector-ref tokens-field 0) 0 data4-max-tokens operation))
+             (msha-field (data4-quality-receipt-kv
+                          receipt-bytes (vector-ref tokens-field 1) size
+                          "manifest-sha256" operation))
+             (manifest-sha256 (vector-ref msha-field 0))
+             (rlen-field (data4-quality-receipt-kv
+                          receipt-bytes (vector-ref msha-field 1) size
+                          "quality-report-bytes" operation))
+             (report-len (data4-quality-parse-decimal
+                          (vector-ref rlen-field 0) 65
+                          data4-quality-report-maximum-bytes operation))
+             (rsha-field (data4-quality-receipt-kv
+                          receipt-bytes (vector-ref rlen-field 1) size
+                          "quality-report-sha256" operation))
+             (report-sha256 (vector-ref rsha-field 0))
+             (report-start (data4-quality-receipt-exact-line
+                            receipt-bytes (vector-ref rsha-field 1) size
+                            "quality-report-begin" operation)))
+        (if (or (not (data4-quality-hex64? fingerprint))
+                (not (data4-quality-hex64? manifest-sha256))
+                (not (data4-quality-hex64? report-sha256)))
+            (data4-quality-fail-op 'corrupt-data operation
+                                   "malformed SHA-256 hex digest in quality receipt"))
+        (if (> (+ report-start report-len) size)
+            (data4-quality-fail-op 'corrupt-data operation
+                                   "truncated embedded quality report"))
+        (let* ((embedded-report
+                (bytevector-copy receipt-bytes report-start (+ report-start report-len)))
+               (o-end (data4-quality-receipt-exact-line
+                       receipt-bytes (+ report-start report-len) size
+                       "quality-report-end" operation))
+               (o-alg (data4-quality-receipt-exact-line
+                       receipt-bytes o-end size
+                       "checksum-algorithm\tsha256" operation))
+               (chk-field (data4-quality-receipt-kv
+                           receipt-bytes o-alg size "checksum" operation))
+               (outer-digest (vector-ref chk-field 0))
+               (final-offset (vector-ref chk-field 1)))
+          (if (or (not (= final-offset size))
+                  (not (data4-quality-hex64? outer-digest)))
+              (data4-quality-fail-op 'corrupt-data operation
+                                     "malformed quality receipt checksum trailer"))
+          (let ((actual-outer
+                 (t1-core-hex (t1-core-sha256 (bytevector-copy receipt-bytes 0 o-alg)))))
+            (if (not (string=? outer-digest actual-outer))
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "quality receipt checksum mismatch")))
+          (let ((actual-report-sha256 (t1-core-hex (t1-core-sha256 embedded-report))))
+            (if (not (string=? report-sha256 actual-report-sha256))
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "embedded quality report SHA-256 mismatch")))
+          (data4-quality-verify-native-report! embedded-report operation)
+          (let ((kept-docs (data4-quality-receipt-kept-docs embedded-report operation)))
+            (if (and (= kept-docs 0) (> total-tokens 0))
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "zero kept documents cannot yield nonzero tokens")))
+          (let ((actual-manifest-sha256 (t1-core-hex (t1-core-sha256 manifest-bytes))))
+            (if (not (string=? manifest-sha256 actual-manifest-sha256))
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "quality receipt manifest SHA-256 mismatch")))
+          (let ((expected-shards
+                 (if (= total-tokens 0) 0
+                     (+ (quotient (- total-tokens 1) shard-limit) 1))))
+            (if (or (not (string=? fingerprint
+                                   (et-d1-private-token-corpus-summary-tokenizer-fingerprint
+                                    summary)))
+                    (not (= vocab (et-d1-private-token-corpus-summary-vocab-size summary)))
+                    (not (= shard-limit
+                            (et-d1-private-token-corpus-summary-shard-token-limit summary)))
+                    (not (= shard-count
+                            (et-d1-private-token-corpus-summary-shard-count summary)))
+                    (not (= total-tokens
+                            (et-d1-private-token-corpus-summary-total-tokens summary)))
+                    (not (= shard-count expected-shards)))
+                (data4-quality-fail-op 'corrupt-data operation
+                                       "quality receipt and D1 corpus summary disagree")))
+          (vector summary embedded-report manifest-sha256))))))
+
+;;; Atomic no-clobber persistence for a bound quality receipt.
+(define (data4-quality-receipt-save! path receipt-bytes)
+  (let ((operation 'data4-quality-receipt-save!))
+    (if (not (t2-wave2-valid-file-path? path))
+        (data4-quality-fail-op 'invalid-argument operation "invalid receipt path"))
+    (if (or (not (bytevector? receipt-bytes))
+            (not (data4-quality-int-in? (bytevector-length receipt-bytes)
+                                        1 data4-quality-receipt-maximum-bytes)))
+        (data4-quality-fail-op 'invalid-argument operation "invalid quality receipt bytes"))
+    (if (file-exists? path)
+        (data4-quality-fail-op 'io operation "quality receipt target already exists"))
+    (let ((status (t1-native-atomic-write
+                   path receipt-bytes (bytevector-length receipt-bytes) 0)))
+      (if (not (= status 0))
+          (data4-quality-fail-op 'io operation
+                                 (string-append "atomic no-clobber receipt write failed (status "
+                                                (number->string status) ")")))
+      #t)))
+
+;;; Checked no-follow read for a persisted quality receipt.
+(define (data4-quality-receipt-load path)
+  (let* ((operation 'data4-quality-receipt-load)
+         (bytes (data4-quality-read-file-checked
+                 path data4-quality-receipt-maximum-bytes operation)))
+    (if (= (bytevector-length bytes) 0)
+        (data4-quality-fail-op 'corrupt-data operation "empty quality receipt file"))
+    bytes))
+
+;;; Compose data4-quality-corpus-write! with checked manifest.etm SHA-256
+;;; binding. Returns #(d1-summary quality-report-bytes kept-source-ids
+;;; bound-receipt-bytes manifest-sha256).
+(define (data4-quality-corpus-write-bound! tokenizer directory shard-token-limit
+                                           documents config)
+  (let ((operation 'data4-quality-corpus-write-bound!))
+    (if (not (t2-wave2-valid-file-path? directory))
+        (data4-quality-fail-op 'invalid-argument operation "invalid D1 directory path"))
+    (let* ((base (data4-quality-corpus-write!
+                  tokenizer directory shard-token-limit documents config))
+           (summary (vector-ref base 0))
+           (report-bytes (vector-ref base 1))
+           (kept-ids (vector-ref base 2))
+           (manifest-path (t2-d1-path directory "manifest.etm"))
+           (manifest-bytes (data4-quality-read-file-checked
+                            manifest-path data4-manifest-maximum-bytes operation))
+           (bound-receipt (data4-quality-receipt-format
+                           summary manifest-bytes report-bytes))
+           (verified (data4-quality-receipt-validate
+                      bound-receipt summary manifest-bytes)))
+      (vector summary report-bytes kept-ids bound-receipt (vector-ref verified 2)))))
+
+;;; Publish D1 shards/manifest and atomically persist the manifest-bound
+;;; quality receipt sidecar (directory/data4-quality-receipt.tsv) without
+;;; clobbering preexisting targets.
+(define (data4-quality-corpus-publish! tokenizer directory shard-token-limit
+                                       documents config)
+  (let ((operation 'data4-quality-corpus-publish!))
+    (if (not (t2-wave2-valid-file-path? directory))
+        (data4-quality-fail-op 'invalid-argument operation "invalid D1 directory path"))
+    (let ((receipt-path (t2-d1-path directory data4-quality-receipt-filename)))
+      (if (file-exists? receipt-path)
+          (data4-quality-fail-op 'io operation
+                                 "quality receipt sidecar already exists"))
+      (let ((result (data4-quality-corpus-write-bound!
+                     tokenizer directory shard-token-limit documents config)))
+        (data4-quality-receipt-save! receipt-path (vector-ref result 3))
+        result))))
+
+;;; Validate a published D1 directory (manifest + all shards), verify the
+;;; manifest-bound quality receipt against manifest.etm, and optionally enforce
+;;; exact tokenizer fingerprint and vocabulary-size parity when tokenizer is
+;;; non-#f. Returns #(d1-summary embedded-report-bytes manifest-sha256).
+(define (data4-quality-receipt-verify-corpus directory receipt-bytes tokenizer)
+  (let ((operation 'data4-quality-receipt-verify-corpus))
+    (if (not (t2-wave2-valid-file-path? directory))
+        (data4-quality-fail-op 'invalid-argument operation "invalid D1 directory path"))
+    (if (not (bytevector? receipt-bytes))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "quality receipt must be a bytevector"))
+    (let* ((summary (et-d1-private-token-corpus-validate
+                     directory data4-manifest-maximum-bytes
+                     data4-manifest-maximum-bytes data4-max-tokens))
+           (manifest-bytes (data4-quality-read-file-checked
+                            (t2-d1-path directory "manifest.etm")
+                            data4-manifest-maximum-bytes operation))
+           (verified (data4-quality-receipt-validate
+                      receipt-bytes summary manifest-bytes)))
+      (if tokenizer
+          (let ((expected-fp (t2-private-tokenizer-fingerprint tokenizer))
+                (expected-vocab (t2-private-tokenizer-vocab-size tokenizer)))
+            (if (or (not (string=? expected-fp
+                                   (et-d1-private-token-corpus-summary-tokenizer-fingerprint
+                                    summary)))
+                    (not (= expected-vocab
+                            (et-d1-private-token-corpus-summary-vocab-size summary))))
+                (data4-quality-fail-op 'invalid-argument operation
+                                       "D1 corpus tokenizer identity or vocabulary mismatch"))))
+      verified)))

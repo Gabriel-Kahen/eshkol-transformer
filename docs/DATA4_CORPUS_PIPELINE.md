@@ -42,9 +42,101 @@ validation complete before D1 publishes any shard or manifest.
 Success returns `#(d1-summary quality-report-bytes kept-source-ids)`. Empty
 and all-rejected batches produce a manifest with zero shards and preserve their
 distinct report rows. D1 stores one flat token stream. The in-memory quality
-report and ID list carry source provenance, and the quality report checksum
-covers that report alone. The caller owns any optional persistence of this
-receipt. The adapter has no installed command or public ABI.
+report and ID list carry source provenance, and the raw `eshkol-data4-corpus-pipeline-report`
+v1.0 checksum covers that report alone. To close the report-swap gap against a
+published D1 corpus, use the manifest-bound quality receipt contract below.
+The adapter has no installed command or public ABI.
+
+### Manifest-bound quality receipt (`eshkol-data4-quality-receipt` v1.0)
+
+`internal/data4/lib/data4_quality_corpus.esk` preserves
+`(data4-quality-corpus-write! ...)` unchanged and adds manifest-bound receipt
+construction, atomic no-clobber persistence, and fail-closed verification in
+the same trusted aggregate:
+
+- `(data4-quality-filter documents config)` runs DATA4-Q filtering/dedup in
+  memory without touching D1 and returns `#(kept-documents kept-source-ids quality-report-bytes)`
+  with `kept-documents` in the input `((source-id bytevector) ...)` shape.
+- `(data4-quality-corpus-write-bound! tokenizer directory shard-token-limit documents config)`
+  composes `data4-quality-corpus-write!`, reads `directory/manifest.etm` via
+  the checked no-follow reader (1 MiB cap), formats and self-verifies a
+  manifest-bound `eshkol-data4-quality-receipt` v1.0 bytevector, and returns
+  `#(d1-summary quality-report-bytes kept-source-ids bound-receipt-bytes manifest-sha256)`.
+- `(data4-quality-corpus-publish! tokenizer directory shard-token-limit documents config)`
+  rejects a preexisting `directory/data4-quality-receipt.tsv` before D1
+  publication, calls `data4-quality-corpus-write-bound!`, and persists
+  `directory/data4-quality-receipt.tsv` via `data4-quality-receipt-save!`
+  (`t1-native-atomic-write` with `overwrite = 0` / `RENAME_NOREPLACE`, zero
+  clobbering of regular files or symlinks).
+- `(data4-quality-receipt-validate receipt-bytes d1-summary manifest-bytes)`
+  and `(data4-quality-receipt-verify-corpus directory receipt-bytes tokenizer)`
+  verify the canonical LF-terminated printable-ASCII TSV receipt (bounded at
+  131,072 bytes, embedded report bounded at 65,536 bytes):
+  - Fixed header order: `format\teshkol-data4-quality-receipt`,
+    `version\t1\t0` (unsupported versions fail closed with `version-mismatch`),
+    `tokenizer-fingerprint`, `vocabulary-size`, `shard-token-limit`,
+    `shard-count`, `total-tokens`, `manifest-sha256` (SHA-256 over every byte
+    of `manifest.etm`), `quality-report-bytes`, `quality-report-sha256`
+    (SHA-256 over the exact embedded native report bytes), and
+    `quality-report-begin`.
+  - Exact `quality-report-bytes` slice followed by `quality-report-end`,
+    `checksum-algorithm\tsha256`, and `checksum\t<64 lowercase hex>` covering
+    every byte preceding `checksum\t` with zero trailing bytes.
+  - Verifies outer SHA-256, embedded `quality-report-sha256`, native
+    `et_data4_aot_verify_report` semantic/checksum integrity, `kept-documents == 0 => total-tokens == 0`,
+    exact `manifest-sha256` parity against `manifest.etm`, and exact equality
+    across all five D1 summary fields (plus shard-count arithmetic).
+  - `data4-quality-receipt-verify-corpus` validates the complete D1 directory
+    (manifest and every shard), verifies the receipt against `manifest.etm`,
+    and when `tokenizer` is non-`#f` enforces exact `tokenizer-fingerprint` and
+    `vocabulary-size` parity (`invalid-argument` on mismatch). Swapping a
+    same-summary or different-corpus `manifest.etm`/receipt, tampering or
+    resealing the embedded report or tokenizer fingerprint, or corrupting any
+    D1 shard fails closed.
+- `(data4-quality-receipt-load path)` reads a persisted receipt through the
+  checked no-follow reader (rejecting symlinks, empty, or oversized files).
+
+### Same-aggregate DATA4-Q + T2-N E2E workflow
+
+Load `t2_wave2_root.esk`, `t2_native_bpe_import.esk`, `data4_corpus.esk`,
+`data4_quality_corpus.esk`, and `internal/data4/lib/data4_quality_t2n_e2e.esk`
+in that order in a trusted aggregate linked to
+`libeshkol_transformer_data4_pipeline.a`,
+`libeshkol_transformer_t2_trainer_aot.a`, and
+`libeshkol_transformer_t2_trainer.a`:
+
+```scheme
+(data4-quality-t2n-run-e2e! documents quality-config target-vocab-size
+                            min-frequency etbpe-path tokenizer-tsv-path
+                            corpus-directory shard-token-limit)
+```
+
+The E2E procedure checks upfront that `corpus-directory` is an existing
+directory and that no target file (`etbpe-path`, `tokenizer-tsv-path`,
+`manifest.etm`, `manifest.etm.tmp`, `shard-0000000000000000.ets`, or
+`data4-quality-receipt.tsv`) already exists, enforces `target-vocab-size` in
+`[256, 512]` (accepted T2 256-merge cap), then executes purely in compiled
+Eshkol/C11 with no Python in the runtime path:
+
+1. Filters and deduplicates raw documents via `data4-quality-filter`.
+2. Trains a deterministic native `ETBPE100` v1.0 artifact on the kept documents
+   (`special_mask = 0`) via `data4-quality-t2n-train-etbpe!`.
+3. Imports the `ETBPE100` artifact via `t2-native-bpe-import` and persists/reloads
+   canonical T2 ASCII TSV via `data4-quality-t2n-save-and-reload-tsv!`
+   (no-clobber `RENAME_NOREPLACE`).
+4. Publishes D1 shards, `manifest.etm`, and manifest-bound
+   `data4-quality-receipt.tsv` via `data4-quality-corpus-publish!`, asserts
+   byte-identical report determinism against step 1, and verifies the published
+   corpus and receipt via `data4-quality-receipt-verify-corpus`.
+
+Run `bash scripts/test-data4-q-t2n-e2e.sh` in the pinned Ubuntu 22.04 / LLVM
+21.1.8 environment to exercise two-process byte-identical `ETBPE100`, T2 TSV,
+D1 shards/manifest, and bound quality receipt publication, native-vs-D1 token
+ID parity, lossless decode, same-summary receipt swap, tampered/resealed
+receipt, mismatched tokenizer fingerprint at equal vocabulary size, `>256`
+merge and special-bearing `ETBPE100` rejection, corrupt shard/manifest
+detection, and preexisting target directory/file/symlink rejection with zero
+clobbering.
 
 Use `make test-data4-quality-t2-d1` to exercise the adapter in a genuine
 same-aggregate AOT executable. The gate verifies first-seen selection and

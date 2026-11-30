@@ -1,0 +1,506 @@
+;;; Same-aggregate Eshkol AOT end-to-end gate for DATA4-Q + T2-N + D1 with
+;;; manifest-bound quality receipt verification and fail-closed negative checks.
+(load "t2_wave2_root.esk")
+(load "t2_native_bpe_import.esk")
+(load "data4_corpus.esk")
+(load "data4_quality_corpus.esk")
+(load "data4_quality_t2n_e2e.esk")
+
+(define (e2e-fail message)
+  (display "FAIL DATA4-Q + T2-N E2E: ")
+  (display message)
+  (newline)
+  (exit 1))
+
+(define (e2e-check message ok?)
+  (if (not ok?) (e2e-fail message)))
+
+(define (e2e-expect-category reason expected thunk)
+  (guard (caught
+          ((t1-core-error? caught)
+           (if (not (eq? (t1-core-error-category caught) expected))
+               (e2e-fail (string-append reason " (got "
+                                        (symbol->string (t1-core-error-category caught))
+                                        ", expected " (symbol->string expected) ")"))))
+          ((transformer-error? caught)
+           (if (not (eq? (transformer-error-category caught) expected))
+               (e2e-fail (string-append reason " (got "
+                                        (symbol->string (transformer-error-category caught))
+                                        ", expected " (symbol->string expected) ")"))))
+          (else (e2e-fail (string-append reason " (unexpected non-structured error)"))))
+    (thunk)
+    (e2e-fail (string-append reason " (expected error, succeeded)"))))
+
+(define (e2e-doc id text) (list id (string->utf8 text)))
+
+(define e2e-quality-config
+  ;; min-bytes=16 max-bytes=4096 min-cp=16 max-cp=4096
+  ;; min-print=0.8 min-alnum=0.5 max-dup-line=0.5 max-rep-ngram=0.75 rep-ngram=5
+  ;; near-dedup: ngram=4 perms=16 bands=16 seed=42 jaccard=0.75
+  (vector 16 4096 16 4096 0.8 0.5 0.5 0.75 5 (vector 4 16 16 42 0.75)))
+
+(define e2e-doc-alpha-bytes
+  (string->utf8
+   "eshkol transformer corpus pipeline deterministic byte pair encoding alpha one\n"))
+
+(define e2e-doc-near-bytes
+  (string->utf8
+   "eshkol transformer corpus pipeline deterministic byte pair encoding alpha two\n"))
+
+;; Includes multibyte UTF-8 (cafe + combining acute) and explicit CRLF preservation.
+(define e2e-doc-beta-bytes
+  (t1-core-concat
+   (list (string->utf8 "eshkol transformer corpus deterministic cafe")
+         (bytevector 204 129)
+         (string->utf8 " token stream beta")
+         (bytevector 13 10))))
+
+(define e2e-doc-gamma-bytes
+  (string->utf8
+   "deterministic byte pair encoding transformer corpus manifest receipt gamma\n"))
+
+(define e2e-raw-documents
+  (list
+   ;; 1. Invalid UTF-8 (lone UTF-16 surrogate 0xED 0xA0 0x80) -> rejected_utf8
+   (list "bad.utf8"
+         (t1-core-concat (list (bytevector 237 160 128)
+                               (string->utf8 " eshkol transformer invalid surrogate"))))
+   ;; 2. Too short (< 16 bytes) -> rejected_length
+   (e2e-doc "bad.short" "too short")
+   ;; 3. Low alphanumeric ratio (< 0.5) -> rejected_quality
+   (e2e-doc "bad.quality" "!?!?!?!?!?!?!?!?!?!?!?!?")
+   ;; 4. Duplicate lines (> 0.5) -> rejected_repetition
+   (e2e-doc "bad.repeat"
+            "repeat line alpha one\nrepeat line alpha one\nrepeat line alpha one\n")
+   ;; 5. Kept canonical document #1
+   (list "doc.alpha" e2e-doc-alpha-bytes)
+   ;; 6. Exact duplicate of doc.alpha -> duplicate_exact
+   (list "dup.exact" e2e-doc-alpha-bytes)
+   ;; 7. Near duplicate of doc.alpha -> duplicate_near
+   (list "dup.near" e2e-doc-near-bytes)
+   ;; 8. Kept canonical document #2 (multibyte UTF-8 + CRLF)
+   (list "doc.beta" e2e-doc-beta-bytes)
+   ;; 9. Kept canonical document #3
+   (list "doc.gamma" e2e-doc-gamma-bytes)))
+
+(define e2e-kept-documents
+  (list (list "doc.alpha" e2e-doc-alpha-bytes)
+        (list "doc.beta" e2e-doc-beta-bytes)
+        (list "doc.gamma" e2e-doc-gamma-bytes)))
+
+(define (e2e-reseal-receipt bytes)
+  (let* ((size (bytevector-length bytes))
+         (prefix (bytevector-copy bytes 0 (- size 74)))
+         (digest (t1-core-hex (t1-core-sha256 prefix))))
+    (t1-core-concat
+     (list prefix (string->utf8 (string-append "checksum\t" digest "\n"))))))
+
+(define (e2e-find-subbytes haystack needle)
+  (let ((hlen (bytevector-length haystack))
+        (nlen (bytevector-length needle)))
+    (let outer ((i 0))
+      (cond ((> (+ i nlen) hlen) #f)
+            (else
+             (let inner ((j 0))
+               (cond ((= j nlen) i)
+                     ((= (bytevector-u8-ref haystack (+ i j))
+                         (bytevector-u8-ref needle j))
+                      (inner (+ j 1)))
+                     (else (outer (+ i 1))))))))))
+
+(define (e2e-replace-once bytes old-text new-text)
+  (let* ((needle (string->utf8 old-text))
+         (repl (string->utf8 new-text))
+         (pos (e2e-find-subbytes bytes needle)))
+    (e2e-check "replace-once target found" (not (eq? pos #f)))
+    (t1-core-concat
+     (list (bytevector-copy bytes 0 pos)
+           repl
+           (bytevector-copy bytes (+ pos (bytevector-length needle))
+                            (bytevector-length bytes))))))
+
+(define (e2e-make-overlimit-docs)
+  ;; 9 documents of 32 bytes each: docs 0..7 partition bytes 0..255 into 8
+  ;; disjoint 32-byte blocks (8 * 31 = 248 merges); doc 8 pairs cross-block
+  ;; bytes (31 more disjoint merges) -> 279 available merges >= 257.
+  (let loop ((d 0) (out '()))
+    (if (= d 8)
+        (let ((cross (make-bytevector 32 0)))
+          (let fill ((i 0))
+            (if (< i 32)
+                (begin
+                  (bytevector-u8-set!
+                   cross i (+ (* (modulo i 8) 32) (quotient i 8)))
+                  (fill (+ i 1)))))
+          (data4-reverse (cons (list "blk.cross" cross) out)))
+        (let ((blk (make-bytevector 32 0)))
+          (let fill ((i 0))
+            (if (< i 32)
+                (begin
+                  (bytevector-u8-set! blk i (+ (* d 32) i))
+                  (fill (+ i 1)))))
+          (loop (+ d 1)
+                (cons (list (string-append "blk." (number->string d)) blk)
+                      out))))))
+
+(define (e2e-mode-run out-dir)
+  (let* ((etbpe-path (t2-d1-path out-dir "trained.etbpe"))
+         (tsv-path (t2-d1-path out-dir "tokenizer.tsv"))
+         (corpus-dir (t2-d1-path out-dir "corpus"))
+         (res (data4-quality-t2n-run-e2e!
+               e2e-raw-documents e2e-quality-config
+               272 2 etbpe-path tsv-path corpus-dir 16))
+         (tokenizer (vector-ref res 0))
+         (summary (vector-ref res 1))
+         (report (vector-ref res 2))
+         (kept-ids (vector-ref res 3))
+         (receipt (vector-ref res 4))
+         (manifest-sha (vector-ref res 5))
+         (etbpe-sha (vector-ref res 6))
+         (vocab (t2-private-tokenizer-vocab-size tokenizer))
+         (merges (- vocab 256))
+         (shards (et-d1-private-token-corpus-summary-shard-count summary))
+         (tokens (et-d1-private-token-corpus-summary-total-tokens summary))
+         (kept-bytes (+ (bytevector-length e2e-doc-alpha-bytes)
+                        (bytevector-length e2e-doc-beta-bytes)
+                        (bytevector-length e2e-doc-gamma-bytes))))
+    (e2e-check "kept IDs match expected ordinal selection"
+               (equal? kept-ids '("doc.alpha" "doc.beta" "doc.gamma")))
+    (e2e-check "learned positive BPE merges within target"
+               (and (> merges 0) (<= merges 16)))
+    (e2e-check "BPE compressed kept corpus" (< tokens kept-bytes))
+    (e2e-check "published multiple D1 shards" (> shards 1))
+    ;; Verify persisted receipt matches in-memory receipt byte-for-byte.
+    (let* ((receipt-path (t2-d1-path corpus-dir data4-quality-receipt-filename))
+           (loaded-receipt (data4-quality-receipt-load receipt-path)))
+      (e2e-check "persisted receipt equals returned receipt"
+                 (data4-bytes=? receipt loaded-receipt))
+      (let ((verified (data4-quality-receipt-verify-corpus
+                       corpus-dir loaded-receipt tokenizer)))
+        (e2e-check "verified embedded report equals DATA4-Q report"
+                   (data4-bytes=? (vector-ref verified 1) report))
+        (e2e-check "verified manifest SHA-256 matches"
+                   (string=? (vector-ref verified 2) manifest-sha))))
+    ;; Verify every D1 token ID matches direct native ETBPE100 encoding.
+    (let ((d1-staging (t2-token-corpus-read-i64-le
+                       tokenizer corpus-dir 1048576 1048576 65536))
+          (native-staging (data4-quality-t2n-encode-native-i64-le
+                           etbpe-path e2e-kept-documents)))
+      (e2e-check "D1 token IDs equal native ETBPE100 encoded token IDs"
+                 (data4-bytes=? d1-staging native-staging))
+      ;; Verify lossless byte decode back to kept raw bytes (including UTF-8 + CRLF).
+      (let ((decoded (t2-private-tokenizer-decode-staging tokenizer d1-staging))
+            (expected-raw (t1-core-concat
+                           (list e2e-doc-alpha-bytes
+                                 e2e-doc-beta-bytes
+                                 e2e-doc-gamma-bytes))))
+        (e2e-check "lossless D1 decode preserves kept bytes verbatim"
+                   (data4-bytes=? decoded expected-raw))))
+    ;; Verify canonical T2 TSV matches independent Wave-2 T2 training on kept docs.
+    (let ((independent
+           (t2-bpe-train-core
+            (list (list e2e-doc-alpha-bytes)
+                  (list e2e-doc-beta-bytes)
+                  (list e2e-doc-gamma-bytes))
+            merges 2 'raw '() '() '())))
+      (e2e-check "imported T2 TSV matches independent Wave-2 T2 trainer"
+                 (data4-bytes=? (t2-private-tokenizer-serialize tokenizer)
+                                (t2-tokenizer-core-serialize independent))))
+    (display "DATA4_Q_T2N_E2E_RUN vocab=") (display vocab)
+    (display " merges=") (display merges)
+    (display " shards=") (display shards)
+    (display " tokens=") (display tokens)
+    (display " manifest_sha256=") (display manifest-sha)
+    (display " etbpe_sha256=") (display etbpe-sha)
+    (newline)))
+
+(define (e2e-mode-verify out-dir)
+  (let* ((policy (c1-wave2-persistence-policy 1048576 1048576 1048576 1 'cpu))
+         (tokenizer (t2-wave2-tokenizer-load (t2-d1-path out-dir "tokenizer.tsv") policy))
+         (corpus-dir (t2-d1-path out-dir "corpus"))
+         (receipt (data4-quality-receipt-load
+                   (t2-d1-path corpus-dir data4-quality-receipt-filename)))
+         (verified (data4-quality-receipt-verify-corpus corpus-dir receipt tokenizer)))
+    (display "DATA4_Q_T2N_E2E_VERIFY manifest_sha256=")
+    (display (vector-ref verified 2))
+    (display " PASS")
+    (newline)))
+
+(define (e2e-mode-negative base-dir work-dir)
+  (let* ((policy (c1-wave2-persistence-policy 1048576 1048576 1048576 1 'cpu))
+         (tokenizer (t2-wave2-tokenizer-load (t2-d1-path base-dir "tokenizer.tsv") policy))
+         (base-corpus (t2-d1-path base-dir "corpus"))
+         (base-receipt (data4-quality-receipt-load
+                        (t2-d1-path base-corpus data4-quality-receipt-filename)))
+         (base-manifest (data4-quality-read-file-checked
+                         (t2-d1-path base-corpus "manifest.etm")
+                         data4-manifest-maximum-bytes 'e2e-negative))
+         (base-summary (et-d1-private-token-corpus-validate
+                        base-corpus 1048576 1048576 65536)))
+    ;; 1. Same-summary corpus swap (identical tokenizer, vocab, shard-limit,
+    ;;    shard-count, total-tokens; distinct document order -> distinct manifest SHA-256).
+    (let* ((dir-a (t2-d1-path work-dir "swap-a"))
+           (dir-b (t2-d1-path work-dir "swap-b"))
+           (docs-a (list (list "doc.alpha" e2e-doc-alpha-bytes)
+                         (list "doc.beta" e2e-doc-beta-bytes)))
+           (docs-b (list (list "doc.beta" e2e-doc-beta-bytes)
+                         (list "doc.alpha" e2e-doc-alpha-bytes)))
+           (pub-a (data4-quality-corpus-publish! tokenizer dir-a 16 docs-a e2e-quality-config))
+           (pub-b (data4-quality-corpus-publish! tokenizer dir-b 16 docs-b e2e-quality-config))
+           (sum-a (vector-ref pub-a 0))
+           (sum-b (vector-ref pub-b 0))
+           (rec-a (vector-ref pub-a 3))
+           (rec-b (vector-ref pub-b 3))
+           (msha-a (vector-ref pub-a 4))
+           (msha-b (vector-ref pub-b 4)))
+      (e2e-check "same-summary swap has equal token totals and shard counts"
+                 (and (= (et-d1-private-token-corpus-summary-total-tokens sum-a)
+                         (et-d1-private-token-corpus-summary-total-tokens sum-b))
+                      (= (et-d1-private-token-corpus-summary-shard-count sum-a)
+                         (et-d1-private-token-corpus-summary-shard-count sum-b))
+                      (= (et-d1-private-token-corpus-summary-vocab-size sum-a)
+                         (et-d1-private-token-corpus-summary-vocab-size sum-b))
+                      (string=? (et-d1-private-token-corpus-summary-tokenizer-fingerprint sum-a)
+                                (et-d1-private-token-corpus-summary-tokenizer-fingerprint sum-b))))
+      (e2e-check "same-summary swap has distinct manifest SHA-256"
+                 (not (string=? msha-a msha-b)))
+      (data4-quality-receipt-verify-corpus dir-a rec-a tokenizer)
+      (data4-quality-receipt-verify-corpus dir-b rec-b tokenizer)
+      (e2e-expect-category "same-summary receipt swap A<-B" 'corrupt-data
+        (lambda () (data4-quality-receipt-verify-corpus dir-a rec-b tokenizer)))
+      (e2e-expect-category "same-summary receipt swap B<-A" 'corrupt-data
+        (lambda () (data4-quality-receipt-verify-corpus dir-b rec-a tokenizer)))
+      (let ((manifest-b (data4-quality-read-file-checked
+                         (t2-d1-path dir-b "manifest.etm")
+                         data4-manifest-maximum-bytes 'e2e-negative)))
+        (e2e-expect-category "pure validate rejects stale/swapped manifest bytes" 'corrupt-data
+          (lambda () (data4-quality-receipt-validate rec-a sum-a manifest-b)))))
+
+    ;; 2. Receipt tamper, reseal, version-mismatch, truncation, trailing bytes, CRLF.
+    (let ((flipped (bytevector-copy base-receipt 0 (bytevector-length base-receipt))))
+      (bytevector-u8-set! flipped 0 (if (= (bytevector-u8-ref flipped 0) 102) 103 102))
+      (e2e-expect-category "flipped outer byte" 'corrupt-data
+        (lambda () (data4-quality-receipt-validate flipped base-summary base-manifest))))
+    (let ((bad-ver (e2e-reseal-receipt
+                    (e2e-replace-once base-receipt "version\t1\t0\n" "version\t2\t0\n"))))
+      (e2e-expect-category "unsupported receipt version" 'version-mismatch
+        (lambda () (data4-quality-receipt-validate bad-ver base-summary base-manifest))))
+    (let ((trunc (bytevector-copy base-receipt 0 (- (bytevector-length base-receipt) 5))))
+      (e2e-expect-category "truncated receipt" 'corrupt-data
+        (lambda () (data4-quality-receipt-validate trunc base-summary base-manifest))))
+    (let ((trailing (t1-core-concat (list base-receipt (string->utf8 "extra\n")))))
+      (e2e-expect-category "trailing bytes after checksum" 'corrupt-data
+        (lambda () (data4-quality-receipt-validate trailing base-summary base-manifest))))
+    (let ((crlf (e2e-replace-once base-receipt "version\t1\t0\n" "version\t1\t0\r\n")))
+      (e2e-expect-category "CRLF rejected" 'corrupt-data
+        (lambda () (data4-quality-receipt-validate crlf base-summary base-manifest))))
+    ;; Tamper embedded native report + update outer checksum (inner digest mismatch).
+    (let ((tampered-inner
+           (e2e-reseal-receipt
+            (e2e-replace-once base-receipt "doc.alpha" "doc.alphA"))))
+      (e2e-expect-category "tampered embedded report with resealed outer checksum" 'corrupt-data
+        (lambda () (data4-quality-receipt-validate tampered-inner base-summary base-manifest))))
+    ;; Tamper embedded native report AND reseal BOTH quality-report-sha256 AND outer
+    ;; checksum so only et_data4_aot_verify_report catches the corrupted inner report!
+    (let* ((orig-rpos (e2e-find-subbytes base-receipt (string->utf8 "quality-report-begin\n")))
+           (orig-rstart (+ orig-rpos 21))
+           (orig-rend (e2e-find-subbytes base-receipt (string->utf8 "quality-report-end\n")))
+           (orig-report (bytevector-copy base-receipt orig-rstart orig-rend))
+           (old-rsha (t1-core-hex (t1-core-sha256 orig-report)))
+           (bad-report (e2e-replace-once orig-report "doc.alpha" "doc.alphA"))
+           (new-rsha (t1-core-hex (t1-core-sha256 bad-report)))
+           (swapped (e2e-reseal-receipt
+                     (e2e-replace-once
+                      (e2e-replace-once base-receipt old-rsha new-rsha)
+                      "doc.alpha" "doc.alphA"))))
+      (e2e-check "tampered report digest differs" (not (string=? old-rsha new-rsha)))
+      (e2e-expect-category "resealed outer+inner sha256 still rejected by native verify"
+        'corrupt-data
+        (lambda () (data4-quality-receipt-validate swapped base-summary base-manifest))))
+
+    ;; 3. Mismatched tokenizer fingerprint (including equal vocabulary size!).
+    (let* ((vocab (t2-private-tokenizer-vocab-size tokenizer))
+           (merges (- vocab 256))
+           ;; Build a different strict tokenizer with the exact same vocab size.
+           (alt-merges
+            (let loop ((r 0) (out '()))
+              (if (= r merges) (data4-reverse out)
+                  (loop (+ r 1) (cons (list r (+ 256 r) 0 r) out)))))
+           (wrong-tok (t2-private-register-core
+                       (t2-tokenizer-core-create 'strict alt-merges '() '() '())))
+           (orig-fp (t2-private-tokenizer-fingerprint tokenizer))
+           (wrong-fp (t2-private-tokenizer-fingerprint wrong-tok)))
+      (e2e-check "wrong tokenizer has identical vocab size and distinct fingerprint"
+                 (and (= (t2-private-tokenizer-vocab-size wrong-tok) vocab)
+                      (not (string=? orig-fp wrong-fp))))
+      (e2e-expect-category "wrong tokenizer rejected by verify-corpus" 'invalid-argument
+        (lambda () (data4-quality-receipt-verify-corpus base-corpus base-receipt wrong-tok)))
+      ;; Adversarially replace tokenizer-fingerprint in receipt and reseal outer checksum.
+      (let ((forged-fp (e2e-reseal-receipt
+                        (e2e-replace-once base-receipt orig-fp wrong-fp))))
+        (e2e-expect-category "forged tokenizer-fingerprint in resealed receipt" 'corrupt-data
+          (lambda () (data4-quality-receipt-validate forged-fp base-summary base-manifest)))))
+
+    ;; 4. ETBPE100 bounds & unsupported features (>256 merges, special tokens,
+    ;;    exact 0 and 256 merge boundaries, plus out-of-range E2E vocab cap).
+    (let* ((over-docs (e2e-make-overlimit-docs))
+           (over-path (t2-d1-path work-dir "over-257.etbpe"))
+           (spec-path (t2-d1-path work-dir "with-bos.etbpe"))
+           (lim-path (t2-d1-path work-dir "limit-256.etbpe"))
+           (zero-path (t2-d1-path work-dir "zero-0.etbpe")))
+      (data4-quality-t2n-train-etbpe! over-docs 513 1 0 over-path)
+      (data4-quality-t2n-train-etbpe! '() 257 1 1 spec-path)
+      (data4-quality-t2n-train-etbpe! over-docs 512 1 0 lim-path)
+      (data4-quality-t2n-train-etbpe! '() 256 1 0 zero-path)
+      (e2e-expect-category ">256 merges ETBPE100 rejected on import" 'unsupported
+        (lambda () (t2-native-bpe-import over-path)))
+      (e2e-expect-category "special-bearing ETBPE100 rejected on import" 'unsupported
+        (lambda () (t2-native-bpe-import spec-path)))
+      (let ((tok-256 (t2-native-bpe-import lim-path))
+            (tok-0 (t2-native-bpe-import zero-path)))
+        (e2e-check "256-merge boundary accepted" (= (t2-private-tokenizer-vocab-size tok-256) 512))
+        (e2e-check "0-merge boundary accepted" (= (t2-private-tokenizer-vocab-size tok-0) 256)))
+      ;; E2E runner itself rejects target-vocab-size > 512 before creating any file.
+      (let ((reject-dir (t2-d1-path work-dir "over-e2e-dir"))
+            (reject-etbpe (t2-d1-path work-dir "over-e2e.etbpe"))
+            (reject-tsv (t2-d1-path work-dir "over-e2e.tsv")))
+        (e2e-expect-category "E2E rejects >256 merge target upfront" 'invalid-argument
+          (lambda ()
+            (data4-quality-t2n-run-e2e!
+             e2e-raw-documents e2e-quality-config
+             513 1 reject-etbpe reject-tsv reject-dir 16)))
+        (e2e-check "no ETBPE created on upfront rejection" (not (file-exists? reject-etbpe)))
+        (e2e-check "no TSV created on upfront rejection" (not (file-exists? reject-tsv))))
+      ;; Corrupt / truncated / wrong-version / symlink / missing ETBPE100 (staged by shell).
+      (e2e-expect-category "bad-checksum ETBPE100" 'corrupt-data
+        (lambda () (t2-native-bpe-import (t2-d1-path work-dir "bad-checksum.etbpe"))))
+      (e2e-expect-category "truncated ETBPE100" 'corrupt-data
+        (lambda () (t2-native-bpe-import (t2-d1-path work-dir "truncated.etbpe"))))
+      (e2e-expect-category "wrong-version ETBPE100" 'version-mismatch
+        (lambda () (t2-native-bpe-import (t2-d1-path work-dir "wrong-version.etbpe"))))
+      (e2e-expect-category "symlink ETBPE100" 'io
+        (lambda () (t2-native-bpe-import (t2-d1-path work-dir "link.etbpe"))))
+      (e2e-expect-category "missing ETBPE100" 'io
+        (lambda () (t2-native-bpe-import (t2-d1-path work-dir "does-not-exist.etbpe")))))
+
+    (display "DATA4_Q_T2N_E2E_NEGATIVE swap+tamper+fingerprint+etbpe PASS")
+    (newline)))
+
+(define (e2e-mode-corrupt base-dir corrupt-dir)
+  (let* ((policy (c1-wave2-persistence-policy 1048576 1048576 1048576 1 'cpu))
+         (tokenizer (t2-wave2-tokenizer-load (t2-d1-path base-dir "tokenizer.tsv") policy))
+         (receipt (data4-quality-receipt-load
+                   (t2-d1-path corrupt-dir data4-quality-receipt-filename))))
+    (e2e-expect-category "corrupt D1 shard or manifest rejected" 'corrupt-data
+      (lambda () (data4-quality-receipt-verify-corpus corrupt-dir receipt tokenizer)))
+    (display "DATA4_Q_T2N_E2E_CORRUPT PASS")
+    (newline)))
+
+(define (e2e-mode-noclobber base-dir nc-dir)
+  (let* ((policy (c1-wave2-persistence-policy 1048576 1048576 1048576 1 'cpu))
+         (tokenizer (t2-wave2-tokenizer-load (t2-d1-path base-dir "tokenizer.tsv") policy))
+         (base-receipt (data4-quality-receipt-load
+                        (t2-d1-path (t2-d1-path base-dir "corpus")
+                                    data4-quality-receipt-filename))))
+    ;; 1. Preexisting receipt sidecar in target directory -> rejected before D1 write.
+    (let ((dir-receipt (t2-d1-path nc-dir "has-receipt")))
+      (e2e-expect-category "publish rejects preexisting receipt sidecar" 'io
+        (lambda ()
+          (data4-quality-corpus-publish!
+           tokenizer dir-receipt 16 e2e-raw-documents e2e-quality-config)))
+      (e2e-expect-category "E2E rejects preexisting receipt sidecar" 'io
+        (lambda ()
+          (data4-quality-t2n-run-e2e!
+           e2e-raw-documents e2e-quality-config 272 2
+           (t2-d1-path dir-receipt "should-not-exist.etbpe")
+           (t2-d1-path dir-receipt "should-not-exist.tsv")
+           dir-receipt 16))))
+
+    ;; 2. Preexisting manifest.etm.tmp in target directory -> rejected with zero clobber.
+    (let ((dir-manifest (t2-d1-path nc-dir "has-manifest-tmp")))
+      (e2e-expect-category "publish rejects preexisting manifest.etm.tmp" 'invalid-argument
+        (lambda ()
+          (data4-quality-corpus-publish!
+           tokenizer dir-manifest 16 e2e-raw-documents e2e-quality-config)))
+      (e2e-expect-category "E2E rejects preexisting manifest.etm.tmp" 'io
+        (lambda ()
+          (data4-quality-t2n-run-e2e!
+           e2e-raw-documents e2e-quality-config 272 2
+           (t2-d1-path dir-manifest "should-not-exist.etbpe")
+           (t2-d1-path dir-manifest "should-not-exist.tsv")
+           dir-manifest 16))))
+
+    ;; 3. Preexisting regular file at ETBPE100 path -> rejected with zero clobber.
+    (let ((existing-etbpe (t2-d1-path nc-dir "existing.etbpe"))
+          (clean-dir (t2-d1-path nc-dir "clean-for-etbpe")))
+      (e2e-expect-category "train-etbpe rejects preexisting file" 'io
+        (lambda ()
+          (data4-quality-t2n-train-etbpe! e2e-kept-documents 272 2 0 existing-etbpe)))
+      (e2e-expect-category "E2E rejects preexisting ETBPE100 file" 'io
+        (lambda ()
+          (data4-quality-t2n-run-e2e!
+           e2e-raw-documents e2e-quality-config 272 2
+           existing-etbpe (t2-d1-path clean-dir "should-not-exist.tsv")
+           clean-dir 16))))
+
+    ;; 4. Preexisting regular file at tokenizer TSV path -> rejected with zero clobber.
+    (let ((existing-tsv (t2-d1-path nc-dir "existing.tsv"))
+          (clean-dir (t2-d1-path nc-dir "clean-for-tsv")))
+      (e2e-expect-category "save-tsv rejects preexisting file" 'io
+        (lambda () (data4-quality-t2n-save-and-reload-tsv! tokenizer existing-tsv)))
+      (e2e-expect-category "E2E rejects preexisting TSV file" 'io
+        (lambda ()
+          (data4-quality-t2n-run-e2e!
+           e2e-raw-documents e2e-quality-config 272 2
+           (t2-d1-path clean-dir "should-not-exist.etbpe") existing-tsv
+           clean-dir 16))))
+
+    ;; 5. Preexisting regular file passed as corpus-directory -> rejected upfront.
+    (let ((regular-file (t2-d1-path nc-dir "not-a-directory"))
+          (clean-dir (t2-d1-path nc-dir "clean-for-notdir")))
+      (e2e-expect-category "E2E rejects regular file as corpus directory" 'invalid-argument
+        (lambda ()
+          (data4-quality-t2n-run-e2e!
+           e2e-raw-documents e2e-quality-config 272 2
+           (t2-d1-path clean-dir "should-not-exist.etbpe")
+           (t2-d1-path clean-dir "should-not-exist.tsv")
+           regular-file 16))))
+
+    ;; 6. Symlink target for receipt save/load -> rejected with zero clobber.
+    (let ((link-receipt (t2-d1-path nc-dir "receipt-link.tsv"))
+          (dangling-receipt (t2-d1-path nc-dir "dangling-link.tsv")))
+      (e2e-expect-category "receipt-save rejects existing symlink" 'io
+        (lambda () (data4-quality-receipt-save! link-receipt base-receipt)))
+      (e2e-expect-category "receipt-save rejects dangling symlink via RENAME_NOREPLACE" 'io
+        (lambda () (data4-quality-receipt-save! dangling-receipt base-receipt)))
+      (e2e-expect-category "receipt-load rejects symlink" 'io
+        (lambda () (data4-quality-receipt-load link-receipt))))
+
+    (display "DATA4_Q_T2N_E2E_NOCLOBBER PASS")
+    (newline)))
+
+(define e2e-args (cdr (command-line)))
+(e2e-check "expected 2 or 3 arguments"
+           (let ((n (data4-bounded-length e2e-args 4)))
+             (or (equal? n 2) (equal? n 3))))
+(let ((mode (car e2e-args)))
+  (cond
+    ((string=? mode "e2e")
+     (e2e-check "e2e requires OUT_DIR" (equal? (data4-bounded-length e2e-args 3) 2))
+     (e2e-mode-run (cadr e2e-args)))
+    ((string=? mode "verify")
+     (e2e-check "verify requires OUT_DIR" (equal? (data4-bounded-length e2e-args 3) 2))
+     (e2e-mode-verify (cadr e2e-args)))
+    ((string=? mode "negative")
+     (e2e-check "negative requires BASE_DIR WORK_DIR"
+                (equal? (data4-bounded-length e2e-args 4) 3))
+     (e2e-mode-negative (cadr e2e-args) (car (cddr e2e-args))))
+    ((string=? mode "corrupt")
+     (e2e-check "corrupt requires BASE_DIR CORRUPT_DIR"
+                (equal? (data4-bounded-length e2e-args 4) 3))
+     (e2e-mode-corrupt (cadr e2e-args) (car (cddr e2e-args))))
+    ((string=? mode "noclobber")
+     (e2e-check "noclobber requires BASE_DIR NC_DIR"
+                (equal? (data4-bounded-length e2e-args 4) 3))
+     (e2e-mode-noclobber (cadr e2e-args) (car (cddr e2e-args))))
+    (else (e2e-fail "unknown mode"))))

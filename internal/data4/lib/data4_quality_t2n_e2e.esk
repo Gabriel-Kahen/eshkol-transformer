@@ -1,0 +1,296 @@
+;;; Opt-in same-aggregate composition of DATA4-Q filtering/manifest-bound
+;;; publication with T2-N native BPE training (ETBPE100) and t2-native-bpe-import.
+;;; Load after t2_wave2_root.esk, t2_native_bpe_import.esk, data4_corpus.esk,
+;;; and data4_quality_corpus.esk in a trusted aggregate linked to
+;;; libeshkol_transformer_data4_pipeline.a, libeshkol_transformer_t2_trainer_aot.a,
+;;; and libeshkol_transformer_t2_trainer.a.
+
+(extern i32 data4-t2n-corpus-create ptr :real et_t2_bpe_aot_corpus_create)
+(extern void data4-t2n-corpus-destroy ptr :real et_t2_bpe_aot_corpus_destroy)
+(extern i32 data4-t2n-corpus-add-bytes ptr ptr i64 :real et_t2_bpe_aot_corpus_add_bytes)
+(extern i32 data4-t2n-train ptr i64 i64 i64 ptr :real et_t2_bpe_aot_train)
+(extern void data4-t2n-destroy ptr :real et_t2_bpe_aot_destroy)
+(extern i32 data4-t2n-save ptr char* ptr :real et_t2_bpe_aot_save)
+(extern i32 data4-t2n-load char* ptr ptr :real et_t2_bpe_aot_load)
+(extern i32 data4-t2n-encode-bytes ptr ptr i64 ptr i64 ptr :real et_t2_bpe_aot_encode_bytes)
+(extern i32 data4-t2n-store-u8 ptr i64 i64 i64 :real et_t2_bpe_aot_store_u8)
+(extern i64 data4-t2n-load-u8 ptr i64 i64 :real et_t2_bpe_aot_load_u8)
+(extern i64 data4-t2n-load-u32 ptr i64 i64 :real et_t2_bpe_aot_load_u32)
+(extern i64 data4-t2n-load-i64 ptr i64 i64 :real et_t2_bpe_aot_load_i64)
+
+(define (data4-t2n-require-status status operation stage)
+  (if (not (= status 0))
+      (data4-quality-fail-op
+       (cond ((= status -1) 'invalid-argument)
+             ((or (= status -2) (= status -5) (= status -7)
+                  (= status -8) (= status -9)) 'corrupt-data)
+             ((= status -6) 'version-mismatch)
+             ((or (= status -11) (= status -12)) 'io)
+             (else 'internal))
+       operation
+       (string-append stage " (T2-N status " (number->string status) ")"))))
+
+(define (data4-t2n-store-bytes! buffer bytes operation)
+  (let ((size (bytevector-length bytes)))
+    (let loop ((index 0))
+      (if (< index size)
+          (begin
+            (data4-t2n-require-status
+             (data4-t2n-store-u8 (data4-quality-pointer buffer) size index
+                                 (bytevector-u8-ref bytes index))
+             operation "marshal BPE bytes")
+            (loop (+ index 1)))))))
+
+(define (data4-t2n-load-sha256-hex sha-buf operation)
+  (let ((bytes (make-bytevector 32 0)))
+    (let loop ((index 0))
+      (if (= index 32) (t1-core-hex bytes)
+          (let ((byte (data4-t2n-load-u8 (data4-quality-pointer sha-buf) 32 index)))
+            (if (< byte 0)
+                (data4-quality-fail-op 'internal operation "read ETBPE100 SHA-256 failed"))
+            (bytevector-u8-set! bytes index byte)
+            (loop (+ index 1)))))))
+
+;;; Train a native ETBPE100 v1.0 artifact from bounded documents of the form
+;;; ((source-id bytevector) ...) and persist it to etbpe-path without
+;;; clobbering any preexisting target. Returns the 64-char lowercase SHA-256 hex
+;;; of the saved ETBPE100 artifact.
+(define (data4-quality-t2n-train-etbpe! documents target-vocab-size min-frequency
+                                        special-mask etbpe-path)
+  (let ((operation 'data4-quality-t2n-train-etbpe!))
+    (if (not (t2-wave2-valid-file-path? etbpe-path))
+        (data4-quality-fail-op 'invalid-argument operation "invalid ETBPE100 output path"))
+    (if (not (data4-quality-int-in? target-vocab-size 256 4096))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "target-vocab-size must be in [256, 4096]"))
+    (if (not (data4-quality-int-in? min-frequency 1 4294967295))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "min-frequency must be in [1, 4294967295]"))
+    (if (not (data4-quality-int-in? special-mask 0 15))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "special-mask must be in [0, 15]"))
+    (let ((snapshot (data4-quality-snapshot documents)))
+      (if (file-exists? etbpe-path)
+          (data4-quality-fail-op 'io operation "ETBPE100 target already exists"))
+      (data4-quality-with-buffer
+       (+ 48 (max 1 (vector-ref snapshot 3)))
+       (lambda (scratch)
+         (let ((corpus-cell scratch)
+               (model-cell (ptr-add scratch 8))
+               (sha-buf (ptr-add scratch 16))
+               (doc-buf (ptr-add scratch 48)))
+           (volatile-store! i64 corpus-cell 0)
+           (volatile-store! i64 model-cell 0)
+           (data4-t2n-require-status
+            (data4-t2n-corpus-create (data4-quality-pointer corpus-cell))
+            operation "create native BPE corpus")
+           (let ((corpus (volatile-load ptr corpus-cell)))
+             (if (= (ptr->usize corpus) 0)
+                 (data4-quality-fail-op 'internal operation
+                                        "native BPE corpus allocation returned NULL"))
+             (let ((digest
+                    (guard (caught (#t (data4-t2n-corpus-destroy
+                                        (data4-quality-pointer corpus))
+                                       (raise caught)))
+                      (let loop ((rest (vector-ref snapshot 0)))
+                        (if (not (null? rest))
+                            (let* ((bytes (cdar rest))
+                                   (size (bytevector-length bytes)))
+                              (if (> size 0)
+                                  (data4-t2n-store-bytes! doc-buf bytes operation))
+                              (data4-t2n-require-status
+                               (data4-t2n-corpus-add-bytes
+                                (data4-quality-pointer corpus)
+                                (data4-quality-pointer doc-buf) size)
+                               operation "add document to native BPE corpus")
+                              (loop (cdr rest)))))
+                      (data4-t2n-require-status
+                       (data4-t2n-train
+                        (data4-quality-pointer corpus)
+                        target-vocab-size min-frequency special-mask
+                        (data4-quality-pointer model-cell))
+                       operation "train native BPE model")
+                      (let ((model (volatile-load ptr model-cell)))
+                        (if (= (ptr->usize model) 0)
+                            (data4-quality-fail-op 'internal operation
+                                                   "native BPE train returned NULL model"))
+                        (let ((saved-hex
+                               (guard (caught (#t (data4-t2n-destroy
+                                                   (data4-quality-pointer model))
+                                                  (raise caught)))
+                                 (data4-t2n-require-status
+                                  (data4-t2n-save (data4-quality-pointer model)
+                                                  etbpe-path
+                                                  (data4-quality-pointer sha-buf))
+                                  operation "save ETBPE100 artifact")
+                                 (data4-t2n-load-sha256-hex sha-buf operation))))
+                          (data4-t2n-destroy (data4-quality-pointer model))
+                          saved-hex)))))
+               (data4-t2n-corpus-destroy (data4-quality-pointer corpus))
+               digest))))))))
+
+;;; Encode bounded documents ((source-id bytevector) ...) directly with a saved
+;;; ETBPE100 artifact and return canonical i64-le token bytes for parity checks
+;;; against imported Wave-2 T2 / D1 readback.
+(define (data4-quality-t2n-encode-native-i64-le etbpe-path documents)
+  (let ((operation 'data4-quality-t2n-encode-native-i64-le))
+    (if (not (t2-wave2-valid-file-path? etbpe-path))
+        (data4-quality-fail-op 'invalid-argument operation "invalid ETBPE100 path"))
+    (let* ((snapshot (data4-quality-snapshot documents))
+           (max-doc (max 1 (vector-ref snapshot 3))))
+      (data4-quality-with-buffer
+       (+ 48 (* 4 max-doc) max-doc)
+       (lambda (scratch)
+         (let ((model-cell scratch)
+               (count-buf (ptr-add scratch 8))
+               (sha-buf (ptr-add scratch 16))
+               (tok-buf (ptr-add scratch 48))
+               (doc-buf (ptr-add scratch (+ 48 (* 4 max-doc)))))
+           (volatile-store! i64 model-cell 0)
+           (data4-t2n-require-status
+            (data4-t2n-load etbpe-path (data4-quality-pointer model-cell)
+                            (data4-quality-pointer sha-buf))
+            operation "load ETBPE100 artifact")
+           (let ((model (volatile-load ptr model-cell)))
+             (if (= (ptr->usize model) 0)
+                 (data4-quality-fail-op 'internal operation
+                                        "native BPE load returned NULL model"))
+             (let ((encoded
+                    (guard (caught (#t (data4-t2n-destroy
+                                        (data4-quality-pointer model))
+                                       (raise caught)))
+                      (let loop ((rest (vector-ref snapshot 0)) (parts '()) (total 0))
+                        (if (null? rest)
+                            (t1-core-concat (data4-reverse parts))
+                            (let* ((bytes (cdar rest))
+                                   (size (bytevector-length bytes)))
+                              (if (> size 0)
+                                  (data4-t2n-store-bytes! doc-buf bytes operation))
+                              (data4-t2n-require-status
+                               (data4-t2n-encode-bytes
+                                (data4-quality-pointer model)
+                                (data4-quality-pointer doc-buf) size
+                                (data4-quality-pointer tok-buf) max-doc
+                                (data4-quality-pointer count-buf))
+                               operation "native BPE encode")
+                              (let ((tok-count (data4-t2n-load-i64
+                                                (data4-quality-pointer count-buf) 1 0)))
+                                (if (or (< tok-count 0) (> tok-count max-doc)
+                                        (> (+ total tok-count) data4-max-tokens))
+                                    (data4-quality-fail-op
+                                     'corrupt-data operation
+                                     "native BPE token count out of bounds"))
+                                (let ((chunk (make-bytevector (* tok-count 8) 0)))
+                                  (let pack ((index 0))
+                                    (if (< index tok-count)
+                                        (let ((id (data4-t2n-load-u32
+                                                   (data4-quality-pointer tok-buf)
+                                                   max-doc index)))
+                                          (if (< id 0)
+                                              (data4-quality-fail-op
+                                               'internal operation
+                                               "read native token ID failed"))
+                                          (t1-core-write-i64-le! chunk (* index 8) id)
+                                          (pack (+ index 1)))))
+                                  (loop (cdr rest) (cons chunk parts)
+                                        (+ total tok-count))))))))))
+               (data4-t2n-destroy (data4-quality-pointer model))
+               encoded))))))))
+
+;;; Save a registered T2 tokenizer as canonical ASCII TSV without clobbering
+;;; preexisting targets (RENAME_NOREPLACE), then reload and verify byte parity.
+(define (data4-quality-t2n-save-and-reload-tsv! tokenizer path)
+  (let ((operation 'data4-quality-t2n-save-and-reload-tsv!))
+    (if (not (t2-wave2-valid-file-path? path))
+        (data4-quality-fail-op 'invalid-argument operation "invalid tokenizer TSV path"))
+    (if (file-exists? path)
+        (data4-quality-fail-op 'io operation "tokenizer TSV target already exists"))
+    (let* ((bytes (t2-private-tokenizer-serialize tokenizer))
+           (size (bytevector-length bytes))
+           (payload-size (t2-private-tokenizer-payload-size tokenizer)))
+      (if (or (> size t2-wave2-limit) (> payload-size t2-wave2-limit))
+          (data4-quality-fail-op 'invalid-state operation
+                                 "tokenizer artifact exceeds persistence limit"))
+      (let ((status (t1-native-atomic-write path bytes size 0)))
+        (if (not (= status 0))
+            (data4-quality-fail-op 'io operation
+                                   (string-append "no-clobber tokenizer TSV write failed (status "
+                                                  (number->string status) ")"))))
+      (let* ((policy (c1-wave2-persistence-policy
+                      t2-wave2-limit t2-wave2-limit t2-wave2-limit 1 'cpu))
+             (reloaded (t2-wave2-tokenizer-load path policy)))
+        (if (not (data4-bytes=? bytes (t2-private-tokenizer-serialize reloaded)))
+            (data4-quality-fail-op 'corrupt-data operation
+                                   "reloaded T2 TSV bytes differ from serialized tokenizer"))
+        reloaded))))
+
+;;; Full same-aggregate Eshkol-native E2E workflow:
+;;;   1. Filter/dedup raw documents with DATA4-Q (data4-quality-filter).
+;;;   2. Train deterministic native ETBPE100 on kept documents (special_mask=0).
+;;;   3. Import ETBPE100 via admitted t2-native-bpe-import.
+;;;   4. Save canonical T2 TSV without clobbering and verify reload parity.
+;;;   5. Publish D1 shards, manifest.etm, and manifest-bound quality receipt
+;;;      sidecar (data4-quality-corpus-publish!).
+;;;   6. Verify report determinism and full D1 + receipt + tokenizer binding.
+;;; Returns #(tokenizer d1-summary quality-report-bytes kept-source-ids
+;;;           bound-receipt-bytes manifest-sha256 etbpe-sha256).
+(define (data4-quality-t2n-run-e2e! documents quality-config target-vocab-size
+                                    min-frequency etbpe-path tokenizer-tsv-path
+                                    corpus-directory shard-token-limit)
+  (let ((operation 'data4-quality-t2n-run-e2e!))
+    (if (or (not (t2-wave2-valid-file-path? etbpe-path))
+            (not (t2-wave2-valid-file-path? tokenizer-tsv-path))
+            (not (t2-wave2-valid-file-path? corpus-directory)))
+        (data4-quality-fail-op 'invalid-argument operation "invalid E2E output path"))
+    (if (not (data4-quality-int-in? target-vocab-size 256 512))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "E2E target-vocab-size must be in [256, 512] (at most 256 merges)"))
+    (if (not (data4-quality-int-in? min-frequency 1 4294967295))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "min-frequency must be in [1, 4294967295]"))
+    (if (not (data4-quality-int-in? shard-token-limit 1 data4-max-tokens))
+        (data4-quality-fail-op 'invalid-argument operation "invalid shard token limit"))
+    (if (not (file-exists? (t2-d1-path corpus-directory ".")))
+        (data4-quality-fail-op 'invalid-argument operation
+                               "corpus directory does not exist or is not a directory"))
+    (let ((receipt-path (t2-d1-path corpus-directory data4-quality-receipt-filename))
+          (manifest-path (t2-d1-path corpus-directory "manifest.etm"))
+          (manifest-tmp (t2-d1-path corpus-directory "manifest.etm.tmp"))
+          (first-shard (t2-d1-path corpus-directory "shard-0000000000000000.ets")))
+      (if (or (file-exists? etbpe-path)
+              (file-exists? tokenizer-tsv-path)
+              (file-exists? receipt-path)
+              (file-exists? manifest-path)
+              (file-exists? manifest-tmp)
+              (file-exists? first-shard))
+          (data4-quality-fail-op 'io operation
+                                 "preexisting E2E target file or D1 corpus artifact detected"))
+      (let* ((filtered (data4-quality-filter documents quality-config))
+             (kept-docs (vector-ref filtered 0))
+             (kept-ids (vector-ref filtered 1))
+             (filter-report (vector-ref filtered 2))
+             (etbpe-sha256 (data4-quality-t2n-train-etbpe!
+                            kept-docs target-vocab-size min-frequency 0 etbpe-path))
+             (imported (t2-native-bpe-import etbpe-path))
+             (reloaded (data4-quality-t2n-save-and-reload-tsv!
+                        imported tokenizer-tsv-path))
+             (published (data4-quality-corpus-publish!
+                         reloaded corpus-directory shard-token-limit
+                         documents quality-config))
+             (summary (vector-ref published 0))
+             (pub-report (vector-ref published 1))
+             (pub-ids (vector-ref published 2))
+             (bound-receipt (vector-ref published 3))
+             (manifest-sha256 (vector-ref published 4)))
+        (if (or (not (data4-bytes=? filter-report pub-report))
+                (not (equal? kept-ids pub-ids)))
+            (data4-quality-fail-op 'corrupt-data operation
+                                   "DATA4-Q filter and publication results diverged"))
+        (let ((verified (data4-quality-receipt-verify-corpus
+                         corpus-directory bound-receipt reloaded)))
+          (if (or (not (data4-bytes=? (vector-ref verified 1) pub-report))
+                  (not (string=? (vector-ref verified 2) manifest-sha256)))
+              (data4-quality-fail-op 'corrupt-data operation
+                                     "verified bound receipt disagrees with published state")))
+        (vector reloaded summary pub-report pub-ids bound-receipt
+                manifest-sha256 etbpe-sha256)))))

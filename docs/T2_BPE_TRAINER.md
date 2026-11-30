@@ -61,6 +61,13 @@ zero and 256 merges, one-over and special-bearing models, corrupt and
 unreadable files, wrong T2 identity at equal vocabulary, a preexisting D1
 target, and D1 shard corruption. The import has no installed entry point.
 
+For the full same-aggregate Eshkol-native workflow composing DATA4-Q corpus
+filtering/deduplication, native `ETBPE100` training and `t2-native-bpe-import`,
+D1 corpus publication, and manifest-bound quality receipt verification, load
+`internal/data4/lib/data4_quality_t2n_e2e.esk` alongside
+`data4_quality_corpus.esk` and run `bash scripts/test-data4-q-t2n-e2e.sh` (see
+`docs/DATA4_CORPUS_PIPELINE.md`).
+
 ## Vocabulary & Deterministic Training Algorithm
 
 ### Token ID Layout
