@@ -121,6 +121,9 @@ for line in header_lines:
 
 assert kv["format"] == ["eshkol-data4-quality-receipt"]
 assert kv["version"] == ["1", "0"]
+assert len(kv["tokenizer-fingerprint"]) == 1
+assert kv["tokenizer-fingerprint"][0].startswith("sha256:eshkol-bpe-tokenizer-v1:")
+assert 1 <= len(kv["tokenizer-fingerprint"][0]) <= 192
 assert kv["manifest-sha256"] == [hashlib.sha256(manifest).hexdigest()]
 
 rlen = int(kv["quality-report-bytes"][0])

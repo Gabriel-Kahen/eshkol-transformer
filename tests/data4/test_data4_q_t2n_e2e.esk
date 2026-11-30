@@ -339,7 +339,29 @@
       (let ((forged-fp (e2e-reseal-receipt
                         (e2e-replace-once base-receipt orig-fp wrong-fp))))
         (e2e-expect-category "forged tokenizer-fingerprint in resealed receipt" 'corrupt-data
-          (lambda () (data4-quality-receipt-validate forged-fp base-summary base-manifest)))))
+          (lambda () (data4-quality-receipt-validate forged-fp base-summary base-manifest))))
+      ;; Malformed tokenizer-fingerprint cases: empty, overlong (193 chars),
+      ;; non-printable control byte, and tab-smuggled extra field.
+      (let ((empty-fp (e2e-reseal-receipt
+                       (e2e-replace-once base-receipt orig-fp ""))))
+        (e2e-expect-category "empty tokenizer-fingerprint rejected" 'corrupt-data
+          (lambda () (data4-quality-receipt-validate empty-fp base-summary base-manifest))))
+      (let ((overlong-fp (e2e-reseal-receipt
+                          (e2e-replace-once base-receipt orig-fp (make-string 193 #\a)))))
+        (e2e-expect-category "overlong tokenizer-fingerprint (>192 bytes) rejected" 'corrupt-data
+          (lambda () (data4-quality-receipt-validate overlong-fp base-summary base-manifest))))
+      (let ((tab-fp (e2e-reseal-receipt
+                     (e2e-replace-once base-receipt orig-fp "sha256:bad\textra"))))
+        (e2e-expect-category "tab-smuggled tokenizer-fingerprint rejected" 'corrupt-data
+          (lambda () (data4-quality-receipt-validate tab-fp base-summary base-manifest))))
+      (let* ((fp-pos (e2e-find-subbytes base-receipt (string->utf8 orig-fp)))
+             (ctrl-fp (bytevector-copy base-receipt 0 (bytevector-length base-receipt))))
+        (e2e-check "orig-fp located for control-byte tamper" (not (eq? fp-pos #f)))
+        (bytevector-u8-set! ctrl-fp fp-pos 1)
+        (let ((resealed-ctrl (e2e-reseal-receipt ctrl-fp)))
+          (e2e-expect-category "non-printable tokenizer-fingerprint rejected" 'corrupt-data
+            (lambda () (data4-quality-receipt-validate
+                        resealed-ctrl base-summary base-manifest))))))
 
     ;; 4. ETBPE100 bounds & unsupported features (>256 merges, special tokens,
     ;;    exact 0 and 256 merge boundaries, plus out-of-range E2E vocab cap).

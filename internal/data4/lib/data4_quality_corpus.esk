@@ -24,6 +24,7 @@
 
 (define data4-quality-report-maximum-bytes 65536)
 (define data4-quality-receipt-maximum-bytes 131072)
+(define data4-quality-max-fingerprint-bytes 192)
 (define data4-quality-receipt-filename "data4-quality-receipt.tsv")
 
 (define (data4-quality-fail-op category operation message)
@@ -271,6 +272,17 @@
                         (and (>= code 97) (<= code 102)))
                     (loop (+ index 1))))))))
 
+(define (data4-quality-fingerprint? text)
+  (and (string? text)
+       (let ((length (string-length text)))
+         (and (>= length 1)
+              (<= length data4-quality-max-fingerprint-bytes)
+              (let loop ((index 0))
+                (if (= index length) #t
+                    (let ((code (char->integer (string-ref text index))))
+                      (and (>= code 32) (<= code 126)
+                           (loop (+ index 1))))))))))
+
 (define (data4-quality-split-tabs text)
   (let ((length (string-length text)))
     (let loop ((index 0) (start 0) (out '()))
@@ -296,6 +308,7 @@
             value)
           (let ((digit (- (char->integer (string-ref text index)) 48)))
             (if (or (< digit 0) (> digit 9)
+                    (< maximum digit)
                     (> value (quotient (- maximum digit) 10)))
                 (data4-quality-fail-op 'corrupt-data operation
                                        "quality receipt integer out of range"))
@@ -430,7 +443,7 @@
            (manifest-sha256 (t1-core-hex (t1-core-sha256 manifest-bytes)))
            (report-size (bytevector-length quality-report-bytes))
            (report-sha256 (t1-core-hex (t1-core-sha256 quality-report-bytes))))
-      (if (or (not (data4-quality-hex64? fingerprint))
+      (if (or (not (data4-quality-fingerprint? fingerprint))
               (not (data4-quality-int-in? vocab 1 t1-core-max-i64))
               (not (data4-quality-int-in? shard-limit 1 data4-max-tokens))
               (not (data4-quality-int-in? total-tokens 0 data4-max-tokens))
@@ -521,8 +534,10 @@
              (report-start (data4-quality-receipt-exact-line
                             receipt-bytes (vector-ref rsha-field 1) size
                             "quality-report-begin" operation)))
-        (if (or (not (data4-quality-hex64? fingerprint))
-                (not (data4-quality-hex64? manifest-sha256))
+        (if (not (data4-quality-fingerprint? fingerprint))
+            (data4-quality-fail-op 'corrupt-data operation
+                                   "malformed tokenizer fingerprint in quality receipt"))
+        (if (or (not (data4-quality-hex64? manifest-sha256))
                 (not (data4-quality-hex64? report-sha256)))
             (data4-quality-fail-op 'corrupt-data operation
                                    "malformed SHA-256 hex digest in quality receipt"))

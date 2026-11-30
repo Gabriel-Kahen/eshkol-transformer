@@ -63,21 +63,28 @@ the same trusted aggregate:
   manifest-bound `eshkol-data4-quality-receipt` v1.0 bytevector, and returns
   `#(d1-summary quality-report-bytes kept-source-ids bound-receipt-bytes manifest-sha256)`.
 - `(data4-quality-corpus-publish! tokenizer directory shard-token-limit documents config)`
-  rejects a preexisting `directory/data4-quality-receipt.tsv` before D1
-  publication, calls `data4-quality-corpus-write-bound!`, and persists
-  `directory/data4-quality-receipt.tsv` via `data4-quality-receipt-save!`
-  (`t1-native-atomic-write` with `overwrite = 0` / `RENAME_NOREPLACE`, zero
-  clobbering of regular files or symlinks).
+  rejects a preexisting `directory/data4-quality-receipt.tsv` observed by
+  `file-exists?` before D1 publication, calls `data4-quality-corpus-write-bound!`,
+  and persists `directory/data4-quality-receipt.tsv` via
+  `data4-quality-receipt-save!` (`t1-native-atomic-write` with `overwrite = 0` /
+  `RENAME_NOREPLACE`, zero clobbering of regular files or symlinks). As in the
+  installed DATA4-C path, `file-exists?` may not observe a dangling symlink
+  before D1 commits; `RENAME_NOREPLACE` still rejects the dangling symlink
+  without clobbering it after D1 commits, leaving D1 published without a receipt
+  sidecar because D1 and the sidecar are separate publication units.
 - `(data4-quality-receipt-validate receipt-bytes d1-summary manifest-bytes)`
   and `(data4-quality-receipt-verify-corpus directory receipt-bytes tokenizer)`
   verify the canonical LF-terminated printable-ASCII TSV receipt (bounded at
   131,072 bytes, embedded report bounded at 65,536 bytes):
   - Fixed header order: `format\teshkol-data4-quality-receipt`,
     `version\t1\t0` (unsupported versions fail closed with `version-mismatch`),
-    `tokenizer-fingerprint`, `vocabulary-size`, `shard-token-limit`,
-    `shard-count`, `total-tokens`, `manifest-sha256` (SHA-256 over every byte
-    of `manifest.etm`), `quality-report-bytes`, `quality-report-sha256`
-    (SHA-256 over the exact embedded native report bytes), and
+    `tokenizer-fingerprint` (canonical printable non-tab/non-LF ASCII of
+    1..192 bytes, matching D1's 192-byte cap and Wave-2 domain-prefixed
+    fingerprints such as `sha256:eshkol-bpe-tokenizer-v1:<64 lowercase hex>`),
+    `vocabulary-size`, `shard-token-limit`, `shard-count`, `total-tokens`,
+    `manifest-sha256` (64 lowercase hex SHA-256 over every byte of
+    `manifest.etm`), `quality-report-bytes`, `quality-report-sha256`
+    (64 lowercase hex SHA-256 over the exact embedded native report bytes), and
     `quality-report-begin`.
   - Exact `quality-report-bytes` slice followed by `quality-report-end`,
     `checksum-algorithm\tsha256`, and `checksum\t<64 lowercase hex>` covering
