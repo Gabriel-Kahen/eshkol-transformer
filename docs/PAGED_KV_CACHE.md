@@ -191,8 +191,66 @@ runs matched the complete projection and paged output traces. The 96
 attention and 96 block comparisons had maximum absolute errors of
 `1.49011612e-08` and `2.98023224e-08`, against bounds of `1e-6` and `2e-6`.
 The witness is scoped to CPU F32 causal inference with this fixture.
-Arbitrary masks, ALiBi, bounded-window decode, context-bound prefix sharing,
-and public runtime routing remain outside this gate.
+Arbitrary masks, ALiBi, bounded-window decode, and public runtime routing
+remain outside this gate.
+
+### Live MOD5 GQA context-bound prefix reuse witness
+
+`tests/paged_kv/test_paged_kv_mod5_gqa_prefix.c` composes PKV5 context-bound
+prefix sharing and partial-tail CoW with the live MOD5 CPU F32 grouped-query
+attention primitives (`kernel.rmsnorm`, `kernel.swiglu`, and
+`kernel.variant-attention` on admitted geometry `N=1, T=8, D=16, Hq=4, Hkv=2,
+Dh=4` with a tied V256 byte-vocabulary head, `block_size=2`, `pool_blocks=8`,
+`max_seqs=4`).
+
+- **Context binding**: Derives SHA-256 fingerprints via `et_data4_sha256` from
+  the 22,720-byte serialized little-endian f32 model weights (`model`), the
+  256-byte V256 mapping (`tokenizer`), and the canonical producer settings
+  (`producer_config`, covering `num_layers`, `Hq`, `Hkv`, `Dh`, `block_size`,
+  `width`, `vocab`, `tokens`, `position_base`, and `rms_epsilon_bits`).
+- **Multi-sequence prefix reuse & partial-tail CoW**: Sequence A prefills an
+  8-token prompt (`5`-token shared prefix = 2 full blocks + 1 partial tail slot)
+  and registers chained context-bound keys for blocks 0–2. Sequences B and C
+  hit all 3 registered blocks with zero physical copies (`prefix_cache_hits=6`,
+  `cow_copies=0`, `used_blocks=4`, `shared_blocks=3`, `refcount=[3,3,3,1]`,
+  physical KV pool byte-identical), truncate to length 5, and append divergent
+  suffix tokens `5..7` triggering CoW only on the partially-filled tail block 2
+  (`cow_copies=2`) while full prefix blocks 0–1 remain physically shared at
+  `refcount=3` (`used_blocks=8/8`, `shared_blocks=2`).
+- **Parity**: Across all 3 sequences and all 8 decode steps (384 K/V floats,
+  384 attention floats, 384 block-output floats, 6,144 final logits), cached
+  K/V matches dense projections bitwise, and reused/CoW attention, block
+  outputs, and logits match both fresh isolated paged replay and an independent
+  binary64 dense GQA full-prefix reference bitwise (`memcmp == 0`,
+  `f64_err=(0, 0)`). Against live MOD5 binary32 `kernel.variant-attention`,
+  maximum absolute errors are `1.49011612e-08` (attention `<= 1e-6`),
+  `2.98023224e-08` (block output `<= 2e-6`), and `4.76837158e-07` (logits
+  `<= 2e-6`). Shared prefix rows `0..4` are bitwise identical across A, B, and
+  C while suffix rows `5..7` strictly diverge.
+- **Negative & rollback coverage**: Rejects all 6 context-fingerprint mismatch
+  categories (`model_fp`, `tokenizer_fp`, and `producer_config_fp` with `Hkv`,
+  `Dh`, `num_layers`, or `block_size` mutated) on both attach and register (12
+  `ET_PAGED_KV_ERR_CONTEXT` rejections plus 6 chained-hash rejections),
+  structural `key.block_size` mismatch (2 `ET_PAGED_KV_ERR_SHAPE`), legacy API
+  calls (`ET_PAGED_KV_ERR_STATE`), 3 prefix-token misses (`hit=0`), non-divisible
+  query heads (`ET_PAGED_KV_ERR_SHAPE`), and 3 pool/sequence exhaustion cases
+  during CoW fork/append (`ET_PAGED_KV_ERR_OOM_SEQS` and single/multi-token
+  `ET_PAGED_KV_ERR_OOM_BLOCKS`) with full pool snapshot and parent K/V
+  invariance. Staged release evicts `key2_a` on donor release while preserving
+  B/C, and releasing all sequences leaves `used_blocks=0`,
+  `free_blocks=8`, `shared_blocks=0`, `prefix_cached_blocks=0`, and every
+  refcount `0`.
+
+```bash
+bash scripts/test-paged-kv-mod5-gqa-prefix.sh
+```
+
+Host Clang 22.1.8 compatibility-only verification passed `-O2`, repeat, and
+`ASan`/`UBSan`/`LSan` (`detect_leaks=1:halt_on_error=1`) with byte-identical
+stdout and binary trace parity. Pinned Ubuntu 22.04 / Clang 21 container replay
+remains pending (host `/run/user/1000` has exhausted inodes for rootless
+Docker). This witness is opt-in and does not establish production runtime
+routing or serving throughput.
 
 ## Historical experiment evidence
 
