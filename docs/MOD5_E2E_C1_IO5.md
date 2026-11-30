@@ -424,3 +424,85 @@ MOD5_V256_DECODER_ADAMW_SLOT=1 bash tests/mod5/test-mod5-v256-decoder-adamw.sh /
 
 The source, native adapters and evidence verifier have local checks. The
 supported AOT gate needs an assigned build slot.
+
+## V256 tied and untied O2 continuation witness
+
+Run `CC=clang CXX=clang++ bash scripts/test-mod5-v256-o2-continuation.sh` to
+exercise the native C11 width-16 V=256 MOD5 -> I2 -> O2 continuation witness
+in `tests/mod5/test_mod5_v256_o2_continuation.c`. The runner builds
+`build/mod5/libeshkol_transformer_mod5.a` via `scripts/build-mod5.sh`, runs an
+`-O2` binary with `-ffp-contract=off -fno-fast-math -fexcess-precision=standard
+-frounding-math`, repeats the binary under AddressSanitizer,
+UndefinedBehaviorSanitizer, and LeakSanitizer (`detect_leaks=1:halt_on_error=1`),
+and compares stdout byte for byte.
+
+Both variants share the canonical V=256 width-16 decoder geometry (1 layer,
+hidden width 16, FFN width 32, 4 query heads, 2 KV heads, head width 4, context
+8, RMSNorm epsilon 0.125, causal GQA attention, SwiGLU) and train over the six
+deterministic eight-token documents from `tests/mod5/mod5_v256_c2_fixture.py`
+starting from the pinned V=256 initial weights:
+
+- **Untied**: 12 unique parameters (10,544 binary32 words), including separate
+  `[256,16]` `head.weight` (slot 9) and `[256,16]` `token_embedding.weight`
+  (slot 11).
+- **Tied**: 11 unique parameters (6,448 binary32 words), sharing canonical slot 9
+  `head.weight` (`[256,16]`) and summing embedding and output-head gradients
+  into that single destination.
+
+Each update runs MOD5 forward/backward through `et_mod5_kernel_provider_v1()`,
+commits gradients atomically through `tests/mod5/mod5_v256_c2_transfer.c`
+(`et_mod5_v256_test_gradient_transfer_v1`), and steps O2 binary32 AdamW with
+per-parameter options, positive weight decay, global-L2 gradient clipping
+(`clip_max = 0.5`), and a linear warmup/decay schedule (`warmup = 4`,
+`total = 6`, `minimum_ratio = 0.25`, schedule factors `0.25 -> 0.50 -> 0.75 ->
+1.00 -> 0.625 -> 0.25`). At update 2, the witness snapshots all parameter bits,
+`exp_avg` and `exp_avg_sq` moment bits (asserting every parameter has nonzero
+moments), per-parameter options, completed update count, schedule factor, and
+forward logits/loss; releases the source snapshot; reconstructs a detached
+`et_o2_optimizer_state` via the C2 O2 reconstruction seam; creates a fresh
+recipient with distinct `et_f32_parameter` handles and a distinct constant,
+unclipped optimizer; loads the detached state; releases it; and continues for
+four more updates (updates 3 through 6). Weights, `exp_avg`, `exp_avg_sq`,
+options, completed update counts, schedule factors, all 2,048 binary32 logits,
+and binary64 loss bits must match the uninterrupted 6-update run bit-for-bit at
+the split boundary and after every continuation update.
+
+Before continuation, the witness runs central finite-difference gradient checks
+(`step = 1/512`) across all 12 untied slots and all 11 tied slots, including
+repeated-token (`34`) `[256,16]` embedding/head gradient accumulation, explicit
+decomposition of tied `head.weight` into nonzero head-only + embedding-only FD
+contributions, and zero-embedding verification on target-only token `255`.
+
+Negative coverage verifies:
+
+- Tied vs. untied roster count mismatch on `et_o2_optimizer_load_state_v1`
+  (`ET_O2_STATUS_SHAPE_MISMATCH`), leaving recipient state bit-exact intact.
+- Wrong `[256,16]` shape/stride (`[16,256]` transposed and `[4096]` rank-1 at
+  `head.weight`, plus `token_embedding.weight` for untied) rejected by both
+  `et_o2_optimizer_load_state_v1` and `et_mod5_v256_test_gradient_transfer_v1`,
+  and mismatched element count rejected in `et_o2_optimizer_state_reconstruct_set_v1`.
+- Tampered O2 moments (`NaN` / negative `exp_avg_sq`, `+Inf` `exp_avg`),
+  tampered O2 options (`beta1 = 1.0`, negative `lr`, `clip_max = 0`, `NaN`
+  weight decay on a live state), pre-commit reconstruction failpoint rollback,
+  and released detached state reuse (`ET_O2_STATUS_INVALID_STATE`), with
+  `et_o2_test_live_counts_snapshot_v1` verifying exact live-count restoration.
+- Injected non-finite gradients (`NaN` / `+Inf` rejected atomically at I2
+  transfer, and overflowing-norm `FLT_MAX` pairs rejected at
+  `et_o2_optimizer_step_v1` with `ET_O2_STATUS_INVALID_STATE` /
+  `ET_O2_CODE_NONFINITE`) leaving live weights, live moments, counters, schedule
+  factor, and live counts bit-exact untouched prior to `zero_grad` and clean
+  continuation retry.
+
+Host CachyOS Clang 22.1.8 compatibility-only measurements (pinned Ubuntu 22.04
+Clang 21 container replay pending host `/run/user/1000` inode cleanup):
+
+| Variant | Unique parameters | Total words | Clipped steps | Doc-0 mean loss (step 0 -> 6) | Final doc-0 binary64 loss bits |
+|---|---:|---:|---:|---:|---|
+| Untied | 12 | 10,544 | 4 / 6 | `5.540828101 -> 5.359739106` | `0x4015705f72c099da` |
+| Tied | 11 | 6,448 | 3 / 6 | `5.570804470 -> 5.415196086` | `0x4015a92929acfaa6` |
+
+Explicit scope limits: this witness is an in-process native C11 component
+continuation proof (MOD5 -> I2 -> detached O2 reconstruction/reload). Full
+Eshkol AOT C2 file LOAD/SAVE continuation with K2 V=256 profile binding,
+cross-process D2/X1/RNG resume, and pinned Ubuntu 22.04 Clang 21 container
+qualification remain separate gates.
