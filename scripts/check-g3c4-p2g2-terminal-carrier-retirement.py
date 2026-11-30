@@ -111,6 +111,9 @@ def check_source():
         "scripts/check-g3c4-p2g2-terminal-close.py",
         "tests/g3c4/p2_g2_terminal_close_test.esk",
         "tests/g3c4/p2_g2_terminal_close_feature_off_test.esk",
+        "native/g3c4_p2g2_terminal_i1_clone_source_closure.txt",
+        "tests/g3c4/p2_g2_terminal_i1_clone_test.esk",
+        "tests/g3c4/p2_g2_terminal_i1_clone_feature_off_test.esk",
     }, "retirement escaped its private source, fixture or gate projection")
     print("P2/G2 carrier retirement source PASS")
 

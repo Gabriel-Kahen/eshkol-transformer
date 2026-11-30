@@ -354,5 +354,88 @@ Verified on host Clang 22.1.8:
 - **Pending**: Pinned Eshkol `fe9dfd5` + Clang 21.1.8 AOT execution
   (`scripts/test-g3c4-p2g2-terminal-close.sh` without `G3C4_TERMINAL_CLOSE_HOST_ONLY=1`)
   remains pending host `/run/user/1000` tmpfs inode recovery and has NOT been
-  claimed as executed. Detached Eshkol logical I1 clone adapter remains a
-  separate later gate.
+  claimed as executed.
+
+## Private detached Eshkol logical I1 clone and reader adapter
+
+`native/g3c4_p2g2_terminal_i1_clone_extension.esk` adds the source-private
+detached logical I1 clone and reader adapter over surviving
+`'p2g2-terminal-output` shells, loaded after
+`native/g3c4_p2g2_terminal_close_extension.esk`, with zero modifications to
+`src/eshkol_transformer/g3c4_model_owner.c`,
+`src/eshkol_transformer/g3c4_context_internal.h`, or any public/installed
+facade:
+
+- **Distinct detached owner and lexical proof**: enrolls a distinct private
+  `'p2g2-terminal-ids` registry entry (`shell`, native kind-9 clone pointer,
+  exact logical count `1` or `2`, no parent/generator/model/tokenizer edges),
+  an observable anchor in `g3c4-p2g2-terminal-ids-anchors`, and an unforgeable
+  lexical shadow proof in `clone-proofs`. Rejects equal-length/paired
+  substitutions, wrong-kind shells (`'p2g2-terminal-output`, `'input`, `'ids`),
+  foreign shells, and forged `'dead` flips.
+- **Sibling snapshot + original readback allocation anchor**:
+  `g3c4-p2g2-terminal-output-ids-clone-internal` authenticates the live
+  `'p2g2-terminal-output` via `g3c4-p2g2-terminal-output-snapshot-internal` in
+  a sibling scope before entering its own `m3-call`, preallocates the pending
+  clone record/anchor/proof/ledger and an original 8-byte (16-byte extent) or
+  16-byte (24-byte extent) readback bytevector bound to an immutable lexical
+  verifier (`allocate-readback-carrier`), calls
+  `et_g3c4_private_p2g2_terminal_ids_clone_v1`, reauthenticates the original
+  bytevector identity and allocated extent before and after
+  `et_g3c4_private_p2g2_terminal_ids_clone_copy_v1`, checks logical ID parity
+  against both the 72-byte native snapshot and surviving T1 raw text (strictly
+  excluding the unused second slot for first-EOS count 1), scrubs temporary
+  bytes on both success and failure, and publishes `(list shell)`. Any
+  prepublication failure releases the exact created native clone (fail-stopping
+  with `_Exit(134)` on impossible release failure), tombstones pending records,
+  and restores exact pre-attempt registry/anchor/proof heads.
+- **Independent detached read and idempotent release**:
+  `g3c4-p2g2-terminal-ids-clone-read-internal` authenticates the live
+  `'p2g2-terminal-ids` owner, copies exact logical IDs through a fresh
+  lexically anchored 16/24-byte readback bytevector, scrubs temporary bytes,
+  and returns `#(count (count) #(id0 ...))` (`[1]` for count 1, `[2]` for
+  count 2) even after `g3c4-p2g2-terminal-output-release-internal!` has
+  released the source terminal output.
+  `g3c4-p2g2-terminal-ids-clone-release-internal!` rejects held genuine native
+  I1 borrows recoverably before any Eshkol mutation, tombstones the entry,
+  anchor, and lexical proof on native release success, and is idempotent on
+  genuinely dead `'p2g2-terminal-ids` entries. Detached clones do not hold a
+  borrow on the source terminal output and never block source release; the
+  opaque kind-9 handle is never cast to a public I1 tensor handle.
+
+### Detached I1 clone verification commands and status
+
+- Host-runnable native + static gate:
+  `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh EVIDENCE_DIRECTORY`
+  (also accepts `G3C4_TERMINAL_I1_CLONE_HOST_ONLY=1`).
+- Full pinned strict-AOT gate (Ubuntu 22.04 x86-64, Eshkol `fe9dfd5`, Clang 21.1.8):
+  `bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh EVIDENCE_DIRECTORY`
+
+Verified on host Clang 22.1.8:
+- `scripts/check-g3c4-p2g2-terminal-i1-clone.py --cc clang`: source closure
+  (208 files), S-expression AST, extern ABI (`externs=4`), call arities,
+  sibling `m3-call` ordering, 12-mutant contract checks, private confinement,
+  and macro-off preprocessing (`check-g3c4-p2g2-terminal.py`,
+  `check-g3c4-p2g2-terminal-ids-clone.py`) PASS.
+- Native C11 combined lease + detached I1 clone adapter gate
+  (`tests/g3c4/test_p2_g2_terminal_i1_clone_native.c`): normal `-O2`, repeat,
+  and ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`) `checks=2884` PASS.
+- Native C11 logical I1 clone predecessor gate
+  (`tests/g3c4/test_p2_g2_terminal_ids_clone.c`): normal `-O2`, repeat, and
+  ASan/UBSan/LSan `checks=398` PASS.
+- Exact 3-symbol diff for `ET_G3C4_P2_G2_TERMINAL_IDS_CLONE_PRIVATE` over
+  terminal-only (`0` extra symbols with all three call-lease macros combined),
+  isolated `#error`, and C11 `-Wall -Wextra -Werror -Wpedantic` compilation of
+  `tests/g3c4/p2_g2_terminal_i1_clone_native.c` PASS.
+- Regressions: `G3C4_TERMINAL_CLOSE_HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-close.sh`
+  (`checks=3199`), 50 standalone `scripts/check-g3c4-*.py` structural and
+  macro-off checkers,
+  `tests/g3c4/test_mutations.py --cc clang --k1 native/kernel_abi.c`
+  (20 compiled semantic mutants),
+  `make test-python-isolation`, `test_p2_g2_terminal_idle_input`,
+  `test_p2_g2_first_enrollment`, `test_handler_order`, and `bash -n` PASS.
+- **Pending**: Pinned Eshkol `fe9dfd5` + Clang 21.1.8 AOT execution
+  (`scripts/test-g3c4-p2g2-terminal-i1-clone.sh` without `HOST_ONLY=1` /
+  `G3C4_TERMINAL_I1_CLONE_HOST_ONLY=1`) remains pending host `/run/user/1000`
+  tmpfs inode recovery and has NOT been claimed as executed. Public G2 facade
+  and dispatch widening remain separate later gates.

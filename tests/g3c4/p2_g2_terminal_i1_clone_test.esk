@@ -1,0 +1,378 @@
+(load "m3_package_root.esk")
+(load "g3c4_i2_construction_extension.esk")
+(load "g3c4_model_extension.esk")
+(load "g3c4_call_entry_extension.esk")
+(load "g3c4_t1_output_decode_extension.esk")
+(load "g3c4_output_envelope_extension.esk")
+(load "g3c4_p2g2_ownership_extension.esk")
+(load "g3c4_p2g2_protected_scope_extension.esk")
+(load "g3c4_p2g2_t1_prefix_coordinator_extension.esk")
+(load "g3c4_p2g2_terminal_idle_input_extension.esk")
+(load "g3c4_p2g2_terminal_carriers_extension.esk")
+(load "g3c4_p2g2_terminal_carrier_retirement_extension.esk")
+(load "g3c4_p2g2_terminal_close_extension.esk")
+(load "g3c4_p2g2_terminal_i1_clone_extension.esk")
+
+(extern i64 cl-output-borrow ptr i64
+        :real et_g3c4_terminal_close_test_output_borrow_v1)
+(extern i64 cl-output-state ptr
+        :real et_g3c4_terminal_close_test_output_state_v1)
+(extern i64 cl-clone-borrow ptr i64
+        :real et_g3c4_terminal_i1_clone_test_borrow_v1)
+(extern i64 cl-clone-state ptr
+        :real et_g3c4_terminal_i1_clone_test_state_v1)
+(extern i64 cl-clone-shape ptr
+        :real et_g3c4_terminal_i1_clone_test_shape_v1)
+(extern i64 cl-live-count
+        :real et_g3c4_terminal_i1_clone_test_live_count_v1)
+(extern void cl-fail-alloc i64
+        :real et_g3c4_terminal_i1_clone_test_fail_alloc_v1)
+
+(define checks 0)
+(define (check label condition)
+  (if condition (set! checks (+ checks 1))
+      (begin (display "G3-C4 P2/G2 detached I1 clone FAIL: ")
+             (display label) (newline) (exit 1))))
+(define (rejects? category thunk)
+  (guard (caught (#t (and (transformer-error? caught)
+                          (eq? (transformer-error-category caught) category))))
+    (thunk) #f))
+(define (config sampling seed eos)
+  (list ':profile 'diagnostic-c4 ':sampling sampling
+        ':temperature-bits 1065353216
+        ':top-k (if (eq? sampling 'greedy) 256 17)
+        ':top-p-bits (if (eq? sampling 'greedy) 1065353216 1056964608)
+        ':max-new-tokens 2 ':eos eos ':seed seed))
+
+(define tokenizer
+  (t1-private-register-core
+    (t1-tokenizer-core-create 'raw '() '() '())))
+(define model (g3c4-model-create-seeded-internal 1729))
+(define prompt-a
+  (g3c4-p2g2-owned-input-create
+    (t1-wave1-tokenizer-encode tokenizer (bytevector 0 255))))
+(define prompt-b
+  (g3c4-p2g2-owned-input-create
+    (t1-wave1-tokenizer-encode tokenizer (bytevector 7 11))))
+
+(define (verify-read-result result expected-count id0 id1)
+  (and (vector? result) (= (vector-length result) 3)
+       (= (vector-ref result 0) expected-count)
+       (equal? (vector-ref result 1) (list expected-count))
+       (vector? (vector-ref result 2))
+       (= (vector-length (vector-ref result 2)) expected-count)
+       (= (vector-ref (vector-ref result 2) 0) id0)
+       (if (= expected-count 2)
+           (= (vector-ref (vector-ref result 2) 1) id1)
+           #t)))
+
+(define (verify-detached-clone-flow generator input expected-count)
+  (let* ((shell (g3c4-p2g2-terminal-close-internal generator input))
+         (out-entry (g3c4-p2g2-terminal-output-entry-live shell 'fixture))
+         (out-native (vector-ref out-entry 3))
+         (selected-text (vector-ref out-entry 8))
+         (snap (g3c4-p2g2-terminal-output-snapshot-internal shell))
+         (id0 (vector-ref snap 0))
+         (id1 (vector-ref snap 1))
+         (count (vector-ref snap 2))
+         (live-before (cl-live-count)))
+    (check "snapshot count matches expected branch" (= count expected-count))
+    ;; Held native I1 borrow on surviving terminal output blocks BOTH clone
+    ;; creation AND source output release recoverably with zero clone leaks.
+    (check "open genuine I1 borrow on terminal output"
+           (= (cl-output-borrow out-native 1) 0))
+    (check "held source I1 borrow rejects clone creation recoverably"
+           (rejects? 'invalid-state
+             (lambda () (g3c4-p2g2-terminal-output-ids-clone-internal shell))))
+    (check "rejected clone left zero live native clones"
+           (= (cl-live-count) live-before))
+    (check "held source I1 borrow rejects terminal release recoverably"
+           (rejects? 'invalid-state
+             (lambda () (g3c4-p2g2-terminal-output-release-internal! shell))))
+    (check "end genuine I1 borrow on terminal output"
+           (= (cl-output-borrow out-native 0) 0))
+    ;; Create two independent detached logical I1 clones.
+    (let* ((list-a (g3c4-p2g2-terminal-output-ids-clone-internal shell))
+           (list-b (g3c4-p2g2-terminal-output-ids-clone-internal shell))
+           (clone-a (car list-a))
+           (clone-b (car list-b))
+           (entry-a (g3c4-p2g2-terminal-ids-clone-entry-live clone-a 'fixture))
+           (entry-b (g3c4-p2g2-terminal-ids-clone-entry-live clone-b 'fixture))
+           (native-a (vector-ref entry-a 3))
+           (native-b (vector-ref entry-b 3))
+           (anchor-a (g3c4-p2g2-terminal-ids-anchor-for clone-a)))
+      (check "clone returns one-element list of distinct typed shells"
+             (and (pair? list-a) (null? (cdr list-a))
+                  (pair? list-b) (null? (cdr list-b))
+                  (not (eq? clone-a clone-b))
+                  (not (eq? entry-a entry-b))
+                  (eq? (vector-ref entry-a 1) 'p2g2-terminal-ids)
+                  (eq? (vector-ref entry-a 2) 'live)
+                  (= (vector-ref entry-a 7) expected-count)
+                  (eq? (vector-ref anchor-a 4) 'live)
+                  (= (vector-ref anchor-a 6) (+ 8 (* expected-count 8)))
+                  (= (cl-live-count) (+ live-before 2))
+                  (= (cl-clone-state native-a) 1)
+                  (= (cl-clone-state native-b) 1)
+                  (= (cl-clone-shape native-a) expected-count)
+                  (= (cl-clone-shape native-b) expected-count)))
+      (check "detached clone read parity with snapshot and T1 text before source release"
+             (and (verify-read-result
+                    (g3c4-p2g2-terminal-ids-clone-read-internal clone-a)
+                    expected-count id0 id1)
+                  (= (bytevector-u8-ref selected-text 0) id0)
+                  (if (= expected-count 2)
+                      (= (bytevector-u8-ref selected-text 1) id1)
+                      (= id1 0))))
+      ;; Cross-kind rejections leave both source and clones untouched.
+      (check "clone shell rejected by terminal output release and snapshot"
+             (and (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-output-release-internal! clone-a)))
+                  (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-output-snapshot-internal clone-a)))
+                  (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-output-ids-clone-internal clone-a)))
+                  (rejects? 'invalid-state
+                    (lambda ()
+                      (generation-tensor-release-internal! clone-a)))))
+      (check "terminal output shell rejected by clone read and clone release"
+             (and (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-ids-clone-read-internal shell)))
+                  (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-ids-clone-release-internal! shell)))))
+      ;; Detached clones MUST NOT block terminal output release.
+      (check "source terminal output release succeeds while detached clones exist"
+             (g3c4-p2g2-terminal-output-release-internal! shell))
+      (check "source terminal output is dead and rejects new clones"
+             (and (= (cl-output-state out-native) 2)
+                  (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-output-ids-clone-internal shell)))
+                  (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-output-snapshot-internal shell)))))
+      ;; Both detached clones survive source release with exact shape & IDs.
+      (check "both detached clones survive source release with exact IDs"
+             (and (verify-read-result
+                    (g3c4-p2g2-terminal-ids-clone-read-internal clone-a)
+                    expected-count id0 id1)
+                  (verify-read-result
+                    (g3c4-p2g2-terminal-ids-clone-read-internal clone-b)
+                    expected-count id0 id1)))
+      ;; Releasing clone-a is idempotent, tombstones clone-a, preserves clone-b.
+      (check "release clone-a succeeds and is idempotent"
+             (and (g3c4-p2g2-terminal-ids-clone-release-internal! clone-a)
+                  (g3c4-p2g2-terminal-ids-clone-release-internal! clone-a)
+                  (eq? (vector-ref entry-a 2) 'dead)
+                  (eq? (vector-ref anchor-a 4) 'dead)
+                  (= (cl-clone-state native-a) 2)
+                  (= (cl-live-count) (+ live-before 1))))
+      (check "read on released clone-a fails closed"
+             (rejects? 'invalid-state
+               (lambda () (g3c4-p2g2-terminal-ids-clone-read-internal clone-a))))
+      ;; Held genuine I1 borrow on clone-b rejects BOTH read and release
+      ;; recoverably, leaving clone-b live; ending borrow allows both.
+      (check "open genuine I1 borrow on clone-b"
+             (= (cl-clone-borrow native-b 1) 0))
+      (check "held clone I1 borrow rejects read and release recoverably"
+             (and (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-ids-clone-read-internal clone-b)))
+                  (rejects? 'invalid-state
+                    (lambda ()
+                      (g3c4-p2g2-terminal-ids-clone-release-internal! clone-b)))
+                  (eq? (vector-ref entry-b 2) 'live)
+                  (= (cl-clone-state native-b) 1)))
+      (check "end genuine I1 borrow on clone-b"
+             (= (cl-clone-borrow native-b 0) 0))
+      (check "clone-b read and idempotent release succeed after borrow ends"
+             (and (verify-read-result
+                    (g3c4-p2g2-terminal-ids-clone-read-internal clone-b)
+                    expected-count id0 id1)
+                  (g3c4-p2g2-terminal-ids-clone-release-internal! clone-b)
+                  (g3c4-p2g2-terminal-ids-clone-release-internal! clone-b)
+                  (= (cl-clone-state native-b) 2)
+                  (= (cl-live-count) live-before))))
+    (vector id0 id1)))
+
+(define (run-tamper-and-alloc-cut-tests)
+  (let* ((gen (g3c4-generator-create-internal
+                model tokenizer (config 'categorical 23 #f)))
+         (shell (g3c4-p2g2-terminal-close-internal gen prompt-a))
+         (snap (g3c4-p2g2-terminal-output-snapshot-internal shell))
+         (id0 (vector-ref snap 0))
+         (id1 (vector-ref snap 1))
+         (prev-registry (vector-ref g3c4-registry 0))
+         (prev-anchors (vector-ref g3c4-p2g2-terminal-ids-anchors 0))
+         (live-before (cl-live-count)))
+    ;; 1. Equal-length bytevector substitution before clone rejected.
+    (check "equal-length readback bytevector substitution before clone rejected"
+      (rejects? 'invalid-state
+        (lambda ()
+          (g3c4-p2g2-terminal-output-ids-clone-probed-internal shell
+            (lambda (stage view)
+              (if (eq? stage 'before-clone)
+                  (let ((carrier (vector-ref view 2)))
+                    (vector-set! carrier 0 (make-bytevector 16 0)))))))))
+    (check "pre-clone tamper restored registry, anchors, and live count"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-ids-anchors 0) prev-anchors)
+           (= (cl-live-count) live-before)))
+    ;; 2. Equal-length bytevector substitution after clone cleans up native clone.
+    (check "equal-length readback bytevector substitution after clone releases native clone"
+      (rejects? 'invalid-state
+        (lambda ()
+          (g3c4-p2g2-terminal-output-ids-clone-probed-internal shell
+            (lambda (stage view)
+              (if (eq? stage 'after-clone)
+                  (let ((carrier (vector-ref view 2)))
+                    (vector-set! carrier 0 (make-bytevector 16 0)))))))))
+    (check "post-clone tamper leaked zero native clones and restored roots"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-ids-anchors 0) prev-anchors)
+           (= (cl-live-count) live-before)))
+    ;; 3. Mutated extent slot in carrier rejected after clone with cleanup.
+    (check "mutated extent slot rejected after clone with cleanup"
+      (rejects? 'invalid-state
+        (lambda ()
+          (g3c4-p2g2-terminal-output-ids-clone-probed-internal shell
+            (lambda (stage view)
+              (if (eq? stage 'after-clone)
+                  (let ((carrier (vector-ref view 2)))
+                    (vector-set! carrier 2 16))))))))
+    (check "extent tamper leaked zero native clones"
+      (= (cl-live-count) live-before))
+    ;; 4. Paired anchor + entry count tamper rejected via lexical proof.
+    (check "paired anchor and entry count tamper rejected by lexical proof"
+      (rejects? 'invalid-state
+        (lambda ()
+          (g3c4-p2g2-terminal-output-ids-clone-probed-internal shell
+            (lambda (stage view)
+              (if (eq? stage 'after-copy)
+                  (let ((entry (vector-ref view 0))
+                        (anchor (vector-ref view 1)))
+                    (vector-set! entry 7 1)
+                    (vector-set! anchor 3 1))))))))
+    (check "paired tamper leaked zero native clones"
+      (= (cl-live-count) live-before))
+    ;; 5. Native I1 allocation cut inside before-clone (after pending enroll)
+    ;;    leaves zero leaks and restores registry/anchors cleanly.
+    (check "native I1 allocation cut during clone creation rejected cleanly"
+      (rejects? 'internal
+        (lambda ()
+          (g3c4-p2g2-terminal-output-ids-clone-probed-internal shell
+            (lambda (stage view)
+              (if (eq? stage 'before-clone) (cl-fail-alloc 1)))))))
+    (cl-fail-alloc -1)
+    (check "alloc cut restored registry, anchors, and live count"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-ids-anchors 0) prev-anchors)
+           (= (cl-live-count) live-before)))
+    ;; 6. Detached read tamper tests on a published clone.
+    (let* ((clone (car (g3c4-p2g2-terminal-output-ids-clone-internal shell)))
+           (entry (g3c4-p2g2-terminal-ids-clone-entry-live clone 'fixture)))
+      (check "detached read rejects equal-length bytevector substitution before copy"
+        (rejects? 'invalid-state
+          (lambda ()
+            (g3c4-p2g2-terminal-ids-clone-read-probed-internal clone
+              (lambda (stage view)
+                (if (eq? stage 'before-copy)
+                    (vector-set! (vector-ref view 2) 0
+                                 (make-bytevector 16 0))))))))
+      (check "detached read rejects bytevector substitution after copy"
+        (rejects? 'invalid-state
+          (lambda ()
+            (g3c4-p2g2-terminal-ids-clone-read-probed-internal clone
+              (lambda (stage view)
+                (if (eq? stage 'after-copy)
+                    (vector-set! (vector-ref view 2) 0
+                                 (make-bytevector 16 0))))))))
+      ;; Forged 'dead state flip on live clone rejected by lexical proof check.
+      (vector-set! entry 2 'dead)
+      (check "forged dead flip on live clone rejected instead of silently leaking"
+        (rejects? 'invalid-state
+          (lambda ()
+            (g3c4-p2g2-terminal-ids-clone-release-internal! clone))))
+      (vector-set! entry 2 'live)
+      ;; Foreign & input shells rejected cleanly.
+      (check "foreign and input shells rejected across clone API"
+        (and (rejects? 'invalid-argument
+               (lambda ()
+                 (g3c4-p2g2-terminal-output-ids-clone-internal (vector 'foreign))))
+             (rejects? 'invalid-argument
+               (lambda ()
+                 (g3c4-p2g2-terminal-ids-clone-read-internal (vector 'foreign))))
+             (rejects? 'invalid-argument
+               (lambda ()
+                 (g3c4-p2g2-terminal-ids-clone-release-internal! (vector 'foreign))))
+             (rejects? 'invalid-state
+               (lambda ()
+                 (g3c4-p2g2-terminal-output-ids-clone-internal prompt-a)))
+             (rejects? 'invalid-state
+               (lambda ()
+                 (g3c4-p2g2-terminal-ids-clone-read-internal prompt-a)))
+             (rejects? 'invalid-state
+               (lambda ()
+                 (g3c4-p2g2-terminal-ids-clone-release-internal! prompt-a)))))
+      ;; Dynamic feature-off gate rejects clone create & read, still releases live clone.
+      (vector-set! g3c4-p2g2-ownership-gate 0 #f)
+      (check "dynamic feature-off rejects clone create and read"
+        (and (rejects? 'invalid-argument
+               (lambda () (g3c4-p2g2-terminal-output-ids-clone-internal shell)))
+             (rejects? 'invalid-argument
+               (lambda () (g3c4-p2g2-terminal-ids-clone-read-internal clone)))))
+      (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+      (check "clone remains readable and releasable after all tamper checks"
+        (and (verify-read-result
+               (g3c4-p2g2-terminal-ids-clone-read-internal clone) 2 id0 id1)
+             (g3c4-p2g2-terminal-ids-clone-release-internal! clone)
+             (= (cl-live-count) live-before))))
+    (g3c4-p2g2-terminal-output-release-internal! shell)
+    (g3c4-generator-close-internal! gen)))
+
+(define (run-all)
+  ;; Greedy two-token, first-EOS (count=1), second-EOS (count=2), and
+  ;; categorical two-token across both prompts.
+  (let* ((g-a (g3c4-generator-create-internal
+                model tokenizer (config 'greedy 7 #f)))
+         (ids-a (verify-detached-clone-flow g-a prompt-a 2))
+         (first-a (vector-ref ids-a 0))
+         (second-a (vector-ref ids-a 1))
+         (ids-b (verify-detached-clone-flow g-a prompt-b 2)))
+    (check "second consecutive detached clone flow succeeded" (vector? ids-b))
+    (g3c4-generator-close-internal! g-a)
+    ;; First-EOS (count=1, exact [1] shape, unused slot excluded)
+    (let ((g-eos1 (g3c4-generator-create-internal
+                    model tokenizer (config 'greedy 7 first-a))))
+      (let ((ids-eos1 (verify-detached-clone-flow g-eos1 prompt-a 1)))
+        (check "first-EOS detached clone emitted exact first ID and excluded slot 1"
+               (and (= (vector-ref ids-eos1 0) first-a)
+                    (= (vector-ref ids-eos1 1) 0))))
+      (g3c4-generator-close-internal! g-eos1))
+    ;; Second-EOS (count=2, emitted without extra draw)
+    (let ((eos2 (if (= second-a first-a)
+                    (bitwise-and (+ first-a 1) 255)
+                    second-a)))
+      (let ((g-eos2 (g3c4-generator-create-internal
+                      model tokenizer (config 'greedy 7 eos2))))
+        (check "second-EOS detached clone flow succeeded"
+               (vector? (verify-detached-clone-flow g-eos2 prompt-a 2)))
+        (g3c4-generator-close-internal! g-eos2))))
+  (let ((g-cat (g3c4-generator-create-internal
+                 model tokenizer (config 'categorical 19 #f))))
+    (check "categorical two-token detached clone flow succeeded"
+           (vector? (verify-detached-clone-flow g-cat prompt-b 2)))
+    (g3c4-generator-close-internal! g-cat))
+  (run-tamper-and-alloc-cut-tests)
+  (generation-tensor-release-internal! prompt-a)
+  (generation-tensor-release-internal! prompt-b)
+  (display "G3-C4 P2/G2 detached I1 clone PASS: checks=")
+  (display checks)
+  (newline))
+
+(run-all)

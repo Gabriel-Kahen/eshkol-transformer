@@ -86,6 +86,9 @@ class TerminalIdleInputTests(unittest.TestCase):
             "scripts/check-g3c4-p2g2-terminal-close.py",
             "tests/g3c4/p2_g2_terminal_close_test.esk",
             "tests/g3c4/p2_g2_terminal_close_feature_off_test.esk",
+            "native/g3c4_p2g2_terminal_i1_clone_source_closure.txt",
+            "tests/g3c4/p2_g2_terminal_i1_clone_test.esk",
+            "tests/g3c4/p2_g2_terminal_i1_clone_feature_off_test.esk",
         })
         self.assertEqual((ROOT / FIXTURE).read_text().count(f'(load "{Path(LEAF).name}")'), 1)
 

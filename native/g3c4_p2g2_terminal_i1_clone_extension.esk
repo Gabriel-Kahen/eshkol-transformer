@@ -1,0 +1,529 @@
+;;; Source-private detached logical I1 clone and reader adapter over surviving
+;;; P2/G2 terminal outputs.
+;;; Load after g3c4_p2g2_terminal_close_extension.esk.
+;;; Never install this source as a public generation or tensor facade.
+
+(extern void g3c4-p2g2-terminal-i1-clone-fail-stop i64 :real _Exit)
+(extern ptr g3c4-p2g2-native-terminal-ids-clone ptr
+        :real et_g3c4_private_p2g2_terminal_ids_clone_v1)
+(extern i64 g3c4-p2g2-native-terminal-ids-clone-copy ptr i64 ptr i64
+        :real et_g3c4_private_p2g2_terminal_ids_clone_copy_v1)
+(extern i64 g3c4-p2g2-native-terminal-ids-clone-release ptr
+        :real et_g3c4_private_p2g2_terminal_ids_clone_release_v1)
+
+;;; Observable detached logical I1 clone anchor root, paired with unforgeable
+;;; lexical shadow proofs inside the closure below.
+(define g3c4-p2g2-terminal-ids-anchors (vector '()))
+
+(define (g3c4-p2g2-terminal-ids-anchor-for shell)
+  (let loop ((remaining (vector-ref g3c4-p2g2-terminal-ids-anchors 0)))
+    (cond ((null? remaining) #f)
+          ((eq? (vector-ref (car remaining) 0) shell) (car remaining))
+          (else (loop (cdr remaining))))))
+
+(define (g3c4-p2g2-terminal-ids-tombstone-anchor! clone-anchor)
+  (vector-set! clone-anchor 0 #f)
+  (vector-set! clone-anchor 1 #f)
+  (vector-set! clone-anchor 2 #f)
+  (vector-set! clone-anchor 3 #f)
+  (vector-set! clone-anchor 4 'dead)
+  (vector-set! clone-anchor 5 #f)
+  (vector-set! clone-anchor 6 #f)
+  (vector-set! clone-anchor 7 #f)
+  #t)
+
+(define (g3c4-p2g2-terminal-ids-snapshot-valid? snap)
+  (and (vector? snap) (= (vector-length snap) 5)
+       (m3t-exact-i64? (vector-ref snap 0))
+       (>= (vector-ref snap 0) 0) (<= (vector-ref snap 0) 255)
+       (m3t-exact-i64? (vector-ref snap 1))
+       (m3t-exact-i64? (vector-ref snap 2))
+       (or (= (vector-ref snap 2) 1) (= (vector-ref snap 2) 2))
+       (if (= (vector-ref snap 2) 1)
+           (= (vector-ref snap 1) 0)
+           (and (>= (vector-ref snap 1) 0) (<= (vector-ref snap 1) 255)))
+       (m3t-exact-i64? (vector-ref snap 3))
+       (= (vector-ref snap 3) (+ (vector-ref snap 2) 2))
+       (g3c4-rng-snapshot? (vector-ref snap 4))))
+
+(define g3c4-p2g2-terminal-ids-clone-entry-live #f)
+(define g3c4-p2g2-terminal-output-ids-clone-probed-internal #f)
+(define g3c4-p2g2-terminal-output-ids-clone-internal #f)
+(define g3c4-p2g2-terminal-ids-clone-read-probed-internal #f)
+(define g3c4-p2g2-terminal-ids-clone-read-internal #f)
+(define g3c4-p2g2-terminal-ids-clone-release-internal! #f)
+
+(let ((clone-proofs (vector '())))
+  (define (proof-for shell)
+    (let loop ((remaining (vector-ref clone-proofs 0)))
+      (cond ((null? remaining) #f)
+            ((eq? (vector-ref (car remaining) 0) shell) (car remaining))
+            (else (loop (cdr remaining))))))
+
+  (define (tombstone-proof! proof)
+    (let ((native-cell (vector-ref proof 2)))
+      (if (vector? native-cell) (vector-set! native-cell 0 #f)))
+    (vector-set! proof 0 #f)
+    (vector-set! proof 1 #f)
+    (vector-set! proof 2 #f)
+    (vector-set! proof 3 #f)
+    (vector-set! proof 4 #f)
+    (vector-set! proof 5 #f)
+    #t)
+
+  ;;; Allocates an original readback bytevector (8 or 16 payload bytes, 16 or 24
+  ;;; total header+payload extent) and binds its exact allocation-time identity
+  ;;; and extent in an immutable lexical verifier so equal-length or paired
+  ;;; substitutions cannot pass before or after ptr conversion.
+  (define (allocate-readback-carrier logical-count operation)
+    (if (not (and (m3t-exact-i64? logical-count)
+                  (or (= logical-count 1) (= logical-count 2))))
+        (g3c4-fail 'invalid-argument operation
+                   "P2/G2 logical I1 clone count must be 1 or 2"))
+    (let* ((payload-bytes (* logical-count 8))
+           (extent (+ 8 payload-bytes))
+           (bytes (make-bytevector payload-bytes 0))
+           (carrier (vector bytes payload-bytes extent logical-count 'live)))
+      (define (check-carrier current op)
+        (if (not (and (eq? current carrier)
+                      (vector? current) (= (vector-length current) 5)
+                      (eq? (vector-ref current 0) bytes)
+                      (bytevector? bytes)
+                      (= (bytevector-length bytes) payload-bytes)
+                      (m3t-exact-i64? (vector-ref current 1))
+                      (= (vector-ref current 1) payload-bytes)
+                      (m3t-exact-i64? (vector-ref current 2))
+                      (= (vector-ref current 2) extent)
+                      (m3t-exact-i64? (vector-ref current 3))
+                      (= (vector-ref current 3) logical-count)
+                      (eq? (vector-ref current 4) 'live)))
+            (g3c4-fail 'invalid-state op
+                       "P2/G2 clone readback bytevector identity changed"))
+        #t)
+      (define (scrub-and-retire!)
+        (g3c4-p2g2-zero-bytes! bytes payload-bytes)
+        (vector-set! carrier 4 'dead)
+        #t)
+      (vector carrier check-carrier scrub-and-retire!)))
+
+  (define (live-clone-record shell operation)
+    (let* ((entry (g3c4-registry-find shell operation))
+           (clone-anchor (g3c4-p2g2-terminal-ids-anchor-for shell))
+           (proof (proof-for shell)))
+      (if (not (and (vector? entry) (= (vector-length entry) 12)
+                    (= (g3c4-p2g2-terminal-shell-count shell) 1)
+                    clone-anchor (vector? clone-anchor)
+                    (= (vector-length clone-anchor) 8)
+                    proof (vector? proof) (= (vector-length proof) 6)
+                    (eq? (vector-ref proof 0) shell)
+                    (eq? (vector-ref proof 1) entry)
+                    (vector? (vector-ref proof 2))
+                    (eq? (vector-ref proof 4) clone-anchor)
+                    (eq? (vector-ref entry 0) shell)
+                    (eq? (vector-ref entry 1) 'p2g2-terminal-ids)
+                    (eq? (vector-ref entry 2) 'live)
+                    (vector-ref entry 3)
+                    (not (null? (vector-ref entry 3)))
+                    (eq? (vector-ref entry 3)
+                         (vector-ref (vector-ref proof 2) 0))
+                    (eq? (vector-ref entry 4) #f)
+                    (eq? (vector-ref entry 5) #f)
+                    (eq? (vector-ref entry 6) #f)
+                    (m3t-exact-i64? (vector-ref entry 7))
+                    (or (= (vector-ref entry 7) 1)
+                        (= (vector-ref entry 7) 2))
+                    (= (vector-ref entry 7) (vector-ref proof 3))
+                    (eq? (vector-ref entry 8) #f)
+                    (eq? (vector-ref entry 9) #f)
+                    (eq? (vector-ref entry 10) #f)
+                    (eq? (vector-ref entry 11) g3c4-model-profile)
+                    (eq? (vector-ref clone-anchor 0) shell)
+                    (eq? (vector-ref clone-anchor 1) entry)
+                    (eq? (vector-ref clone-anchor 2) (vector-ref entry 3))
+                    (m3t-exact-i64? (vector-ref clone-anchor 3))
+                    (= (vector-ref clone-anchor 3) (vector-ref entry 7))
+                    (eq? (vector-ref clone-anchor 4) 'live)
+                    (eq? (vector-ref clone-anchor 5) clone-anchor)
+                    (m3t-exact-i64? (vector-ref clone-anchor 6))
+                    (= (vector-ref clone-anchor 6)
+                       (+ 8 (* (vector-ref entry 7) 8)))
+                    (= (vector-ref clone-anchor 6) (vector-ref proof 5))
+                    (eq? (vector-ref clone-anchor 7) #f)))
+          (g3c4-fail 'invalid-state operation
+                     "P2/G2 detached logical I1 clone shell or anchor is not live"))
+      (vector entry clone-anchor proof)))
+
+  (set! g3c4-p2g2-terminal-ids-clone-entry-live
+    (lambda (shell operation)
+      (vector-ref (live-clone-record shell operation) 0)))
+
+  (set! g3c4-p2g2-terminal-output-ids-clone-probed-internal
+    (lambda (output-shell probe)
+      (let ((operation 'g3c4-p2g2-terminal-output-ids-clone-internal))
+        (if (not (and (vector-ref g3c4-p2g2-ownership-gate 0)
+                      (g3c4-call-tuple? 2 2)))
+            (g3c4-fail 'invalid-argument operation
+                       "P2/G2 terminal I1 clone is disabled"))
+        (if (and probe (not (procedure? probe)))
+            (g3c4-fail 'invalid-argument operation
+                       "P2/G2 terminal I1 clone probe must be #f or procedure"))
+        ;; Sibling scope #1: authenticate surviving terminal output and obtain
+        ;; its detached 72-byte native snapshot before entering our m3-call.
+        (let ((snap (g3c4-p2g2-terminal-output-snapshot-internal output-shell)))
+          (if (not (g3c4-p2g2-terminal-ids-snapshot-valid? snap))
+              (g3c4-fail 'internal operation
+                         "P2/G2 terminal snapshot for I1 clone is malformed"))
+          (let ((snap-id0 (vector-ref snap 0))
+                (snap-id1 (vector-ref snap 1))
+                (snap-count (vector-ref snap 2))
+                (snap-cache (vector-ref snap 3)))
+            ;; Sibling scope #2: preallocate all clone objects and original
+            ;; readback carrier, create native kind-9 clone, verify copied IDs
+            ;; against snapshot and surviving T1 bytes, and publish (list shell).
+            (m3-call operation
+              (if (not (and (vector-ref g3c4-p2g2-ownership-gate 0)
+                            (g3c4-call-tuple? 2 2)))
+                  (g3c4-fail 'invalid-argument operation
+                             "P2/G2 terminal I1 clone is disabled"))
+              (let* ((source-entry
+                       (g3c4-p2g2-terminal-output-entry-live
+                         output-shell operation))
+                     (source-anchor
+                       (g3c4-p2g2-terminal-anchor-for output-shell))
+                     (source-native (vector-ref source-entry 3))
+                     (source-count (vector-ref source-entry 7))
+                     (source-text (vector-ref source-entry 8))
+                     (source-cache (vector-ref source-entry 9)))
+                (if (not (and source-anchor
+                              (= source-count snap-count)
+                              (= source-cache snap-cache)
+                              (bytevector? source-text)
+                              (= (bytevector-length source-text) snap-count)
+                              (= (bytevector-u8-ref source-text 0) snap-id0)
+                              (if (= snap-count 1)
+                                  (= snap-id1 0)
+                                  (= (bytevector-u8-ref source-text 1)
+                                     snap-id1))))
+                    (g3c4-fail 'invalid-state operation
+                               "P2/G2 terminal output disagrees with snapshot"))
+                (let* ((shell (vector 'g3c4-p2g2-terminal-ids-private))
+                       (ledger (vector #f))
+                       (entry (vector shell 'p2g2-terminal-ids 'pending #f
+                                      #f #f #f snap-count #f #f ledger
+                                      g3c4-model-profile))
+                       (expected-extent (+ 8 (* snap-count 8)))
+                       (clone-anchor
+                         (vector shell entry #f snap-count 'pending #f
+                                 expected-extent ledger))
+                       (mark-self (vector-set! clone-anchor 5 clone-anchor))
+                       (native-cell (vector #f))
+                       (proof (vector shell entry native-cell snap-count
+                                      clone-anchor expected-extent))
+                       (readback
+                         (allocate-readback-carrier snap-count operation))
+                       (carrier (vector-ref readback 0))
+                       (check-carrier (vector-ref readback 1))
+                       (scrub-carrier! (vector-ref readback 2))
+                       (result (list shell))
+                       (previous-registry (vector-ref g3c4-registry 0))
+                       (previous-anchors
+                         (vector-ref g3c4-p2g2-terminal-ids-anchors 0))
+                       (previous-proofs (vector-ref clone-proofs 0))
+                       (entry-node (cons entry previous-registry))
+                       (anchor-node (cons clone-anchor previous-anchors))
+                       (proof-node (cons proof previous-proofs))
+                       (created-native (vector '()))
+                       (published (vector #f)))
+                  (define (verify-pending! expect-native?)
+                    (let ((expected-native
+                            (if expect-native?
+                                (vector-ref created-native 0)
+                                #f))
+                          (live-source
+                            (g3c4-p2g2-terminal-output-entry-live
+                              output-shell operation)))
+                      (if (not (and (vector-ref g3c4-p2g2-ownership-gate 0)
+                                    (g3c4-call-tuple? 2 2)
+                                    (eq? live-source source-entry)
+                                    (eq? (g3c4-p2g2-terminal-anchor-for
+                                           output-shell)
+                                         source-anchor)
+                                    (eq? (vector-ref source-entry 3)
+                                         source-native)
+                                    (= (vector-ref source-entry 7) snap-count)
+                                    (eq? (vector-ref source-entry 8)
+                                         source-text)
+                                    (= (vector-ref source-entry 9) snap-cache)
+                                    (= (bytevector-length source-text)
+                                       snap-count)
+                                    (= (bytevector-u8-ref source-text 0)
+                                       snap-id0)
+                                    (if (= snap-count 1)
+                                        (= snap-id1 0)
+                                        (= (bytevector-u8-ref source-text 1)
+                                           snap-id1))
+                                    (eq? (vector-ref g3c4-registry 0)
+                                         entry-node)
+                                    (eq? (car entry-node) entry)
+                                    (eq? (cdr entry-node) previous-registry)
+                                    (eq? (vector-ref
+                                           g3c4-p2g2-terminal-ids-anchors 0)
+                                         anchor-node)
+                                    (eq? (car anchor-node) clone-anchor)
+                                    (eq? (cdr anchor-node) previous-anchors)
+                                    (eq? (vector-ref clone-proofs 0) proof-node)
+                                    (eq? (car proof-node) proof)
+                                    (eq? (cdr proof-node) previous-proofs)
+                                    (= (g3c4-p2g2-terminal-shell-count shell) 1)
+                                    (eq? (vector-ref entry 0) shell)
+                                    (eq? (vector-ref entry 1)
+                                         'p2g2-terminal-ids)
+                                    (eq? (vector-ref entry 2) 'pending)
+                                    (eq? (vector-ref entry 3) expected-native)
+                                    (eq? (vector-ref entry 4) #f)
+                                    (eq? (vector-ref entry 5) #f)
+                                    (eq? (vector-ref entry 6) #f)
+                                    (= (vector-ref entry 7) snap-count)
+                                    (eq? (vector-ref entry 8) #f)
+                                    (eq? (vector-ref entry 9) #f)
+                                    (eq? (vector-ref entry 10) ledger)
+                                    (eq? (vector-ref entry 11)
+                                         g3c4-model-profile)
+                                    (eq? (vector-ref ledger 0) expected-native)
+                                    (eq? (vector-ref clone-anchor 0) shell)
+                                    (eq? (vector-ref clone-anchor 1) entry)
+                                    (eq? (vector-ref clone-anchor 2)
+                                         expected-native)
+                                    (= (vector-ref clone-anchor 3) snap-count)
+                                    (eq? (vector-ref clone-anchor 4) 'pending)
+                                    (eq? (vector-ref clone-anchor 5)
+                                         clone-anchor)
+                                    (= (vector-ref clone-anchor 6)
+                                       expected-extent)
+                                    (eq? (vector-ref clone-anchor 7) ledger)
+                                    (eq? (vector-ref proof 0) shell)
+                                    (eq? (vector-ref proof 1) entry)
+                                    (eq? (vector-ref proof 2) native-cell)
+                                    (eq? (vector-ref native-cell 0)
+                                         expected-native)
+                                    (= (vector-ref proof 3) snap-count)
+                                    (eq? (vector-ref proof 4) clone-anchor)
+                                    (= (vector-ref proof 5) expected-extent)))
+                          (g3c4-fail 'invalid-state operation
+                                     "P2/G2 pending logical I1 clone identity changed"))
+                      (check-carrier carrier operation)
+                      #t))
+                  (guard (caught
+                           (#t
+                             (scrub-carrier!)
+                             (if (not (vector-ref published 0))
+                                 (begin
+                                   (if (not (null? (vector-ref created-native 0)))
+                                       (begin
+                                         (if (not (= (g3c4-p2g2-native-terminal-ids-clone-release
+                                                       (vector-ref created-native 0))
+                                                     0))
+                                             (g3c4-p2g2-terminal-i1-clone-fail-stop
+                                               134))
+                                         (vector-set! created-native 0 '())))
+                                   (vector-set! ledger 0 #f)
+                                   (g3c4-entry-dead! entry)
+                                   (g3c4-p2g2-terminal-ids-tombstone-anchor!
+                                     clone-anchor)
+                                   (tombstone-proof! proof)
+                                   (if (eq? (vector-ref g3c4-registry 0)
+                                            entry-node)
+                                       (vector-set! g3c4-registry 0
+                                                    previous-registry))
+                                   (if (eq? (vector-ref
+                                              g3c4-p2g2-terminal-ids-anchors 0)
+                                            anchor-node)
+                                       (vector-set!
+                                         g3c4-p2g2-terminal-ids-anchors 0
+                                         previous-anchors))
+                                   (if (eq? (vector-ref clone-proofs 0)
+                                            proof-node)
+                                       (vector-set! clone-proofs 0
+                                                    previous-proofs))))
+                             (if (transformer-error? caught)
+                                 (raise caught)
+                                 (g3c4-fail 'internal operation
+                                            "P2/G2 terminal I1 clone failed"))))
+                    (vector-set! g3c4-registry 0 entry-node)
+                    (vector-set! g3c4-p2g2-terminal-ids-anchors 0 anchor-node)
+                    (vector-set! clone-proofs 0 proof-node)
+                    (verify-pending! #f)
+                    (if probe
+                        (begin
+                          (probe 'before-clone
+                                 (vector entry clone-anchor carrier ledger))
+                          (verify-pending! #f)))
+                    (let ((native
+                            (g3c4-p2g2-native-terminal-ids-clone source-native)))
+                      (if (null? native) (g3c4-native-fail operation))
+                      (vector-set! created-native 0 native)
+                      (vector-set! ledger 0 native)
+                      (vector-set! native-cell 0 native)
+                      (vector-set! entry 3 native)
+                      (vector-set! clone-anchor 2 native)
+                      (verify-pending! #t)
+                      (if probe
+                          (begin
+                            (probe 'after-clone
+                                   (vector entry clone-anchor carrier ledger))
+                            (verify-pending! #t)))
+                      ;; Reauthenticate original bytevector and allocated 16/24
+                      ;; extent immediately before passing ptr to clone_copy_v1.
+                      (check-carrier carrier operation)
+                      (g3c4-native-check
+                        (g3c4-p2g2-native-terminal-ids-clone-copy
+                          native snap-count (vector-ref carrier 0)
+                          (vector-ref carrier 2))
+                        operation)
+                      (verify-pending! #t)
+                      (if probe
+                          (begin
+                            (probe 'after-copy
+                                   (vector entry clone-anchor carrier ledger))
+                            (verify-pending! #t)))
+                      (let* ((bytes (vector-ref carrier 0))
+                             (copied-id0 (g3c4-p2g2-terminal-read-le-i64 bytes 0))
+                             (copied-id1
+                               (if (= snap-count 2)
+                                   (g3c4-p2g2-terminal-read-le-i64 bytes 8)
+                                   0)))
+                        (if (not (and (m3t-exact-i64? copied-id0)
+                                      (>= copied-id0 0) (<= copied-id0 255)
+                                      (= copied-id0 snap-id0)
+                                      (= copied-id0
+                                         (bytevector-u8-ref source-text 0))
+                                      (if (= snap-count 1)
+                                          (and (= (bytevector-length bytes) 8)
+                                               (= snap-id1 0))
+                                          (and (= (bytevector-length bytes) 16)
+                                               (m3t-exact-i64? copied-id1)
+                                               (>= copied-id1 0)
+                                               (<= copied-id1 255)
+                                               (= copied-id1 snap-id1)
+                                               (= copied-id1
+                                                  (bytevector-u8-ref
+                                                    source-text 1))))))
+                            (g3c4-fail 'invalid-state operation
+                                       "P2/G2 logical I1 clone IDs disagree with snapshot/T1"))
+                        (scrub-carrier!)
+                        ;; Irreversible in-place publication of detached owner.
+                        (vector-set! ledger 0 #f)
+                        (vector-set! entry 10 #f)
+                        (vector-set! clone-anchor 7 #f)
+                        (vector-set! entry 2 'live)
+                        (vector-set! clone-anchor 4 'live)
+                        (vector-set! published 0 #t)
+                        result)))))))))))
+
+  (set! g3c4-p2g2-terminal-output-ids-clone-internal
+    (lambda (output-shell)
+      (g3c4-p2g2-terminal-output-ids-clone-probed-internal output-shell #f)))
+
+  (set! g3c4-p2g2-terminal-ids-clone-read-probed-internal
+    (lambda (clone-shell probe)
+      (let ((operation 'g3c4-p2g2-terminal-ids-clone-read-internal))
+        (m3-call operation
+          (if (not (and (vector-ref g3c4-p2g2-ownership-gate 0)
+                        (g3c4-call-tuple? 2 2)))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 terminal I1 clone read is disabled"))
+          (if (and probe (not (procedure? probe)))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 terminal I1 clone read probe must be #f or procedure"))
+          (let* ((verified (live-clone-record clone-shell operation))
+                 (live (vector-ref verified 0))
+                 (clone-anchor (vector-ref verified 1))
+                 (clone-native (vector-ref live 3))
+                 (logical-count (vector-ref live 7))
+                 (expected-extent (vector-ref clone-anchor 6))
+                 (readback (allocate-readback-carrier logical-count operation))
+                 (carrier (vector-ref readback 0))
+                 (check-carrier (vector-ref readback 1))
+                 (scrub-carrier! (vector-ref readback 2)))
+            (define (verify-live!)
+              (let ((rechecked (live-clone-record clone-shell operation)))
+                (if (not (and (eq? (vector-ref rechecked 0) live)
+                              (eq? (vector-ref rechecked 1) clone-anchor)
+                              (eq? (vector-ref live 3) clone-native)
+                              (= (vector-ref live 7) logical-count)
+                              (= (vector-ref clone-anchor 6) expected-extent)))
+                    (g3c4-fail 'invalid-state operation
+                               "P2/G2 detached logical I1 clone changed during read"))
+                (check-carrier carrier operation)
+                #t))
+            (guard (caught
+                     (#t
+                       (scrub-carrier!)
+                       (if (transformer-error? caught)
+                           (raise caught)
+                           (g3c4-fail 'internal operation
+                                      "P2/G2 terminal I1 clone read failed"))))
+              (verify-live!)
+              (if probe
+                  (begin
+                    (probe 'before-copy (vector live clone-anchor carrier))
+                    (verify-live!)))
+              (g3c4-native-check
+                (g3c4-p2g2-native-terminal-ids-clone-copy
+                  clone-native logical-count (vector-ref carrier 0)
+                  (vector-ref carrier 2))
+                operation)
+              (verify-live!)
+              (if probe
+                  (begin
+                    (probe 'after-copy (vector live clone-anchor carrier))
+                    (verify-live!)))
+              (let* ((bytes (vector-ref carrier 0))
+                     (id0 (g3c4-p2g2-terminal-read-le-i64 bytes 0))
+                     (id1 (if (= logical-count 2)
+                              (g3c4-p2g2-terminal-read-le-i64 bytes 8)
+                              0)))
+                (if (not (and (m3t-exact-i64? id0) (>= id0 0) (<= id0 255)
+                              (if (= logical-count 1)
+                                  (= (bytevector-length bytes) 8)
+                                  (and (= (bytevector-length bytes) 16)
+                                       (m3t-exact-i64? id1)
+                                       (>= id1 0) (<= id1 255)))))
+                    (g3c4-fail 'invalid-state operation
+                               "P2/G2 detached logical I1 clone readback out of range"))
+                (scrub-carrier!)
+                (vector logical-count
+                        (list logical-count)
+                        (if (= logical-count 1)
+                            (vector id0)
+                            (vector id0 id1))))))))))
+
+  (set! g3c4-p2g2-terminal-ids-clone-read-internal
+    (lambda (clone-shell)
+      (g3c4-p2g2-terminal-ids-clone-read-probed-internal clone-shell #f)))
+
+  (set! g3c4-p2g2-terminal-ids-clone-release-internal!
+    (lambda (clone-shell)
+      (let ((operation 'g3c4-p2g2-terminal-ids-clone-release-internal!))
+        (m3-call operation
+          (let ((entry (g3c4-registry-find clone-shell operation)))
+            (if (and (g3c4-dead-entry? entry 'p2g2-terminal-ids)
+                     (= (g3c4-p2g2-terminal-shell-count clone-shell) 1)
+                     (not (proof-for clone-shell))
+                     (not (g3c4-p2g2-terminal-ids-anchor-for clone-shell))
+                     (eq? (vector-ref entry 3) #f))
+                #t
+                (let* ((verified (live-clone-record clone-shell operation))
+                       (live (vector-ref verified 0))
+                       (clone-anchor (vector-ref verified 1))
+                       (proof (vector-ref verified 2))
+                       (clone-native (vector-ref live 3)))
+                  ;; Native release rejects a held genuine I1 borrow
+                  ;; recoverably before any Eshkol mutation.
+                  (g3c4-native-check
+                    (g3c4-p2g2-native-terminal-ids-clone-release clone-native)
+                    operation)
+                  (g3c4-entry-dead! live)
+                  (g3c4-p2g2-terminal-ids-tombstone-anchor! clone-anchor)
+                  (tombstone-proof! proof)
+                  #t))))))))

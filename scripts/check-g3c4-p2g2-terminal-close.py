@@ -262,6 +262,13 @@ def check_confinement():
         CONTRACT,
         "scripts/check-g3c4-p2g2-terminal-close.py",
         "scripts/check-g3c4-p2g2-terminal-carrier-retirement.py",
+        "scripts/check-g3c4-p2g2-terminal-i1-clone.py",
+        "scripts/test-g3c4-p2g2-terminal-i1-clone.sh",
+        "native/g3c4_p2g2_terminal_i1_clone_extension.esk",
+        "native/g3c4_p2g2_terminal_i1_clone_source_closure.txt",
+        "tests/g3c4/p2_g2_terminal_i1_clone_native.c",
+        "tests/g3c4/p2_g2_terminal_i1_clone_test.esk",
+        "tests/g3c4/p2_g2_terminal_i1_clone_feature_off_test.esk",
         "tests/g3c4/test_p2_g2_terminal_idle_input.py",
         "tests/q0/test_python_isolation.py",
     }
