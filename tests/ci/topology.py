@@ -392,7 +392,11 @@ def check(root, overrides=None):
     for required in (
         "set -euo pipefail",
         "verify_toolchain",
+        "TR3 public installed --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
         "${RUNNER_TEMP:-${TMPDIR:-/tmp}}",
+        'mktemp -d "${workspace_root}/.deps/eshkol-tr3-public-cache.XXXXXX"',
+        'TR3_WORK_CACHE="${host_cache_dir}"',
+        "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
         "ESHKOL_JIT_CACHE=0",
         "ESHKOL_ARENA_POISON=1",
         "tests.tr3_public_installed.test_overfit_source_contract",

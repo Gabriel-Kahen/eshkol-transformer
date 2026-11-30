@@ -125,6 +125,52 @@ class TR3PublicGateTests(unittest.TestCase):
             self.assertNotIn("DOCKER-MUST-NOT-RUN", result.stderr)
             self.assertNotIn("required command not found: docker", result.stderr)
 
+    def test_host_mode_rejects_allow_unsupported_host_override(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            evidence_dir = Path(directory) / "evidence"
+            for value in ("1", "true", "yes"):
+                with self.subTest(value=value):
+                    result = run_gate(
+                        "--host",
+                        env_overrides={
+                            "M3_ORACLE_PYTHON": sys.executable,
+                            "TR3_PUBLIC_INSTALLED_EVIDENCE_DIR": str(evidence_dir),
+                            "ESHKOL_ALLOW_UNSUPPORTED_HOST": value,
+                        },
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(
+                        "TR3 public installed --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
+                        result.stderr,
+                    )
+
+    def test_host_mode_separates_aot_cache_under_deps_and_checks_all_compile_logs(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn(
+            'host_cache_dir="$(mktemp -d "${workspace_root}/.deps/eshkol-tr3-public-cache.XXXXXX")"',
+            source,
+        )
+        self.assertIn('TR3_WORK_CACHE="${host_cache_dir}"', source)
+        self.assertIn("-e TR3_WORK_CACHE=/out/cache", source)
+        self.assertIn('export ESHKOL_JIT_CACHE=0 XDG_CACHE_HOME="${cache_dir}" TMPDIR="${out}/tmp"', source)
+        self.assertIn('rm -rf -- "${host_cache_dir}"', source)
+        self.assertIn(
+            "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
+            source,
+        )
+        for log_name in (
+            "source-compile.stderr",
+            "caller-check.stderr",
+            "caller-compile.stderr",
+            "linked-metrics-compile.stderr",
+            "step-compile.stderr",
+            "fresh-resume-compile.stderr",
+            "evaluate-compile.stderr",
+            "overfit-compile.stderr",
+            "heldout-compile.stderr",
+        ):
+            self.assertIn(log_name, source)
+
 
 if __name__ == "__main__":
     unittest.main()

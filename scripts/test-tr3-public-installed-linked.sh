@@ -58,7 +58,32 @@ else
   check_evidence_path "${evidence_parent}"
 fi
 
+host_cache_dir=""
+cleanup_and_report() {
+  local status=$?
+  if [[ -n "${host_cache_dir}" && -d "${host_cache_dir}" ]]; then
+    rm -rf -- "${host_cache_dir}"
+  fi
+  if (( status != 0 )) && [[ -n "${evidence:-}" && -d "${evidence}" ]]; then
+    printf 'TR3 public installed linked FAILED (status=%s, mode=%s, evidence=%s)\n' \
+      "${status}" "${execution_mode}" "${evidence}" >&2
+    local log
+    shopt -s nullglob
+    for log in "${evidence}"/*.stderr "${evidence}"/source-compile.time; do
+      if [[ -s "${log}" ]]; then
+        printf '--- %s ---\n' "${log}" >&2
+        tail -c 4096 -- "${log}" >&2 || true
+        printf '\n' >&2
+      fi
+    done
+  fi
+}
+trap cleanup_and_report EXIT
+
 if [[ "${execution_mode}" == host ]]; then
+  [[ "${ESHKOL_ALLOW_UNSUPPORTED_HOST:-0}" == 0 ]] || \
+    die "TR3 public installed --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST"
+  export ESHKOL_ALLOW_UNSUPPORTED_HOST=0
   require_command timeout
   [[ -x /usr/bin/time ]] || die "required command not found: /usr/bin/time"
   verify_toolchain
@@ -133,24 +158,13 @@ else
   evidence="$(readlink -f -- "${evidence}")"
 fi
 check_evidence_path "${evidence}"
-
-report_failure() {
-  local status=$?
-  if (( status != 0 )) && [[ -n "${evidence:-}" && -d "${evidence}" ]]; then
-    printf 'TR3 public installed linked FAILED (status=%s, mode=%s, evidence=%s)\n' \
-      "${status}" "${execution_mode}" "${evidence}" >&2
-    local log
-    shopt -s nullglob
-    for log in "${evidence}"/*.stderr "${evidence}"/source-compile.time; do
-      if [[ -s "${log}" ]]; then
-        printf '--- %s ---\n' "${log}" >&2
-        tail -c 4096 -- "${log}" >&2 || true
-        printf '\n' >&2
-      fi
-    done
-  fi
-}
-trap report_failure EXIT
+if [[ "${execution_mode}" == host ]]; then
+  mkdir -p -- "${workspace_root}/.deps"
+  host_cache_dir="$(mktemp -d "${workspace_root}/.deps/eshkol-tr3-public-cache.XXXXXX")"
+  host_cache_dir="$(readlink -f -- "${host_cache_dir}")"
+  [[ "${host_cache_dir}" != *[[:space:]]* ]] || \
+    die "host cache path must not contain whitespace"
+fi
 
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest \
   tests.tr3_public_installed.test_overfit_source_contract \
@@ -181,6 +195,7 @@ run_body() {
     docker run -i --rm --network none \
       -e TR3_WORK_WORKSPACE=/workspace \
       -e TR3_WORK_OUT=/out \
+      -e TR3_WORK_CACHE=/out/cache \
       -e TR3_WORK_RUNNER="/fixed/${runner_name}" \
       -e TR3_WORK_FIXED_SOURCE=/fixed-source \
       -e TR3_WORK_RUNTIME_DIR=/candidate/eshkol-build-canonical \
@@ -199,6 +214,7 @@ run_body() {
         -u ESHKOL_AOT_MODULE_CACHE_DIR -u ESHKOL_LIB_DIR \
         TR3_WORK_WORKSPACE="${workspace_root}" \
         TR3_WORK_OUT="${evidence}" \
+        TR3_WORK_CACHE="${host_cache_dir}" \
         TR3_WORK_RUNNER="${fixed}/${runner_name}" \
         TR3_WORK_FIXED_SOURCE="${compiler_source}" \
         TR3_WORK_RUNTIME_DIR="${runtime_build_dir}" \
@@ -213,14 +229,15 @@ run_body <<'TR3_BODY'
 set -euo pipefail
 workspace="${TR3_WORK_WORKSPACE}"
 out="${TR3_WORK_OUT}"
+cache_dir="${TR3_WORK_CACHE}"
 runner="${TR3_WORK_RUNNER}"
 fixed_source="${TR3_WORK_FIXED_SOURCE}"
 runtime_dir="${TR3_WORK_RUNTIME_DIR}"
 cc="${TR3_WORK_CC}"
 cxx="${TR3_WORK_CXX}"
 
-mkdir -p "${out}/native" "${out}/cache" "${out}/tmp"
-export ESHKOL_JIT_CACHE=0 XDG_CACHE_HOME="${out}/cache" TMPDIR="${out}/tmp"
+mkdir -p "${out}/native" "${out}/tmp" "${cache_dir}"
+export ESHKOL_JIT_CACHE=0 XDG_CACHE_HOME="${cache_dir}" TMPDIR="${out}/tmp"
 export ESHKOL_LIB_DIR="${workspace}/lib" ESHKOL_CXX_COMPILER="${cxx}"
 /usr/bin/time -v -o "${out}/source-compile.time" \
   timeout --foreground --signal=TERM --kill-after=5s 1200s \
@@ -568,6 +585,18 @@ test ! -s "${out}/heldout.stderr"
 grep -Fx TR3-PUBLIC-METRICS-BRIDGE-PASS "${out}/metrics-bridge.stdout" >/dev/null
 test ! -s "${out}/metrics-bridge.stderr"
 TR3_BODY
+
+for compile_stderr in \
+  source-compile.stderr caller-check.stderr caller-compile.stderr \
+  linked-metrics-compile.stderr step-compile.stderr fresh-resume-compile.stderr \
+  evaluate-compile.stderr overfit-compile.stderr heldout-compile.stderr; do
+  [[ -f "${evidence}/${compile_stderr}" ]] || \
+    die "missing compiler stderr log: ${compile_stderr}"
+  if grep -Fq 'Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root' \
+      "${evidence}/${compile_stderr}"; then
+    die "TR3 compile log silently disabled AOT module cache: ${compile_stderr}"
+  fi
+done
 
 PYTHONDONTWRITEBYTECODE=1 python3 \
   -m tests.tr3_public_installed.check_unequal_witness \
