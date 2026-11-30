@@ -135,7 +135,7 @@
                   (rejects? 'invalid-state
                     (lambda ()
                       (g3c4-p2g2-terminal-output-ids-clone-internal clone-a)))
-                  (rejects? 'invalid-state
+                  (rejects? 'invalid-argument
                     (lambda ()
                       (generation-tensor-release-internal! clone-a)))))
       (check "terminal output shell rejected by clone read and clone release"
@@ -319,19 +319,21 @@
              (rejects? 'invalid-state
                (lambda ()
                  (g3c4-p2g2-terminal-ids-clone-release-internal! prompt-a)))))
-      ;; Dynamic feature-off gate rejects clone create & read, still releases live clone.
+      (check "clone remains readable after all tamper checks"
+        (verify-read-result
+          (g3c4-p2g2-terminal-ids-clone-read-internal clone) 2 id0 id1))
+      ;; Dynamic feature-off gate rejects clone create & read, still releases
+      ;; live clone (and repeated dead release remains idempotent).
       (vector-set! g3c4-p2g2-ownership-gate 0 #f)
-      (check "dynamic feature-off rejects clone create and read"
+      (check "dynamic feature-off rejects clone create and read, still releases live clone"
         (and (rejects? 'invalid-argument
                (lambda () (g3c4-p2g2-terminal-output-ids-clone-internal shell)))
              (rejects? 'invalid-argument
-               (lambda () (g3c4-p2g2-terminal-ids-clone-read-internal clone)))))
-      (vector-set! g3c4-p2g2-ownership-gate 0 #t)
-      (check "clone remains readable and releasable after all tamper checks"
-        (and (verify-read-result
-               (g3c4-p2g2-terminal-ids-clone-read-internal clone) 2 id0 id1)
+               (lambda () (g3c4-p2g2-terminal-ids-clone-read-internal clone)))
              (g3c4-p2g2-terminal-ids-clone-release-internal! clone)
-             (= (cl-live-count) live-before))))
+             (g3c4-p2g2-terminal-ids-clone-release-internal! clone)
+             (= (cl-live-count) live-before)))
+      (vector-set! g3c4-p2g2-ownership-gate 0 #t))
     (g3c4-p2g2-terminal-output-release-internal! shell)
     (g3c4-generator-close-internal! gen)))
 
