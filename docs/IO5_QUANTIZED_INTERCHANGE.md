@@ -92,7 +92,10 @@ The source checksum records provenance. Decoding verifies the stored identity
 and narrow payload against this digest.
 
 Both `huggingface` and `gguf` naming schemes are available for this safetensors
-route. MOD5 requests through the quantized GGUF and external import routes fail.
+route. Tagged MOD5 quantized GGUF and external MOD5 safetensors routes fail
+closed; untagged external GGUF v3 import admits `--profile eshkol-mod5-v1` with
+explicit `--scheme` and `--provider` (see
+[External untagged Q8_0 GGUF v3 MOD5-C evaluation](#external-untagged-q8_0-gguf-v3-mod5-c-evaluation)).
 
 ### GGUF v3 (`F16` / `Q8_0`)
 
@@ -153,6 +156,10 @@ python3 tools/io5/quantized_interchange.py c1-to-safetensors mod5.c1 mod5_f16.sa
   --dtype F16 --profile eshkol-mod5-v1
 python3 tools/io5/quantized_interchange.py safetensors-to-c1 mod5_f16.safetensors restored_mod5.c1 \
   --profile eshkol-mod5-v1
+python3 tools/io5/quantized_interchange.py gguf-to-c1 external_mod5_q8.gguf restored_mod5_q8.c1 \
+  --external --profile eshkol-mod5-v1 --scheme gguf --provider i2-dense-cpu-f32-v1 \
+  --tie-head-to-embedding
+bash scripts/test-io5-external-q8-mod5.sh
 ```
 
 ## Focused validation evidence
@@ -261,9 +268,60 @@ before creating or replacing the C1 destination. The fixed M3 roster has
 no innermost dimension divisible by 32. Live Q8_0 evaluation requires a
 compatible model profile.
 
+## External untagged Q8_0 GGUF v3 MOD5-C evaluation
+
+Run `bash scripts/test-io5-external-q8-mod5.sh` with the pinned Ubuntu 22.04 /
+LLVM 21.1.8 Eshkol toolchain (or run the contract and negative suite via
+`scripts/test-io5.sh` after building `libeshkol_transformer_io5_quant.so`).
+Unlike the fixed M3 roster, the 12-tensor MOD5-C decoder roster includes
+`blocks.0.ffn.down.weight` (`blk.0.ffn_down.weight`) with shape `[16, 32]`
+(GGML innermost dimension `ne[0] = 32`), occupying 16 `Q8_0` blocks (544 payload
+bytes), while the remaining 11 tensors (`ne[0] = 16`) remain in explicit `F32`
+or `F16` wire storage with zero silent padding.
+
+External untagged GGUF v3 import uses `tools/io5/quantized_interchange.py
+gguf-to-c1` with explicit `--external`, `--profile eshkol-mod5-v1`,
+`--scheme gguf`, `--provider i2-dense-cpu-f32-v1`, and optional
+`--tie-head-to-embedding`. Untagged inputs carry standard GGUF v3 metadata
+(`general.architecture = "llama"`, `general.alignment = 32`,
+`general.file_type = 7`, `general.quantization_version = 2`) and zero
+`eshkol.io5.*` keys. Every `Q8_0` block is widened through the native C11
+`et_io5_dequantize_q8_0` codec and validated byte-for-byte against an
+independent pure-Python GGML `Q8_0` widening oracle (`d * qs[i]`) and
+independently assembled canonical C1 container.
+
+The gate builds the pinned MOD5-C AOT executable (`tests/mod5/mod5_e2e_c1_io5.esk`,
+ELF SHA-256 `3bd19491679ec87b386486eb47f86e31d631761d4bd1826844c979622a45fb2a`)
+and scores each imported F32 C1 checkpoint across **two fresh AOT OS processes**
+over the D1 window `(1, 4, 1, 5, 9, 2, 6, 5, 3)`. Both processes must emit
+byte-identical `EVAL` loss bits and `logits_f32_sha256` digests, with bounded
+nonzero F32 weight, 128-logit (cross-checked via the independent MOD5 oracle
+against live AOT loss within `1e-6`), and mean-loss deltas on pinned Ubuntu
+22.04 / LLVM 21.1.8:
+
+| Fixture (external untagged GGUF v3) | Wire bytes | Max `|Δweight|` | Max `|Δlogit|` | `|Δloss|` | Test limits (weight, logit, loss) |
+|---|---:|---:|---:|---:|---|
+| Trained untied (`Q8_0` + `F32`) | 10,848 | 5.924e-4 | 3.432e-4 | 1.686e-5 | 1.0e-3, 1.0e-2, 1.0e-2 |
+| Trained tied (`Q8_0` + `F32`) | 10,848 | 5.590e-4 | 1.718e-4 | 3.613e-6 | 1.0e-3, 1.0e-2, 1.0e-2 |
+| Trained tied (`Q8_0` + `F16`) | 6,144 | 5.590e-4 | 2.735e-4 | 2.552e-6 | 1.0e-3, 1.0e-2, 1.0e-2 |
+| Synthetic untied (`Q8_0` + `F32`) | 10,848 | 2.457e-3 | 2.351e-3 | 4.246e-4 | 4.0e-3, 2.0e-2, 2.0e-2 |
+| Synthetic tied (`Q8_0` + `F32`) | 10,848 | 2.457e-3 | 3.572e-3 | 6.445e-4 | 4.0e-3, 2.0e-2, 2.0e-2 |
+
+Pre-publication negative tests verify CLI exit code `2` with no created file,
+no leftover `.io5-*` temporaries, and untouched pre-existing destinations under
+`--overwrite` for: missing `--profile`, missing `--scheme`, missing/empty
+`--provider`, combining `--external` with `--plain-provider`, tagged
+`eshkol.io5.*` metadata under `--external`, non-32-divisible `Q8_0` innermost
+dimensions (`[16, 16]`, `[32, 16]`, `[16]`), non-finite `f16` block scales
+(`±Inf`, `qNaN`, `sNaN`), truncated `Q8_0` blocks, nonzero prefix and `Q8_0`
+tensor padding, trailing bytes, non-32 alignment, non-finite `F32` fallback
+weights, unsupported GGML types (`Q4_0`), unequal head/embedding tensors under
+`--tie-head-to-embedding`, and invalid MOD5 rosters (biases, missing SwiGLU
+gate, or `position_embd.weight`).
+
 ## Limitations and scope
 
-The live coverage in this list describes the tagged model evaluation above.
+The live coverage in this list describes the bounded model evaluations above.
 
 - Bounded non-streaming interchange (reuses IO5 64 MiB file / 32 MiB tensor /
   1 MiB metadata limits); peak memory and throughput are unmeasured.
@@ -273,6 +331,8 @@ The live coverage in this list describes the tagged model evaluation above.
   outside this slice.
 - The fixed M3 gate loads F32 C1 checkpoints restored from tagged F16/BF16
   safetensors and GGUF F16, plus external GGUF F16 and safetensors BF16.
-  The MOD5 gate covers tagged F16/BF16 safetensors. Direct narrow loading,
-  live Q8_0 evaluation, quantized training, and CLI3 C2 optimizer resume
+  The MOD5-C gates cover tagged F16/BF16 safetensors, tagged decoder-profile
+  `Q8_0` GGUF, and external untagged `Q8_0` GGUF v3 (`--profile eshkol-mod5-v1`).
+  Tagged `eshkol-mod5-v1` quantized GGUF, external `eshkol-mod5-v1` safetensors,
+  direct narrow loading, quantized training, and CLI3 C2 optimizer resume
   remain open.
