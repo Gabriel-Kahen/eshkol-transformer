@@ -170,6 +170,75 @@ bash scripts/test-ac4-o2-replay.sh
 Normal, repeat, and native ASan/UBSan/LSan runs match the full binary trace.
 The witness covers this CPU F32 fixture and in-process optimizer trajectory.
 
+## Mixed-precision replay through MP4 and AdamW
+
+The opt-in native AC4 + MP4 + O2 replay witness (`tests/ac4/test_ac4_mp4_o2_replay.c`)
+composes AC4 ABI 1.1 activation-checkpointing gradient replay with MP4 (`f16`
+and `bf16`) narrow gradient storage, dynamic loss scaling/unscaling, the atomic
+I2 F32 gradient plan, and a linear-schedule O2 AdamW optimizer on the admitted
+four-layer GQA fixture `(N,T,Hq,Hkv,Dh) = (2,3,4,2,2)` (36 native F32 parameter
+tensors, 1,600 packed weights, 200 eight-element MP4 tiles, dropout 0.2).
+
+Across each format (`f16` and `bf16` independently), six independent policy
+trajectories with distinct workspaces, I2 parameters, O2 optimizers, and MP4
+loss scalers execute identical steps and must remain byte-for-byte identical on
+predictions, loss, input and raw parameter gradients, scaled/narrow/unscaled
+gradient buffers, updated master weights, both O2 moments (`exp_avg` and
+`exp_avg_sq`), O2 options, completed-update count, linear schedule factor bits,
+and MP4 loss-scaler state (both struct fields and 44-byte v1 encoded record).
+
+| Policy schedule | `k` | Peak activation B | Gradient staging B | Workspace B | Replay forwards |
+|---|---:|---:|---:|---:|---:|
+| `NONE` | 0 | 8,832 | 6,400 | 15,232 | 0 |
+| `EVERY_LAYER` | 0 | 3,648 | 6,400 | 10,048 | 4 |
+| `SQRT_SEGMENTS` | 0 | 3,456 | 6,400 | 9,856 | 6 |
+| `EVERY_K` | 2 | 3,456 | 6,400 | 9,856 | 6 |
+| `EVERY_K` | 4 | 3,264 | 6,400 | 9,664 | 10 |
+| `EVERY_K_REPLAY_GRADIENTS` | 4 | 3,264 | 1,600 | 4,864 | 20 |
+
+Comparing `NONE` against `EVERY_K_REPLAY_GRADIENTS` (`k = 4`) reduces peak
+activation bytes from 8,832 B to 3,264 B (63.04%), gradient staging from
+6,400 B to 1,600 B (75.00%), and total workspace from 15,232 B to 4,864 B
+(68.07%), while narrow MP4 gradient storage uses 3,200 B vs 6,400 B for F32
+gradients (2:1 ratio). The witness verifies 1,648 central finite differences on
+the four-layer replay gradients feeding MP4 (`max_abs_err = 6.96197789e-06`
+against `7e-6 + 0.003 × abs(analytic_gradient)` at step `2^-9`) and checks MP4
+unscale parity (`atol = 2e-5, rtol = 0.005` for `f16`; `atol = 1e-4, rtol = 0.02`
+for `bf16`).
+
+Rollback and overflow safety verified across both formats:
+
+- **Narrow-format cast overflow**: a calibrated target produces finite AC4
+  gradients whose scaled values exceed the narrow range (measured peak 69,632
+  for `f16` at scale 2,048; `3.3995006e38` for `bf16` at scale `2^127`). MP4
+  rejects narrowing, the loss scaler backs off by half, zero I2 gradient-plan
+  or O2 optimizer-step calls occur (verified via linker `--wrap` counters), and
+  master weights, moments, options, update count, and schedule factor remain
+  byte-for-byte unchanged. Retrying the same target at the backed-off scale
+  computes identical raw gradients and commits cleanly.
+- **F32-scaling and unscale overflow**: a calibrated target whose finite raw
+  gradients overflow binary32 during scaling, and a direct `grad.unscale`
+  overflow probe (`overflow == 1` with zeroed output), both trigger scaler
+  backoff with zero O2 updates and byte-identical optimizer state, followed by
+  clean recovery and scaler regrowth on subsequent steps.
+- **Pre-enrollment and mid-training AC4 failures**: activation cap `cap - 1`,
+  short workspace `workspace - 1`, and late backward numeric overflow (including
+  overflow isolated to layer 0 — the last layer visited in reverse during
+  `EVERY_K_REPLAY_GRADIENTS`) leave AC4 outputs, master weights, O2 state, and
+  MP4 scaler state byte-for-byte untouched and recover cleanly on retry.
+
+```bash
+bash scripts/test-ac4-mp4-o2-replay.sh
+```
+
+Normal (`-O2`), repeat (`-O2`), and ASan/UBSan/LSan (`detect_leaks=1`) runs
+produce byte-identical binary traces and stdout for both `f16` and `bf16`, with
+dropout-free evaluation loss decreasing from `0.0664536565` to `0.0605920864`
+(`f16`) and `0.0565234574` (`bf16`) over six accepted linear-schedule AdamW
+updates. Forward/backward compute, master weights, and O2 state remain serial
+CPU binary32; GPU execution, mixed-precision compute, and TR3 trainer/checkpoint
+wiring are out of scope.
+
 ## Measured results
 
 The composed AC4/MOD5-B benchmark used Ubuntu 22.04.5 LTS and Clang 21.1.8 in
