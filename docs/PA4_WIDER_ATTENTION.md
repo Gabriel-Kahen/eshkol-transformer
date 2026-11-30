@@ -159,28 +159,103 @@ and benchmark parity use `3e-7 + 3e-6 * max(abs(ref),abs(online))`
 as an absolute error threshold. Every tested dQ, dK and dV matched
 bit for bit.
 
-## Native M3T dispatch diagnostic
+## Native M3T dispatch and O2 AdamW diagnostic
 
-`make test-pa4-wider-m3t` runs the fixed-profile M3T native transport harness
-with an isolated linker override for A2 provider discovery. Each process
-explicitly selects A2 or the PA4-Wider reference, and the test checks the K1
-implementation name for both attention operations. Both selections use the
-same M3T owner, workspace, and role transport source and the same N3K and N2
-providers. The linker override exists only in the diagnostic executable.
+`make test-pa4-wider-m3t` (`scripts/test-pa4-wider-m3t.sh`) runs two native
+diagnostic binaries with an isolated linker override (`-Wl,--wrap=et_a2_kernel_provider_v1`)
+for A2 provider discovery in both optimized (`-O2`) and sanitized
+(`-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all`, with LSan)
+builds. Each process explicitly selects `a2`, `reference`, or `online`, and
+verifies `attention_resolutions == 1` and the K1 implementation name
+(`a2.cpu-f32.serial`, `pa4-wider.cpu-f32.reference`, or
+`pa4-wider.cpu-f32.online`) for both `causal-attention.forward` and
+`causal-attention.backward`. All three selections use the same M3T owner,
+workspace, and role transport source and the same N3K and N2 providers. The
+linker override exists only in the diagnostic executables.
 
-Two token pairs run full forward and reverse calls on seed-1729 initialized
-parameters with a different nonzero logit cotangent per pair. The diagnostic
-compares all 512 logits, 32 attention output and derivative values, and 1,184
-elements of the 14 parameter VJPs per pair. It injects a malformed mask at the
-attention boundary in each phase, then checks the K1 error, complete slot bytes
-and readiness, active owner, released tensor borrows, successful retry, and
-workspace reset and release.
+### Three-way M3T transport diagnostic (`tests/pa4_wider/m3t_dispatch.h`)
 
-Local Clang 22.1.8 optimized and ASan/UBSan/LSan runs each passed 3,456
-bitwise comparisons and all lifecycle checks on x86-64. This gate exercises
-the native role schedule harness at attention shape `[1,2,2,2,2,2]`. The
-Eshkol AOT schedule, trainer updates, wider model shapes, the online provider,
-and model throughput are separate qualification gates.
+Two token pairs (`{65, 66}` and `{255, 0}`) run full forward and reverse calls
+on seed-1729 initialized parameters with a different nonzero logit cotangent per
+pair. The diagnostic compares all 512 logits, 32 attention output and
+derivative values (`AH`, `DQH`, `DKH`, `DVH`), and 1,184 elements of the 14
+parameter VJPs per pair (3,456 f32 values total). It injects a malformed mask
+at the attention boundary in each phase, then checks the K1 error, complete
+slot bytes and readiness, active owner, released tensor borrows, successful
+retry, and workspace reset and release. `reference` must match `a2` bitwise;
+`online` must match `a2` within `3e-7 + 3e-6 * max(|a|, |b|)`.
+
+### Multi-step M3T + O2 AdamW online qualification (`tests/pa4_wider/test_pa4_wider_m3t_online.c`)
+
+Four closed-loop training updates run on seed-1729 initialized M3T parameters
+over token pairs `{65, 66}`, `{255, 0}`, `{12, 137}`, and `{200, 42}` with the
+coupled quadratic-linear logit objective
+`L(Z) = sum_j (0.125 * Z[j]^2 + c_t[j] * Z[j])` (`dZ[j] = 0.25 * Z[j] + c_t[j]`,
+where `c_t[j]` is `-0.5` when `(j + t) % 3 == 0` else `0.25`). Each step commits
+all 14 M3T parameter VJPs through `et_f32_gradient_plan_*` into an O2 AdamW
+optimizer (`ET_O2_CLIP_NONE`, `ET_O2_SCHEDULE_LINEAR`, `warmup_updates=2`,
+`total_updates=4`, `minimum_ratio=0.25`, `lr=0.015625`, `beta1=0.875`,
+`beta2=0.96875`, `epsilon=1e-5`, `weight_decay=0.015625`), steps O2, clears
+gradients, and feeds the updated weights into the next M3T step.
+
+Contract checks performed per provider:
+
+- **Three-way parity**: `reference` matches `a2` bitwise across all 21,120 f32
+  values (4 steps × 512 logits, 32 attention values, 1,184 parameter VJPs,
+  1,184 O2 updated weights, 1,184 `exp_avg` moments, 1,184 `exp_avg_sq`
+  moments) plus update counters and schedule factors. `online` matches `a2`
+  exact update counters/schedule factors and within `3e-7 + 3e-6 * max(|a|, |b|)`
+  on every f32 value.
+- **Online central finite differences**: On steps 0 and 3 (initial and
+  O2-updated weights), Richardson-extrapolated central differences
+  (`h = 2^-4, 2^-5`) verify all 24 `(QH, KH, VH)` attention coordinates
+  directly through `runtimes[2]` (48 checks, threshold `4e-5 + 3e-4 * |grad|`)
+  and all 64 attention-projection parameter coordinates (`W_K`, `W_O`, `W_Q`,
+  `W_V`) end-to-end through the full M3T forward graph (128 checks, threshold
+  `5e-4 + 1e-3 * |grad|`). The run also asserts both `online_forward` branches
+  (running-maximum rescale and standard weight accumulation) are exercised.
+- **Failure-atomic boundary rejection and clean retry**: On steps 0 and 2 in
+  both forward and reverse phases, the harness injects malformed mask bytes
+  (`keep[0]=2`), invalid request/tensor shapes (out-of-range `Tk=65`,
+  indivisible heads `[1,3,2,2,2,2]`, rank 5, mismatched input/output view
+  extents `[1,1,4,2]`, and direct provider `validate_call` shape rejection),
+  non-finite inputs (`NaN`, `+Inf`, `-Inf` across `QH`, `KH`, `VH`, `DAH`), and
+  absent-gradient O2 step calls. Each rejection verifies the exact K1/O2 error
+  code, bitwise preservation of workspace slots/readiness, active owner, I2/O2
+  live counts, weights, moments, update counter, and schedule factor, followed
+  by clean retry.
+
+### M3T + O2 diagnostic results, 2026-11-29
+
+Pinned Clang 21.1.8 (`eshkol-checked-promotion-llvm21:20260922`) passed both
+optimized (`-O2`) and ASan/UBSan/LSan builds with identical numerical results:
+
+- Three-way M3T transport: `reference == a2` bitwise on all 3,456 f32 words;
+  `online` vs `a2` met `3e-7 + 3e-6 * max(|a|, |b|)` everywhere: logits
+  `0/1024` diffs (`max_abs=0`), attention `2/64` diffs
+  (`max_abs=9.31322575e-10`, `max_rel=1.8143695e-07`, `ulps=2`), parameter VJPs
+  `2/2368` diffs (`max_abs=3.7252903e-09`, `max_rel=7.61963107e-07`, `ulps=8`).
+- Online central finite differences: 48/48 attention-boundary checks passed
+  (`max_abs=4.63453242e-07`), 128/128 end-to-end M3T parameter checks passed
+  (`max_abs=8.81945587e-05`); `online_forward` branch coverage `rescale=2`,
+  `weight=6`.
+- Three-way 4-step M3T + O2 AdamW: `reference == a2` bitwise across all 21,120
+  f32 values and schedule/counter metadata; `online` vs `a2` met
+  `3e-7 + 3e-6 * max(|a|, |b|)` everywhere:
+
+| M3T + O2 category (4 steps) | Online differing words | Max abs vs A2 | Max rel vs A2 | Max ULP distance |
+|---|---:|---:|---:|---:|
+| Logits (`Z`) | `0 / 2048` | `0` | `0` | `0` |
+| Attention (`AH`, `DQH`, `DKH`, `DVH`) | `16 / 128` | `2.38418579e-07` | `2.61118763e-06` | `32` |
+| Parameter VJPs (14 tensors) | `35 / 4736` | `4.76837158e-07` | `5.6657395e-07` | `6` |
+| O2 updated weights (14 tensors) | `8 / 4736` | `3.7252903e-09` | `3.7066553e-05` | `512` |
+| O2 `exp_avg` moments | `29 / 4736` | `1.1920929e-07` | `2.25335838e-07` | `2` |
+| O2 `exp_avg_sq` moments | `17 / 4736` | `4.76837158e-07` | `3.43908875e-07` | `4` |
+
+This gate exercises the native M3T role transport harness at attention shape
+`[1,2,2,2,2,2]` coupled directly to O2 AdamW. The Eshkol AOT schedule, full TR3
+trainer loop, wider model shapes, and model throughput remain separate
+qualification gates.
 
 ## Supported scaling measurement
 

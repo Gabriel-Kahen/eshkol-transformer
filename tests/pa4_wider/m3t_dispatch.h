@@ -1,21 +1,34 @@
 /* Included only by the native M3T diagnostic build. */
 #include "eshkol_transformer/pa4_wider_attention_abi.h"
 
-static int select_pa4_wider_reference;
+enum pa4_m3t_provider {
+  PA4_M3T_A2 = 0,
+  PA4_M3T_REFERENCE = 1,
+  PA4_M3T_ONLINE = 2
+};
+
+static int selected_pa4_m3t_provider;
 static unsigned attention_resolutions;
 
 const et_kernel_provider_v1 *__real_et_a2_kernel_provider_v1(void);
 const et_kernel_provider_v1 *__wrap_et_a2_kernel_provider_v1(void) {
   ++attention_resolutions;
-  return select_pa4_wider_reference ? et_pa4_wider_ref_provider_v1()
-                                   : __real_et_a2_kernel_provider_v1();
+  if (selected_pa4_m3t_provider == PA4_M3T_REFERENCE)
+    return et_pa4_wider_ref_provider_v1();
+  if (selected_pa4_m3t_provider == PA4_M3T_ONLINE)
+    return et_pa4_wider_online_provider_v1();
+  return __real_et_a2_kernel_provider_v1();
 }
 
 static void check_attention_provider(void) {
   const uint64_t shape[] = {1, 2, 2, 2, 2, 2};
   const char *operations[] = {"causal-attention.forward", "causal-attention.backward"};
-  const char *implementation = select_pa4_wider_reference
-      ? "pa4-wider.cpu-f32.reference" : "a2.cpu-f32.serial";
+  const char *implementation =
+      selected_pa4_m3t_provider == PA4_M3T_REFERENCE
+          ? "pa4-wider.cpu-f32.reference"
+          : (selected_pa4_m3t_provider == PA4_M3T_ONLINE
+                 ? "pa4-wider.cpu-f32.online"
+                 : "a2.cpu-f32.serial");
   CHECK(attention_resolutions == 1);
   for (size_t i = 0; i < 2; ++i) {
     et_kernel_request_v1 request = {
@@ -69,8 +82,15 @@ static void report_tensor(const et_f32_tensor *tensor) {
 
 static int pa4_m3t_diagnostic(int argc, char **argv) {
   CHECK(argc == 2);
-  select_pa4_wider_reference = !strcmp(argv[1], "reference");
-  CHECK(select_pa4_wider_reference || !strcmp(argv[1], "a2"));
+  if (!strcmp(argv[1], "a2")) {
+    selected_pa4_m3t_provider = PA4_M3T_A2;
+  } else if (!strcmp(argv[1], "reference")) {
+    selected_pa4_m3t_provider = PA4_M3T_REFERENCE;
+  } else if (!strcmp(argv[1], "online")) {
+    selected_pa4_m3t_provider = PA4_M3T_ONLINE;
+  } else {
+    CHECK(0);
+  }
 
   initializer *s = et_m3t_private_initializer_create_v1(1729);
   CHECK(s);
