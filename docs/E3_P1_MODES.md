@@ -7,13 +7,16 @@ This ledger starts at merged contract commit
 `221e00c9c258841995195a051b9f44df515679b9`. Pending rows are requirements,
 not passing implementation or acceptance evidence.
 
-The former root-publication and constructor prerequisites are resolved by frozen
-runtime candidate `81298b4a9608fb92eb6f351a2eabd8392da7d9ef`. The focused
-supported-container evidence below exercises the complete P1 bind helper across
-all six constructor and six checked-promotion allocation boundaries. This does
-not complete inherited-package retention, full-suite union, or E3 composition.
-The earlier blocked-runtime findings remain below as historical evidence of why
-the repaired runtime is required.
+The former root-publication and constructor prerequisites were resolved by
+frozen runtime candidate `81298b4a9608fb92eb6f351a2eabd8392da7d9ef` and are
+now pinned to merged runtime `fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9` in
+`toolchain/eshkol.lock`. The focused supported-container evidence below
+exercises the complete P1 bind helper across all six constructor and six
+checked-promotion allocation boundaries on current 73-slot canonical P1
+(including the 11-slot intrusive active-list record added in `ca21861e`). This
+does not complete inherited-package retention, full-suite union, or E3
+composition. The earlier blocked-runtime findings remain below as historical
+evidence of why the repaired runtime is required.
 
 ## Scope and stable boundary
 
@@ -116,13 +119,13 @@ inferred from the new helper-only resource witness.
 
 | Proof | Required recorded evidence | Current disposition |
 |---|---|---|
-| Source preservation | First64, unchanged public/named surface, template agreement, wrapper slots/arities, source digests | Exact first64/first69, 71-slot total, unchanged public surface, generated roots and source digests pass |
-| Topology/modes | Real17-node tree; exact mixed train/eval restoration; all identity/topology/mode corruptions rejected before writes | O0 749-check and O2 1,075-check fixtures pass; all17 preserved across focused setup failures |
-| Lifecycle/statuses | Exact 0–4 statuses, every phase transition, copied/foreign/dead tokens and comparator reentry | O0 statuses/lifecycle and genuine protected-comparator reentry for all five wrappers pass |
-| Root lifetime | Bind in short region; read back canonical token; poisoned exit and successful reuse | Supported O2 poisoned short-region bind/readback/reuse passes |
-| Setup atomicity | Every allocation and barrier failpoint; untouched setup output/modes; dead published records clear frame/model roots | Six constructor plus six checked-promotion boundaries pass; failed-prefix bytes recorded exactly |
-| Nonallocating tails | Allocation-disabled prepare/enter/prepared-restore/entered-restore/unbind; exact counters | Supported O2 real bounded-arena profile passes |
-| Reuse | Separate 1,024/8,192 token-reuse arena/native/cumulative allocation counters and peak RSS | Supported O2 profile passes exact zero deltas and equal 7,405,568-byte cumulative arena totals |
+| Source preservation | First64, unchanged public/named surface, template agreement, wrapper slots/arities, source digests | Exact first64/first71, 73-slot total, unchanged public surface, generated roots and source digests pass |
+| Topology/modes | Real17-node tree; exact mixed train/eval restoration; all identity/topology/mode corruptions rejected before writes | O0 749-check and O2 1,075-check fixtures pass on `fe9dfd52`; all17 preserved across focused setup failures |
+| Lifecycle/statuses | Exact 0–4 statuses, every phase transition, copied/foreign/dead tokens and comparator reentry | O0 statuses/lifecycle and genuine protected-comparator reentry for all five wrappers pass on `fe9dfd52` |
+| Root lifetime | Bind in short region; read back canonical token; poisoned exit and successful reuse | Supported O2 poisoned short-region bind/readback/reuse passes on `fe9dfd52` |
+| Setup atomicity | Every allocation and barrier failpoint; untouched setup output/modes; dead published records clear frame/model roots | Six constructor (`0,288,576,864,896,1088`) plus six checked-promotion (`0,48,240,272,560,848`) boundaries pass in single clean exit-0 `scripts/test-e3-p1-final-runtime.sh` run on `fe9dfd52` (exact 1,135-fail/1,136-pass boundary verified) |
+| Nonallocating tails | Allocation-disabled prepare/enter/prepared-restore/entered-restore/unbind; exact counters | Supported O2 real bounded-arena profile passes on `fe9dfd52` |
+| Reuse | Separate 1,024/8,192 token-reuse arena/native/cumulative allocation counters and peak RSS | Supported O2 profile on `fe9dfd52` passes exact zero deltas and equal 7,602,176-byte cumulative arena totals |
 | Inherited packages | Each row above: exact public/local/undefined/source/native/archive inventories, public-caller/hostile-link negatives, determinism | Pending |
 | Fixed setup cost | Per-inheritor baseline/candidate root bytes and artifact/build resources; success/dead/failed bind separately | Pending |
 | Supported acceptance | Exact candidate commit/tree, independent review, supported Ubuntu22/LLVM21 run and complete original suite union | Focused Ubuntu22/LLVM21 run passes; independent review and complete suite/inheritor union pending |
@@ -357,3 +360,35 @@ and reuse rows. It does not establish arbitrary host OOM behavior, total frame
 creation bounds, inherited package fixed costs, archive/manifest isolation for
 every inheritor, the complete repository suite union, or full E3 frame/error/
 guard composition. Those remain integration-owner gates.
+
+## Repinned `fe9dfd52` focused runtime verification
+
+The manifest `tests/e3_p1/final_runtime_candidate.tsv` and runner
+`scripts/test-e3-p1-final-runtime.sh` now bind the current `toolchain/eshkol.lock`
+pin (lock SHA-256 `8c168f5d560781245f6d4c73f695e72cbafa413b606d50bc7c36d2119acd9efe`):
+runtime commit `fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9`, tree
+`66c21f7ec19b1b4a42199fa30ed8e0e9727021bf`, runner SHA-256
+`55a552fbf25a2c26daf2f951ad4ff0a9259228ba41f88bed70083849444683b2`, runtime
+archive SHA-256 `32cd446a3aeaa2e78bbe49b0c04cda961b8e1eeb7bb0ea53ec5e55c11f0c183e`,
+and the current 73-slot P1 source/template/O0-smoke hashes
+(`internal/p1/lib/transformer/module.esk` `8629d7ee...`,
+`templates/p1/module_roots.esk.tmpl` `47049776...`,
+`tests/e3_p1/modes_smoke.esk` `217a508c...`). Hardcoded `/tmp` paths were
+removed in favor of `E3_P1_RUNTIME_CANDIDATE_DIR`/`ESHKOL_BUILD_DIR` and
+`E3_P1_RUNTIME_SOURCE_DIR`/`ESHKOL_SOURCE_DIR` with fail-closed validation
+against `eshkol-transformer-provenance.tsv`, `CMakeCache.txt`, and a live `nm`
+production symbol audit.
+
+Measured in a single clean end-to-end exit-0 run of
+`scripts/test-e3-p1-final-runtime.sh` on clean commit
+`7ae3c6fd886e6c5938ea3559c86ffd199bf155f5` (tree
+`1cd91e217dadf7e5390fff64faba6532e24b0fd3`) inside immutable Ubuntu 22.04 / LLVM
+21.1.8 image `eshkol-checked-promotion-llvm21:20260922`
+(`sha256:f31d1db76958339e6ebd2a2f667052cdb85aeb5229914ffb10ac4fcdc6db22e6`,
+`--network none --memory=7g`, read-only toolchain mount `/tc:ro`):
+
+- **Summary receipt**: `E3-P1 final-runtime PASS: O0=749 O2=1075 horizons=1024/8192 root_arena=7602176 constructor_failpoints=6 promotion_failpoints=6` (`summary.tsv` SHA-256 `0a71b8c632e6650e7b399d5b4c1546637c10efc1b38cba770da52853c44db8a3`, `source-hashes.sha256` `f17c7b2313dde7b1ccb0470103e1dd7827a3844a0dd1e26c8307ef2fce86dc01`, `runtime-hashes.sha256` `39c98a09d483531f71ad749eaec9b35db1e13e8adb703e5f2bac6fa84d2c2c72`; recorded in `tests/e3_p1/final_runtime_expected.txt`).
+- **Structural checks**: `python3 scripts/check-e3-p1-contract.py` (`E3-P1 STRUCTURE PASS: base=dd4f1d4b090fb7d4ace907733a0232575be99997 first71=accepted-exact total=73 public=unchanged`) and `scripts/generate-p1-roots.sh --check` PASS.
+- **O0 ordinary smoke**: `E3-P1-MODES-ORDINARY-PASS checks=749` (compile 79.02s, peak RSS 3,685,400 KiB; binary SHA-256 `1e6161e161d49dd321266a9967944515eda6b73ca00c8d53207498ac8c9959cc`).
+- **O2 main runtime (1,024 and 8,192 reuse horizons)**: `E3-P1-FINAL-RUNTIME-PASS checks=1075` with zero deltas (`arena_used_delta=0`, `arena_total_delta=0`, `arena_block_delta=0`, `native_live_delta=0`, `native_tombstone_delta=0`) and identical cumulative root arena total **`7602176` bytes** at both 1,024 (41,196 KiB, 0.14s) and 8,192 (42,380 KiB, 0.41s); compile 824.47s, peak RSS 4,140,840 KiB; binary SHA-256 `1859337c6a73e40c56c8b391e6130a69d1f8bd672a78a63194bd6edcf7a8b13a`. The +196,608-byte (+3 × 64 KiB block) shift from historical `7405568` reflects the 73-slot canonical P1 growth and active-record indexing on `main`.
+- **O2 setup-failure profile (compile 645.83s, peak RSS 3,982,832 KiB; binary SHA-256 `15f3628e9c961d638d6c50f09060b89d0d49312868852687c48f38b6a6660a64`)**: Because `ca21861e` expanded the E3 mode record vector from 9 slots (160 bytes) to 11 slots (192 bytes, +32 bytes for intrusive active-list `next`/`prev` links), total bind graph allocation is now 1,136 bytes (previously 1,104). All six exact constructor failpoints (`0,288,576,864,896,1088`, condition 1) and all six exact checked-promotion failpoints (`0,48,240,272,560,848`, condition 2) passed with `checks=63`, `used_delta == budget`, `total_delta=0`, and `block_delta=0`; prior boundary probes also confirmed `1135` fails on the 6th allocation and `1136` succeeds without triggering the guard.

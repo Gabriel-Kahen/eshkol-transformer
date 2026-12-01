@@ -90,13 +90,16 @@ reserve independently after its parent has consumed authority. The runtime must
 make the reserved frames available across sequential cleanup/rethrow paths;
 source order alone cannot prove that implementation property.
 
-The [toolchain lock](../toolchain/eshkol.lock) now names the reviewed runtime
-successor used here: commit `81298b4a9608fb92eb6f351a2eabd8392da7d9ef`, tree
-`7669312845a9d8d372006af52271045e69505813`, built as Release with Clang/LLVM
-21.1.8 and promotion testing disabled. The isolated dependency union carries the
-exact pin adoption and the handler-reserve dependency in every P1-containing
-aggregate manifest. Silently satisfying the symbol through another runtime or
-library is not acceptable evidence.
+The [toolchain lock](../toolchain/eshkol.lock) pins the current supported
+runtime: commit `fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9`, tree
+`66c21f7ec19b1b4a42199fa30ed8e0e9727021bf`, built as Release with Clang/LLVM
+21.1.8 and `ESHKOL_PROMOTION_TESTING:BOOL=OFF` (replacing the earlier reviewed
+`81298b4a9608fb92eb6f351a2eabd8392da7d9ef` candidate). `scripts/test-c2-handler-allocation.sh`
+verifies `toolchain/eshkol.lock`, `eshkol-transformer-provenance.tsv`,
+`CMakeCache.txt`, clean runtime source checkout, and a live `nm` production
+symbol audit on both `eshkol-run` and `libeshkol-runtime.a` before compiling
+and executing the allocation witness. Silently satisfying the symbol through
+another runtime or library is not acceptable evidence.
 
 ## Current checks and pending evidence
 
@@ -129,10 +132,10 @@ review. The focused gate expects exactly 290 checks.
 | Required evidence | Current record |
 |---|---|
 | Final transformer candidate commit/tree and review | `beb5821726d704604f8335dd85172b260d9a609f` / `24ca2dda199e5bd60efe8f54911de735cf44e61a`; independent `/root/c2_final_review` APPROVE with production aggregate `d37cc7df927ba8c5a8a7b3f731e035d2695148d70e64170257bf662496e135e2`, witness/test `c3879710159b0cd8bec404643d53d2613fecb09816202f454bf0f1a2b0f45f77`, and documentation `1a5410978cb61201ddd2fe96034843a3465641f86c05c2ea5d65e5a6d7e75096` |
-| Final runtime source commit/tree | `81298b4a9608fb92eb6f351a2eabd8392da7d9ef` / `7669312845a9d8d372006af52271045e69505813`; independently approved runtime review and PR #714 |
-| Runtime library/compiler provenance | `/tmp/eshkol-rethrow-final-81298b4a-20260923T200234Z`; runner `4a0e6303f7b85ed06fb753b52b62155235a3a77bca6c32aeb17241a28ed80be1`; archive `c32bb593ac1f365f3cbeaefd581704c4be029a4aa8877db29463d0e12356c168`; network-disabled supported image digest `f31d1db76958339e6ebd2a2f667052cdb85aeb5229914ffb10ac4fcdc6db22e6` |
-| Allocation-failure/recovery witness | PASS twice at exact 5/6/11 plus controlled diagnostic-10 exit 97 on the eleventh LOAD push; `/tmp/c2-handler-dual-final-evidence.7xpz53`, manifest `e76ac1556dd418e36f47d61d9dfb9e56fd1c21a827c1e0ba2eedf0a467140bcd`, repeated stdout `351a1cf1c2625dc7edc275950a8c91542ccd7c5bbddd1e2313acda19db634784`, empty stderr |
-| Final structural test rerun | PASS: 11 tests in 34.994s as part of the final-pin owner gate |
+| Final runtime source commit/tree (current `fe9dfd52` lock) | `fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9` / `66c21f7ec19b1b4a42199fa30ed8e0e9727021bf` (`toolchain/eshkol.lock` SHA-256 `8c168f5d560781245f6d4c73f695e72cbafa413b606d50bc7c36d2119acd9efe`); supersedes historical `81298b4a` / `76693128` |
+| Runtime library/compiler provenance (`fe9dfd52`) | Pinned Ubuntu 22.04 / LLVM 21.1.8 image `eshkol-checked-promotion-llvm21:20260922` (`sha256:f31d1db76958339e6ebd2a2f667052cdb85aeb5229914ffb10ac4fcdc6db22e6`, `--network none`); runner `55a552fbf25a2c26daf2f951ad4ff0a9259228ba41f88bed70083849444683b2`; archive `32cd446a3aeaa2e78bbe49b0c04cda961b8e1eeb7bb0ea53ec5e55c11f0c183e`; `CMAKE_BUILD_TYPE=Release`, `ESHKOL_PROMOTION_TESTING=OFF`, live `nm` symbol audit pass on both artifacts |
+| Allocation-failure/recovery witness (`fe9dfd52`) | PASS twice at exact 5/6/11 plus controlled reserve-10 diagnostic exit 97 on the eleventh simultaneous LOAD push (`push=20 active=10`; +1 sequential push vs historical `push=19` due to `6caae362` active-record staging guard in `shell-for-raw` `'state` publication, which pops before bind/rollback and leaves peak active depth unchanged at 10 / budget 11). Exact hashes: `run_stdout` = `run_repeat_stdout` = `351a1cf1c2625dc7edc275950a8c91542ccd7c5bbddd1e2313acda19db634784`, empty `compile`/`run`/`run_repeat` stderr (`e3b0c442...`), `diagnostic_stdout` `dc6818cfe537f8e41c0638bf790793406190b134bc7ecb4b7e064aa56f5ebaf7`, `diagnostic_stderr` `b3456648c8d47e386983373e5de6bdfc6e363b97eddb0c2ed4a599aa3832c87a`, `source_closure` `ef1e890bf217f1f39b2c582991a01f355a6ac1a28cb0e3911c88c25648882537` |
+| Final structural test rerun (`fe9dfd52`) | PASS: `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v tests.c2.test_handler_order` — 11 tests passed in 42.213s inside pinned Ubuntu 22.04 / LLVM 21.1.8 Docker (and 34.956s locally) |
 | `scripts/test-c2-training-state-owner.sh` | PASS on the final runtime: repeated AOT/runtime, ownership/failpoints/topology, deterministic fixtures, ASan/UBSan and source closure; log `8555fbf08120719e13211172c2f1bfe822ee473316d6b5b4a09667a4609de0c4` |
 | `scripts/test-c2-checkpoint-load.sh --load-only` | PASS on the final runtime: strict Clang/GCC/C++, deterministic AOT/runtime, exact 290-check reconstruction/rollback, parser/reader failpoints, sanitizers and source/symbol closure; log `372f86a1f5666cb8958f02b9bd2f58c746f6a8219154e754366367e46848496d` |
 | P1 release/idempotence and affected P1/C1 package gates | PENDING: exact commands/results/log hashes |
