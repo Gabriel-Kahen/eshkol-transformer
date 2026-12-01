@@ -128,18 +128,33 @@ two `-O1 -g -fsanitize=address,undefined` runs (`ASAN_OPTIONS=detect_leaks=1:hal
 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`):
 
 ```bash
-CC=clang-21 CXX=clang++-21 bash scripts/test-spec-live-model.sh
+CC=clang-21 CXX=clang++-21 make test-spec-live-model
 ```
 
-The pinned promotion runtime is `eshkol-checked-promotion-llvm21:20260922`
-(`CC=clang-21 CXX=clang++-21`, matching the `SPEC_PAGED_ROUND` gate). Host
-compatibility runs may use `CC=clang CXX=clang++ bash scripts/test-spec-live-model.sh`,
-but promotion admission requires replay in the pinned Clang 21 container.
+Pinned Ubuntu 22.04.5 LTS / Clang 21.1.8 replay inside
+`eshkol-checked-promotion-llvm21:20260922` (`sha256:f31d1db76958339e...`,
+matching the `SPEC_PAGED_ROUND` gate) passed both witnesses with byte-identical
+stdout across `-O2`, repeat `-O2`, and ASan/UBSan/LSan (`detect_leaks=1`):
+
+- Greedy witness: late rejection (`2/1/2`, 1 continuation), callback rollback
+  and retry, bonus and continuation (`1/1/2`, 1 continuation), and full
+  acceptance (`2/2/3`, 0 continuation).
+- Stochastic witness: matching and distinct full accept + bonus (`2/2/3`, 3
+  draws), all four EOS paths (bonus token `2/2/3` / 3 draws, early draft with
+  `NULL` recompute `2/1/1` / 1 draw, final draft with `NULL` recompute `2/2/2`
+  / 2 draws, and rejection correction `2/1/2` / 3 draws), mid-draft rejection +
+  correction (`2/1/2`, 3 draws, 1 continuation), first-token rejection +
+  correction (`2/0/1`, 2 draws, 2 continuations), `temperature = +0.0` greedy
+  limit (`2/1/2`, 3 draws, 1 continuation), both chained 2-round sequences
+  (full capacity `total_len=4, total_draws=3` and distinct `total_len=3,
+  total_draws=4`), and transactional parameter/nonfinite/pool/callback rollback
+  with clean retry.
 
 ## Scope and limitations
 
-Both witnesses use the in-process C round ABI over the bounded G3-C4 CPU-f32
-fixture (`CAPACITY = 4`, `VOCAB = 256`, `K in {1, 2}`) and copy K/V between
-PKV5 and A2 for private attention. Public generation dispatch, direct paged
-attention kernels, larger production sequence lengths, accelerator execution,
-and throughput remain outside this gate.
+Both witnesses remain an opt-in local gate using the in-process C round ABI
+over the bounded G3-C4 CPU-f32 fixture (`CAPACITY = 4`, `VOCAB = 256`,
+`K in {1, 2}`), copying K/V between PKV5 and A2 for private attention. Hosted
+CI admission, public generation dispatch, direct paged attention kernels,
+larger production sequence lengths, accelerator execution, and throughput
+remain outside this gate.

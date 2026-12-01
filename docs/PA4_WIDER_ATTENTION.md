@@ -420,12 +420,12 @@ host and shape mix.
 
 ## Wider-sequence MOD5 block and O2 AdamW qualification
 
-`scripts/test-pa4-wider-scaling-o2.sh` builds and runs
-`tests/pa4_wider/test_pa4_wider_scaling_o2.c` against the linked
-`libeshkol_transformer_pa4_wider.a` and `libeshkol_transformer_mod5.a` archives
-at `-O2` (with repeat execution) and direct sources under ASan/UBSan/LSan
-(`detect_leaks=1:halt_on_error=1`), requiring byte-identical stdout across all
-three runs.
+`make test-pa4-wider-scaling-o2` (`scripts/test-pa4-wider-scaling-o2.sh`)
+builds and runs `tests/pa4_wider/test_pa4_wider_scaling_o2.c` against the
+linked `libeshkol_transformer_pa4_wider.a` and `libeshkol_transformer_mod5.a`
+archives at `-O2` (with repeat execution) and direct sources under
+ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`), requiring byte-identical
+stdout across all three runs.
 
 Each configuration composes a multi-head causal transformer block using K1
 `MOD5` `kernel.rmsnorm` and `kernel.swiglu` tiled across verified MOD5 row
@@ -436,12 +436,14 @@ loss, `I2` gradient plans, and 6-step linear-schedule `O2` AdamW updates
 (`warmup=2`, `total=6`, `min_ratio=0.25`, `lr=0.015625`, `beta1=0.875`,
 `beta2=0.96875`, `eps=2^-20`, `weight_decay=0.015625`).
 
-### Qualification contract and measured results (host Clang 22.1.8)
+### Qualification contract and measured results (pinned Clang 21.1.8)
 
-The following measurements were collected on host x86-64 with Clang 22.1.8
-(compatibility-only host verification; pinned Clang 21.1.8 container replay in
-`eshkol-r0-debug:20260928` is pending while container runtime inodes are
-constrained). `native/pa4_wider_attention_provider.c` required no changes.
+The following measurements were verified on pinned Ubuntu 22.04.5 LTS / Clang
+21.1.8 inside `eshkol-checked-promotion-llvm21:20260922`
+(`sha256:f31d1db76958339e...`) across `-O2`, repeat `-O2`, and ASan/UBSan/LSan
+(`detect_leaks=1:halt_on_error=1`) with byte-identical stdout, matching earlier
+host Clang 22.1.8 compatibility runs to every reported digit.
+`native/pa4_wider_attention_provider.c` required no changes.
 
 - **Step-0 forward/backward contract**: Every element of attention `O`, block
   `logits`, `dQ/dK/dV`, all 10 block parameter gradients (`dW`), and f32 `loss`
@@ -485,5 +487,10 @@ constrained). `native/pa4_wider_attention_provider.c` required no changes.
 ### Reproduce wider-sequence O2 qualification
 
 ```bash
-CC=clang CXX=clang++ bash scripts/test-pa4-wider-scaling-o2.sh
+CC=clang-21 CXX=clang++-21 make test-pa4-wider-scaling-o2
 ```
+
+`make test-pa4-wider-scaling-o2` is an opt-in local gate for CPU-f32
+`MOD5` + `PA4-Wider` (`T <= 64`, `Dh <= 16`) + `I2` + `O2` AdamW qualification.
+Hosted CI admission, Eshkol AOT / TR3 trainer integration, `T > 64` scaling,
+default A2/PA4 dispatch, and throughput benchmarking remain separate.

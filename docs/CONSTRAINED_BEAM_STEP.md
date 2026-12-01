@@ -150,11 +150,12 @@ untouched. The gate compares optimized, repeat, and ASan/UBSan/LSan output.
 
 ## Live model + T2 bridge witness
 
-`tests/constrained_beam/test_constrained_beam_bridge_live.c` (invoked via
-`scripts/test-constrained-beam-bridge-live.sh`) extends the opt-in Eshkol AOT
-bridge surface (`native/constrained_beam_eshkol_bridge.{h,c}` +
-`native/beam_search_eshkol_bridge.{h,c}`) with a live CPU-f32 model and native
-T2 BPE vocabulary witness:
+`make test-constrained-beam-bridge-live`
+(`scripts/test-constrained-beam-bridge-live.sh`) runs
+`tests/constrained_beam/test_constrained_beam_bridge_live.c` to extend the
+opt-in Eshkol AOT bridge surface (`native/constrained_beam_eshkol_bridge.{h,c}`
++ `native/beam_search_eshkol_bridge.{h,c}`) with a live CPU-f32 model and
+native T2 BPE vocabulary witness:
 
 - **Native T2 vocabulary -> dual bridge indexes**: Trains a deterministic
   261-token byte-level BPE model (`et_t2_bpe_train`: 256 base bytes, two
@@ -199,17 +200,24 @@ T2 BPE vocabulary witness:
 Verification command:
 
 ```sh
-CC=clang CXX=clang++ bash scripts/test-constrained-beam-bridge-live.sh
+CC=clang-21 CXX=clang++-21 make test-constrained-beam-bridge-live
 ```
 
-The script compiles and compares `-O2` (with `--wrap` zero-alloc enforcement),
-repeat `-O2`, and `-O1 -g -fsanitize=address,undefined`
+Pinned Ubuntu 22.04.5 LTS / Clang 21.1.8 replay inside
+`eshkol-checked-promotion-llvm21:20260922` (`sha256:f31d1db76958339e...`)
+passed `-O2` (with `--wrap` zero-alloc enforcement), repeat `-O2`, and
+`-O1 -g -fsanitize=address,undefined`
 (`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`,
-`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`) outputs for exact byte
-parity. Host Clang 22.1.8 runs establish local compatibility only; admission
-parity requires replay inside the repository's pinned Ubuntu 22.04 / Clang
-21.1.8 container (`toolchain/eshkol.lock`).
+`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`) with exact byte-for-byte
+stdout parity across both `alpha = 0.0` (`fin=3`, `h0="ab"`, `h1="ade"`,
+`score=-4618375247822405600` / `-4614040748364880319`) and `alpha = 1.0`
+(`score=-4619349757749133285` / `-4615703865694192463`) and all rollback-safe
+negatives and clean retries (`LIVE_BRIDGE_NEGATIVES PASS`). On the same pinned
+image, `CC=clang-21 CXX=clang++-21 make test-beam-cd-live-cpu` also passed
+optimized, repeat, and ASan/UBSan/LSan stdout parity.
 
-Scope boundary: this witness validates opt-in native/AOT bridge composition
-over CPU-f32 `AC4`/`MOD5` forwards and native `T2` vocabularies; public CLI,
-`G3` end-to-end generation dispatch, and Makefile/CI admission remain separate.
+Scope boundary: `make test-constrained-beam-bridge-live` and
+`make test-beam-cd-live-cpu` are opt-in local Makefile gates validating native
+and AOT bridge composition over CPU-f32 `AC4`/`MOD5` forwards and native `T2`
+vocabularies; hosted CI admission, public CLI, and `G3` end-to-end generation
+dispatch remain separate.
