@@ -493,16 +493,20 @@ Negative coverage verifies:
   factor, and live counts bit-exact untouched prior to `zero_grad` and clean
   continuation retry.
 
-Host CachyOS Clang 22.1.8 compatibility-only measurements (pinned Ubuntu 22.04
-Clang 21 container replay pending host `/run/user/1000` inode cleanup):
+Pinned Ubuntu 22.04.5 LTS / Clang 21.1.8 measurements in
+`eshkol-checked-promotion-llvm21:20260922` (`--network none`,
+`CC=clang-21 CXX=clang++-21 bash scripts/test-mod5-v256-o2-continuation.sh`,
+opt-in `make test-mod5-v256-o2-continuation`, 8.02 seconds, passing archive/symbol
+audit and bit-exact normal and ASan/UBSan/LSan parity):
 
 | Variant | Unique parameters | Total words | Clipped steps | Doc-0 mean loss (step 0 -> 6) | Final doc-0 binary64 loss bits |
 |---|---:|---:|---:|---:|---|
 | Untied | 12 | 10,544 | 4 / 6 | `5.540828101 -> 5.359739106` | `0x4015705f72c099da` |
 | Tied | 11 | 6,448 | 3 / 6 | `5.570804470 -> 5.415196086` | `0x4015a92929acfaa6` |
 
-Explicit scope limits: this witness is an in-process native C11 component
-continuation proof (MOD5 -> I2 -> detached O2 reconstruction/reload). Full
-Eshkol AOT C2 file LOAD/SAVE continuation with K2 V=256 profile binding,
-cross-process D2/X1/RNG resume, and pinned Ubuntu 22.04 Clang 21 container
-qualification remain separate gates.
+Explicit scope limits: this opt-in witness is outside default `make test` and
+required hosted CI (hosted CI qualification remains pending). It is an
+in-process native C11 component continuation proof (MOD5 -> I2 -> detached O2
+reconstruction/reload); full Eshkol AOT C2 file LOAD/SAVE continuation with K2
+V=256 profile binding, cross-process D2/X1/RNG resume, and default trainer
+integration remain separate gates.

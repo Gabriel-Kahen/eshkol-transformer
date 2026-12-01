@@ -235,11 +235,18 @@ Normal (`-O2`), repeat (`-O2`), and ASan/UBSan/LSan (`detect_leaks=1`) runs
 produce byte-identical binary traces and stdout for both `f16` and `bf16`, with
 dropout-free evaluation loss decreasing from `0.0664536565` to `0.0605920864`
 (`f16`) and `0.0565234574` (`bf16`) over six accepted linear-schedule AdamW
-updates. The `scripts/test-ac4-mp4-o2-replay.sh` measured values above were
-recorded on host CachyOS Clang 22.1.8 (compatibility-only); pinned Ubuntu 22.04
-/ Clang 21.1.8 container replay is pending. Forward/backward compute, master
-weights, and O2 state remain serial CPU binary32; GPU execution,
-mixed-precision compute, and TR3 trainer/checkpoint wiring are out of scope.
+updates. Pinned Ubuntu 22.04.5 LTS / Clang 21.1.8 replay in
+`eshkol-checked-promotion-llvm21:20260922` (`--network none`,
+`CC=clang-21 CXX=clang++-21 bash scripts/test-ac4-mp4-o2-replay.sh`, opt-in
+`make test-ac4-mp4-o2-replay`) passed in 14.09 seconds and reproduced all
+measured values above (`1,648` replay central differences with
+`max_abs_err=6.96197789e-06`, 6 policies, workspace `15,232 -> 4,864 B`,
+narrow peaks `69,632` for `f16` and `3.3995006e+38` for `bf16`, and identical
+final evaluation losses and normal/repeat/ASan/UBSan/LSan traces). This opt-in
+gate is outside default `make test` and required hosted CI; hosted CI
+qualification remains pending. Forward/backward compute, master weights, and
+O2 state remain serial CPU binary32; GPU execution, mixed-precision compute,
+and default TR3 trainer/checkpoint wiring are out of scope.
 
 ## Measured results
 

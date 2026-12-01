@@ -243,14 +243,21 @@ Dh=4` with a tied V256 byte-vocabulary head, `block_size=2`, `pool_blocks=8`,
 
 ```bash
 bash scripts/test-paged-kv-mod5-gqa-prefix.sh
+# or opt-in Make target:
+make test-paged-kv-mod5-gqa-prefix
 ```
 
-Host Clang 22.1.8 compatibility-only verification passed `-O2`, repeat, and
-`ASan`/`UBSan`/`LSan` (`detect_leaks=1:halt_on_error=1`) with byte-identical
-stdout and binary trace parity. Pinned Ubuntu 22.04 / Clang 21 container replay
-remains pending (host `/run/user/1000` has exhausted inodes for rootless
-Docker). This witness is opt-in and does not establish production runtime
-routing or serving throughput.
+Pinned Ubuntu 22.04.5 LTS / Clang 21.1.8 validation in
+`eshkol-checked-promotion-llvm21:20260922` (`--network none`,
+`CC=clang-21 CXX=clang++-21 bash scripts/test-paged-kv-mod5-gqa-prefix.sh`)
+passed in 6.28 seconds across `-O2`, repeat, and `ASan`/`UBSan`/`LSan`
+(`detect_leaks=1:halt_on_error=1`) with byte-identical stdout and binary trace
+parity (`Hq=4 Hkv=2 Dh=4`, `seqs=3`, `tokens=8`, `prefix=5`, `hits=6`,
+`cow_copies=2`, `context_rejects=12`, `shape_rejects=2`, `token_misses=3`,
+`oom_rollbacks=3`, `dense_err=(1.49011612e-08, 2.98023224e-08, 4.76837158e-07)`,
+`f64_err=(0, 0)`, `leaked_blocks=0`). This opt-in gate is outside default
+`make test` and required hosted CI (hosted CI qualification remains pending)
+and does not establish production runtime routing or serving throughput.
 
 ## Historical experiment evidence
 

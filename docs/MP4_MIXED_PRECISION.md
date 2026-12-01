@@ -327,10 +327,20 @@ ASan/UBSan/LSan (`detect_leaks=1`) build:
   internal handles/builders on both live trained and fresh targets, followed by
   immediate clean retry.
 
-Limitations: current validation of `scripts/test-mp4-o2-scaler-resume.sh` ran
-on host CachyOS Clang 22.1.8 (compatibility-only); pinned Ubuntu 22.04 / Clang
-21.1.8 container replay is pending. Model compute, master weights, and O2
-optimizer state remain CPU F32 while MP4 handles narrow gradient storage and
-unscaling. Embedding the 44-byte `et_mp4_loss_scaler_v1` record inside a `C2`
-checkpoint file container and wiring mixed-precision scaler persistence into the
-`TR3` trainer remain separate follow-up work.
+Pinned Ubuntu 22.04.5 LTS / Clang 21.1.8 validation in
+`eshkol-checked-promotion-llvm21:20260922` (`--network none`,
+`CC=clang-21 CXX=clang++-21 bash scripts/test-mp4-o2-scaler-resume.sh`, also
+exposed as opt-in `make test-mp4-o2-scaler-resume`) passed in 9.79 seconds:
+both `f16` (400 FD checks, 6 AdamW updates + 1 overflow backoff at peak
+`70400`, final loss `0.000784271215`) and `bf16` (400 FD checks, 6 AdamW
+updates + 1 overflow backoff at peak `3.3995008e+38`, final loss
+`0.000783410084`) passed bit-exact pending-growth and post-backoff save/reload
+parity and fresh-process normal/repeat/ASan/UBSan/LSan trace parity.
+
+Limitations: this opt-in gate is outside default `make test` and required
+hosted CI; hosted CI qualification remains pending. Model compute, master
+weights, and O2 optimizer state remain CPU F32 while MP4 handles narrow
+gradient storage and unscaling. Embedding the 44-byte `et_mp4_loss_scaler_v1`
+record inside a `C2` checkpoint file container and wiring mixed-precision
+scaler persistence into the default `TR3` trainer remain separate follow-up
+work.

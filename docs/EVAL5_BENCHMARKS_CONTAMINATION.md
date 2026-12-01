@@ -532,9 +532,18 @@ export surface.
 bash scripts/test-eval5-live-audit-manifest.sh
 ```
 
-**Scope boundaries**: this gate qualifies standalone native composition over
-the fixed seeded G3-C4 development model and validated T1/D1 fixture corpora;
-installed E3 evaluation integration and general external benchmark harnesses
-remain separate. Verification runs on host CachyOS Clang 22.1.8 are
-compatibility-only evidence until replayed in the pinned Ubuntu 22.04 /
-Clang 21 container environment.
+Pinned Ubuntu 22.04.5 LTS / Clang 21.1.8 validation in
+`eshkol-checked-promotion-llvm21:20260922` (`--network none`,
+`CC=clang-21 CXX=clang++-21 bash scripts/test-eval5-live-audit-manifest.sh`,
+opt-in `make test-eval5-live-audit-manifest`) passed in 10.50 seconds:
+independent Python oracle verification passed across all 3 canonical manifests
+plus retry (`ckpt=6562b1bc408ee4ba24d6760de795bbd4c90db9565e8cb4083a3785dba5be00d0`,
+`manifest=b0ec26cd84ea8f9f37820eea15ad24b9e8cb72b1f000f774a6edb71b0926eef5`,
+`clean_lm_nll=83.643797084296`, `clean_mc_norm=2/3`, `clean_mc_raw=1/3`,
+`contam_docs=3/5`), with byte-identical normal/repeat/ASan/UBSan/LSan parity.
+
+**Scope boundaries**: this opt-in gate is outside default `make test` and
+required hosted CI (hosted CI qualification remains pending). It qualifies
+standalone native composition over the fixed seeded G3-C4 development model
+and validated T1/D1 fixture corpora; installed E3 evaluation integration and
+general external benchmark harnesses remain separate.

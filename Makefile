@@ -34,7 +34,7 @@ SHELL := /usr/bin/bash
 	test-g3s test-o2 test-tr3-o test-p1 test-p1-native test-python-isolation test-q0 \
 	test-reference-formats test-t1 test-t2 test-t2-trainer test-t2-native-corpus test-data4-pipeline \
 	test-beam-search test-constrained-decode test-paged-kv test-spec-decode \
-	test-paged-kv-model-attention \
+	test-paged-kv-model-attention test-paged-kv-mod5-gqa-prefix \
 	test-beam-cd-composition test-beam-cd-live-cpu test-constrained-beam test-spec-paged-witness test-spec-live-model \
 	test-data4-quality-t2-d1 \
 	build-spec-paged-round test-spec-paged-round \
@@ -457,6 +457,9 @@ test-paged-kv:
 
 test-paged-kv-model-attention:
 	/usr/bin/bash scripts/test-paged-kv-model-attention.sh
+
+test-paged-kv-mod5-gqa-prefix:
+	/usr/bin/bash scripts/test-paged-kv-mod5-gqa-prefix.sh
 
 test-spec-decode:
 	/usr/bin/bash scripts/test-spec-decode.sh
