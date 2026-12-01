@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 
-for command in ar awk cmp git grep nm python3 readlink rg sha256sum; do
+for command in ar awk cmp git grep nm python3 readlink rg sed sha256sum; do
   require_command "${command}"
 done
 

@@ -66,7 +66,7 @@ for command in ar awk cmp diff env find git grep nm python3 readlink rg sed \
   require_command "${command}"
 done
 
-verify_supported_host
+ESHKOL_ALLOW_UNSUPPORTED_HOST=0 verify_supported_host
 
 [[ -n "${runtime_source}" ]] || die "runtime source must be non-empty"
 [[ -n "${runtime_build}" ]] || die "runtime build must be non-empty"
