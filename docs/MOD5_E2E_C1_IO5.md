@@ -581,21 +581,51 @@ bash scripts/test-mod5-v256-c2.sh
 
 Execution status:
 
-- **Host-verified (CachyOS Clang 22.1.8 compatibility checks)**:
+- **Pinned Ubuntu 22.04 / LLVM 21.1.8 / Eshkol `fe9dfd52` AOT-verified**:
+  - Replay container: `eshkol-checked-promotion-llvm21:20260922`
+    (`f31d1db76958`) with `--network none --memory=6g`, Ubuntu 22.04 x86-64,
+    Clang/LLVM `21.1.8`, and Eshkol `fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9`
+    (`eshkol-run` SHA-256
+    `55a552fbf25a2c26daf2f951ad4ff0a9259228ba41f88bed70083849444683b2`).
+  - Clean verified source snapshot: commit
+    `9ce7f16967ee5b6e50cde332da3b62f27b41f7b7` (tree
+    `f41fdf20ae693dde92756eda1c7df3af7d2df8c3`), sealed evidence `SHA256SUMS`
+    digest `c10c7f4260ced7838efb17a4da0d3c36e0df2854da9e5c310569f5fbdf94591f`.
+  - Gate summary: `MOD5/V256-C2 PASS untied (36 tensors) + tied (34 tensors):
+    2 live + 24 fresh-process runs, 14 exact C2 + 14 exact loss + 14 exact
+    logit + 16 exact cursor comparisons, 14 no-output rejections` (exit 0, empty
+    stderr across native build, bridge test, Eshkol AOT compile, and all 26
+    live/fresh runs).
+  - Built binaries:
+    - AOT ELF (`mod5-v256-c2`, `73,833,688` bytes):
+      `bdb1fafda064e3adf9d2ee82c2943ac3be52fd5b76bedab73d01631d06655bdb`
+    - Native archive (`libmod5_v256_c2_witness.a`, `564,296` bytes):
+      `f709549c24e16e753251f53593f1293fb5c2389e8afcab9a92258d7a82e9b183`
+
+| Variant | Staged tensors | Payload / C2 bytes | Live checks | Split `2.c2` SHA-256 (exact across `split`/`loaded`/`receiver`/`uninterrupted`/`produce`/`resume`) | Final `6.c2` SHA-256 (exact across `source-6`/`receiver-6`/`uninterrupted`/`resume`) | Doc-0 mean loss (`update 1 -> post-update 6`, binary64 bits) | Final doc-0 logits SHA-256 |
+|---|---:|---:|---:|---|---|---|---|
+| Untied | 36 (12 params + 24 moments) | `126,528` / `133,000` | 262 | `a0a130504b1d5c73ff9ddd1182b867747d318fe4df80023fc76767b42cf3ac79` | `4b00ff83ac32573ab72c8e1b51581b46c7947c4d3f8cb5e9141376ef73b5934d` | `5.540828100567890 -> 5.364017283124280` (`0x401629ced772c99d -> 0x401574c0f258ca4c`) | `0179f639b38ecee0496071c55191c5ec34a524cc95487da6eff8d507a53c6b59` |
+| Tied | 34 (11 params + 22 moments) | `93,760` / `100,079` | 260 | `b5c97b4f2194ca113ad1c85e2f0ae385df49b4b4fe70c51947f4fa258a4e499a` | `11af8d319f510fded3128d139a148f34a608e5f5100970d06746a813fefd4dc7` | `5.570804470485649 -> 5.418391935022394` (`0x40164880f79495f9 -> 0x4015ac6eef77534b`) | `2146de9a05356b8e0481b5e6e60a03e74bdb19194ded7d2cdd421e2217e8b643` |
+
+  - Negative-case summary:
+    - In-process live rejections (both variants, zero model decode, zero owner
+      publication, clean staging release): forged K2 report (`invalid-argument`),
+      genuine default K2 report on V=256 and overlapping `[16]` checkpoints
+      (`unsupported`), ordinary public C2 LOAD on V=256 (`unsupported`),
+      tied/untied mismatch (`shape-mismatch`), non-MOD5 `[16]` roster
+      (`shape-mismatch`), transposed `[16,256]` geometry (`unsupported`),
+      released-owner SAVE (`invalid-state`), and no-overwrite existing-file SAVE
+      (`io`).
+    - Fresh-process resume rejections (14 total, 7 per variant, empty stderr,
+      single-line diagnostic, pre-existing `.sentinel` file preserved
+      byte-exact): `reject-corrupt` (`exit 2`, `corrupt-data` at checksum offset
+      `132968` untied / `100047` tied), `reject-wrong-tie` (`exit 2`,
+      `shape-mismatch`), `reject-transposed` (`exit 2`, `unsupported`),
+      `reject-overlap` (`exit 2`, `shape-mismatch`), `reject-x1` (`exit 1`, X1
+      identity), `reject-d2` (`exit 1`, D2 epoch-start cursor), and `reject-t1`
+      (`exit 1`, T1 tokenizer identity).
   - Standalone C11 bridge test `tests/mod5/test_mod5_v256_c2_witness_bridge.c`
-    compiled under strict `-std=c11 -O2 -Wall -Wextra -Werror -Wpedantic
-    -Wconversion -Wshadow -Wsign-conversion -ffp-contract=off
-    -fexcess-precision=standard -frounding-math -fno-fast-math` and repeated
-    under ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`) with byte-identical
-    output matching the O2 continuation witness's exact doc-0 binary64 loss bits
-    (`0x4015705f72c099da` untied, `0x4015a92929acfaa6` tied).
-  - Full opt-in native archive `libmod5_v256_c2_witness.a`, `bash -n`,
-    `make test-python-isolation`, `scripts/test-mod5-v256-o2-continuation.sh`,
-    `tests/mod5/test-mod5-v256-c2-transfer.sh`, and static S-expression /
-    symbol / arity / `--no-stdlib` / `--strict-types` / extern-vs-header
-    closure audit pass.
-- **Pending**: Pinned Ubuntu 22.04 / Clang 21.1.8 / Eshkol `fe9dfd52` AOT
-  compilation and execution of `scripts/test-mod5-v256-c2.sh` is pending host
-  `/run/user/1000` inode cleanup (0–1 free inodes blocked container launch at
-  authoring time). This gate is NOT claimed as AOT-qualified until that pinned
-  container replay completes cleanly.
+    also passed inside the pinned Clang `21.1.8` build (matching the native O2
+    continuation witness's per-slot-delta doc-0 binary64 loss bits
+    `0x4015705f72c099da` untied and `0x4015a92929acfaa6` tied) as well as under
+    host CachyOS Clang 22.1.8 ASan/UBSan/LSan.
