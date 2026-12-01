@@ -25,20 +25,36 @@ int64_t et_g3c4_terminal_close_test_a2_staged_v1(
   return -1;
 }
 
+static et_g3c4_output_internal *et_g3c4_terminal_close_find_output_any_borrow(
+    const void *candidate) {
+  et_g3c4_transport_header_internal *header;
+  for (header = et_g3c4_transport_registry;
+       header != NULL && (const void *)header != candidate;
+       header = header->registry_next) {}
+  if (header == NULL || !et_g3c4_transport_record_valid(header) ||
+      header->kind != ET_G3C4_OUTPUT_KIND)
+    return NULL;
+  return (et_g3c4_output_internal *)header;
+}
+
 int64_t et_g3c4_terminal_close_test_output_borrow_v1(
     void *output_candidate, int64_t begin) {
-  et_g3c4_output_internal *output = et_g3c4_admit_output(output_candidate, 0);
   et_i64_tensor_error error;
-  if (output == NULL || output->ids == NULL) return -1;
   if (begin == 1 && terminal_close_output_borrow == NULL) {
+    et_g3c4_output_internal *output = et_g3c4_admit_output(output_candidate, 0);
+    if (output == NULL || output->ids == NULL) return -1;
     if (et_i64_tensor_borrow_begin_v1(
             output->ids, &terminal_close_output_borrow, &error) != 0)
       return -1;
     terminal_close_borrowed_output = output;
     return 0;
   }
-  if (begin == 0 && terminal_close_output_borrow != NULL &&
-      terminal_close_borrowed_output == output) {
+  if (begin == 0 && terminal_close_output_borrow != NULL) {
+    et_g3c4_output_internal *output =
+        et_g3c4_terminal_close_find_output_any_borrow(output_candidate);
+    if (output == NULL || output->ids == NULL ||
+        terminal_close_borrowed_output != output)
+      return -1;
     if (et_i64_tensor_borrow_end_v1(
             &terminal_close_output_borrow, &error) != 0)
       return -1;
@@ -93,7 +109,8 @@ int64_t et_g3c4_terminal_close_test_cache_len_v1(void *context_candidate) {
 }
 
 int64_t et_g3c4_terminal_close_test_output_state_v1(void *output_candidate) {
-  et_g3c4_output_internal *output = et_g3c4_admit_output(output_candidate, 1);
+  et_g3c4_output_internal *output =
+      et_g3c4_terminal_close_find_output_any_borrow(output_candidate);
   if (output == NULL) return -1;
   if (output->transport.state == ET_G3C4_OUTPUT_TERMINAL &&
       output->parent_ctx == NULL)

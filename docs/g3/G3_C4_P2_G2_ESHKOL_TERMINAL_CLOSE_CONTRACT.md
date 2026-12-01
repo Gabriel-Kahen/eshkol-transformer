@@ -209,10 +209,13 @@ combined I1 + committed-A2 + staged-A2 + P2/G1 publication `checks=1829`,
 macro-off preprocessing (`check-g3c4-p2g2-terminal.py`,
 `check-g3c4-p2g2-terminal-ids-clone.py`), A2-read (`checks=657`/`690`) and
 I1 (`checks=209`/`310`) regressions, all 46 structural checkers, and 20
-compiled semantic mutants. Pinned `eshkol-checked-promotion-llvm21:20260922`
-(`clang-21`) execution remains pending a rerun once host `/run/user/1000`
-tmpfs inode exhaustion (`819364/819365`) is cleared. Eshkol composition of
-the private P2/G2 terminal close coordinator remains the next gate.
+compiled semantic mutants. Verified in pinned container
+`eshkol-checked-promotion-llvm21:20260922` (`f31d1db76958`, Ubuntu 22.04 x86-64,
+`/usr/bin/clang-21` 21.1.8, `--network none --memory=6g`):
+`G3C4_CALL_A2_STAGED_WITNESS=1 CC=/usr/bin/clang-21 CXX=/usr/bin/clang++-21 bash tests/g3c4/test-p2-g2-call-i1-lease.sh`
+PASS (`checks=1735` standalone, `checks=1829` combined I1 + committed-A2 +
+staged-A2 + P2/G1 publication, normal/repeat/ASan+UBSan+LSan, 16-way
+`_Static_assert` layout matrix, off/on symbol parity, isolated `#error`).
 
 ## Constructor retirement prerequisite
 
@@ -351,10 +354,18 @@ Verified on host Clang 22.1.8:
   49 structural checkers, `test_p2_g2_first_enrollment`,
   `test_p2_g2_terminal_idle_input`, `test_handler_order`, `bash -n`, and 20
   compiled semantic mutants PASS.
-- **Pending**: Pinned Eshkol `fe9dfd5` + Clang 21.1.8 AOT execution
-  (`scripts/test-g3c4-p2g2-terminal-close.sh` without `G3C4_TERMINAL_CLOSE_HOST_ONLY=1`)
-  remains pending host `/run/user/1000` tmpfs inode recovery and has NOT been
-  claimed as executed.
+- **Verified in pinned strict-AOT container** (`eshkol-checked-promotion-llvm21:20260922`,
+  `f31d1db76958`, Ubuntu 22.04 x86-64, LLVM/Clang 21.1.8, Eshkol `fe9dfd52`
+  `eshkol-run` sha256 `55a552fbf25a...`, `--network none --memory=6g`):
+  `bash scripts/test-g3c4-p2g2-terminal-close.sh` (full AOT mode, no
+  `HOST_ONLY`) PASS — `static: externs=5 mutants=10`, Q0 isolation (5/5),
+  native gate `checks=3199`, AOT feature-off `checks=6`, AOT terminal close
+  `checks=111` (normal, repeat, and ASan/UBSan/LSan with `ESHKOL_ARENA_POISON=1`,
+  plus all 6 intentional fail-stop exits `134` for `tail-unarmed`,
+  `tail-stale-head`, and `escaped-tamper` across normal and sanitize). Test-only
+  bridge `tests/g3c4/p2_g2_terminal_close_native.c` was updated to resolve
+  borrowed outputs via `et_g3c4_transport_registry` when inspecting state or
+  ending a held I1 borrow (zero drift in `src/eshkol_transformer/g3c4_model_owner.c`).
 
 ## Private detached Eshkol logical I1 clone and reader adapter
 
@@ -434,11 +445,14 @@ Verified on host Clang 22.1.8:
   (20 compiled semantic mutants),
   `make test-python-isolation`, `test_p2_g2_terminal_idle_input`,
   `test_p2_g2_first_enrollment`, `test_handler_order`, and `bash -n` PASS.
-- **Pending**: Pinned Eshkol `fe9dfd5` + Clang 21.1.8 AOT execution
-  (`scripts/test-g3c4-p2g2-terminal-i1-clone.sh` without `HOST_ONLY=1` /
-  `G3C4_TERMINAL_I1_CLONE_HOST_ONLY=1`) remains pending host `/run/user/1000`
-  tmpfs inode recovery and has NOT been claimed as executed. Public G2 facade
-  and dispatch widening remain separate later gates.
+- **Verified in pinned strict-AOT container** (`eshkol-checked-promotion-llvm21:20260922`,
+  `f31d1db76958`, Ubuntu 22.04 x86-64, LLVM/Clang 21.1.8, Eshkol `fe9dfd52`
+  `eshkol-run` sha256 `55a552fbf25a...`, `--network none --memory=6g`):
+  `bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh` (full AOT mode, no
+  `HOST_ONLY`) PASS — `static: externs=4 mutants=12`, Q0 isolation (5/5),
+  native `checks=2884` & `398` (exact 3-symbol diff, 0 extra lease symbols),
+  AOT feature-off `checks=5`, AOT detached I1 clone `checks=115` (normal,
+  repeat, and ASan/UBSan/LSan with `ESHKOL_ARENA_POISON=1`).
 
 ## Opt-in P2/G2 multi-token (1..2 + EOS) generation result facade
 
@@ -529,9 +543,12 @@ Verified on host Clang 22.1.8:
   (20 compiled semantic mutants), `make test-python-isolation`,
   `test_p2_g2_terminal_idle_input`, `test_p2_g2_first_enrollment`,
   `test_handler_order`, and `bash -n` PASS.
-- **Pending**: Pinned Eshkol `fe9dfd52` + Clang 21.1.8 AOT execution
-  (`scripts/test-g3c4-p2g2-facade.sh` without `HOST_ONLY=1` /
-  `G3C4_P2G2_FACADE_HOST_ONLY=1`) remains pending host `/run/user/1000` tmpfs
-  inode recovery (`IFree=1`, 100% used) and has NOT been claimed as executed.
-  Installed `transformer.generation` / CLI3 dispatch admission remains a
-  separate later package gate.
+- **Verified in pinned strict-AOT container** (`eshkol-checked-promotion-llvm21:20260922`,
+  `f31d1db76958`, Ubuntu 22.04 x86-64, LLVM/Clang 21.1.8, Eshkol `fe9dfd52`
+  `eshkol-run` sha256 `55a552fbf25a...`, `--network none --memory=6g`):
+  `bash scripts/test-g3c4-p2g2-facade.sh` (full AOT mode, no `HOST_ONLY`) PASS
+  — `static: externs=1 mutants=14`, Q0 isolation (5/5), native `checks=2037`
+  (zero extra native symbols in `g3c4_model_owner.c`), AOT feature-off
+  `checks=7`, AOT facade `checks=109` (normal, repeat, and ASan/UBSan/LSan with
+  `ESHKOL_ARENA_POISON=1`). Installed `transformer.generation` / CLI3 dispatch
+  admission remains a separate later package gate.
