@@ -147,3 +147,69 @@ A NaN in a forbidden column of the second live row and minimum-length
 suppression on the EOS-only row leave the full beam and prior generation output
 untouched. An exhausted budget with no EOS completion also leaves prior output
 untouched. The gate compares optimized, repeat, and ASan/UBSan/LSan output.
+
+## Live model + T2 bridge witness
+
+`tests/constrained_beam/test_constrained_beam_bridge_live.c` (invoked via
+`scripts/test-constrained-beam-bridge-live.sh`) extends the opt-in Eshkol AOT
+bridge surface (`native/constrained_beam_eshkol_bridge.{h,c}` +
+`native/beam_search_eshkol_bridge.{h,c}`) with a live CPU-f32 model and native
+T2 BPE vocabulary witness:
+
+- **Native T2 vocabulary -> dual bridge indexes**: Trains a deterministic
+  261-token byte-level BPE model (`et_t2_bpe_train`: 256 base bytes, two
+  multi-byte merges `"ab"` and `"de"`, plus `BOS`/`EOS`/`PAD`), packs all 261
+  token spellings, and builds two `et_cb_aot_index` handles over the literal
+  choice grammar `{"ab", "ac", "ade"}` — one via
+  `et_cb_aot_index_create_literal_choices` and one via an `ETCD1000` SHA-256
+  binary artifact round-trip (`et_cd_dfa_serialize` ->
+  `et_cb_aot_index_create_from_artifact`).
+- **Live 2-layer GQA AC4/MOD5 CPU-f32 forward -> zero-allocation bridge step**:
+  Drives a 2-layer grouped-query causal transformer (`[2, 3, 8]`, `Hq=4`,
+  `Hkv=2`, `Dh=2`) through `et_ac4_run_v1` at every decoding step to produce
+  dense CPU binary32 per-beam logits (stored via `et_cb_aot_store_f32`) where
+  forbidden byte `'x'` and premature `EOS` dominate raw logits. Every live
+  forward, `et_cb_aot_step`, and `et_beam_aot_*` inspection runs under a
+  linker-enforced zero-allocation trap
+  (`-DET_CB_WRAP_ALLOC -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free`).
+- **Multi-step branching & bit-exact binary64 parity**: Verifies multi-step
+  branching across first-step multi-byte merges (`"ab"`), split-byte tokens
+  (`'a'`, `'b'`/`'c'`), and second-step multi-byte merges (`"de"`) to `EOS`
+  under both `length_penalty = 0.0` and `1.0`. At every step and finalization,
+  the literal-choice bridge beam, the `ETCD1000`-artifact bridge beam, and a
+  manual `CD5` + `BEAM5` control beam match byte for byte
+  (`et_cb_aot_bytes_equal`), and every active log-probability, raw sum, and Wu
+  score matches an independent binary64 oracle bit for bit via
+  `et_cb_aot_f64_bits`. Decoded suffixes are verified lossless via
+  `et_t2_bpe_decode` and accepted by `et_cd_dfa_accepts_bytes`.
+- **Rollback-safe negatives & clean retry**: Verifies zero-allocation
+  fail-closed rejection and byte-for-byte state preservation across live
+  injected `NaN`/`+Inf`/`-Inf` on both forbidden and allowed columns
+  (`ET_BEAM_ERR_NONFINITE`), tampered payload/trailer and truncated `ETCD1000`
+  artifacts (`ET_CD_ERR_CHECKSUM` / `ET_CD_ERR_TRUNCATED`), `logits`/`index_handle`
+  (exact and +4 byte partial offset), `state`/`index_handle`, and `logits`/`state`
+  aliasing (`ET_BEAM_ERR_ALIASING`), mismatched geometry
+  (`ET_BEAM_ERR_INVALID_ARG`), post-completion stepping (`ET_BEAM_ERR_STATE`),
+  `min_new_tokens` EOS suppression (`ET_BEAM_ERR_NO_VALID_TOKENS`), and
+  exhausted budget (`max_new_tokens = 1`) publishing zero completions without
+  touching prior output. After aliasing, geometry, and non-finite rejections on
+  the live step, retrying with valid live logits on the preserved beam state
+  completes with bit-exact parity to the unperturbed run.
+
+Verification command:
+
+```sh
+CC=clang CXX=clang++ bash scripts/test-constrained-beam-bridge-live.sh
+```
+
+The script compiles and compares `-O2` (with `--wrap` zero-alloc enforcement),
+repeat `-O2`, and `-O1 -g -fsanitize=address,undefined`
+(`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`,
+`UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`) outputs for exact byte
+parity. Host Clang 22.1.8 runs establish local compatibility only; admission
+parity requires replay inside the repository's pinned Ubuntu 22.04 / Clang
+21.1.8 container (`toolchain/eshkol.lock`).
+
+Scope boundary: this witness validates opt-in native/AOT bridge composition
+over CPU-f32 `AC4`/`MOD5` forwards and native `T2` vocabularies; public CLI,
+`G3` end-to-end generation dispatch, and Makefile/CI admission remain separate.
