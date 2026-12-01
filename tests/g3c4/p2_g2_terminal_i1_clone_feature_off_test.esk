@@ -1,0 +1,44 @@
+(load "m3_package_root.esk")
+(load "g3c4_i2_construction_extension.esk")
+(load "g3c4_model_extension.esk")
+(load "g3c4_call_entry_extension.esk")
+(load "g3c4_t1_output_decode_extension.esk")
+(load "g3c4_output_envelope_extension.esk")
+(load "g3c4_p2g2_protected_scope_extension.esk")
+(load "g3c4_p2g2_t1_prefix_coordinator_extension.esk")
+(load "g3c4_p2g2_terminal_idle_input_extension.esk")
+(load "g3c4_p2g2_terminal_carriers_extension.esk")
+(load "g3c4_p2g2_terminal_carrier_retirement_extension.esk")
+(load "g3c4_p2g2_terminal_close_extension.esk")
+(load "g3c4_p2g2_terminal_i1_clone_extension.esk")
+
+(define checks 0)
+(define (check label condition)
+  (if condition (set! checks (+ checks 1))
+      (begin (display "G3-C4 P2/G2 detached I1 clone off FAIL: ")
+             (display label) (newline) (exit 1))))
+(define (rejects? category thunk)
+  (guard (caught (#t (and (transformer-error? caught)
+                          (eq? (transformer-error-category caught) category))))
+    (thunk) #f))
+
+(check "private P2/G2 gate remains off"
+       (not (vector-ref g3c4-p2g2-ownership-gate 0)))
+(check "terminal I1 clone rejects feature-off entry"
+       (rejects? 'invalid-argument
+         (lambda ()
+           (g3c4-p2g2-terminal-output-ids-clone-internal (vector 'fake)))))
+(check "terminal I1 clone read rejects feature-off entry"
+       (rejects? 'invalid-argument
+         (lambda ()
+           (g3c4-p2g2-terminal-ids-clone-read-internal (vector 'fake)))))
+(check "terminal I1 clone release rejects unregistered shell"
+       (rejects? 'invalid-argument
+         (lambda ()
+           (g3c4-p2g2-terminal-ids-clone-release-internal! (vector 'fake)))))
+(check "feature-off clone enrolls no anchors and leaves m3-call idle"
+       (and (null? (vector-ref g3c4-p2g2-terminal-ids-anchors 0))
+            (not (vector-ref m3-call-state 0))))
+(display "G3-C4 P2/G2 detached I1 clone off PASS: checks=")
+(display checks)
+(newline)

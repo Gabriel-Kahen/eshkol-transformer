@@ -106,6 +106,17 @@ def check_source():
     need(set(files) - {""} == {
         CONSTRUCTOR, EXTENSION, FIXTURE, Path(__file__).relative_to(ROOT).as_posix(),
         "native/g3c4_p2g2_terminal_carrier_retirement_source_closure.txt",
+        "native/g3c4_p2g2_terminal_close_extension.esk",
+        "native/g3c4_p2g2_terminal_close_source_closure.txt",
+        "scripts/check-g3c4-p2g2-terminal-close.py",
+        "tests/g3c4/p2_g2_terminal_close_test.esk",
+        "tests/g3c4/p2_g2_terminal_close_feature_off_test.esk",
+        "native/g3c4_p2g2_terminal_i1_clone_source_closure.txt",
+        "tests/g3c4/p2_g2_terminal_i1_clone_test.esk",
+        "tests/g3c4/p2_g2_terminal_i1_clone_feature_off_test.esk",
+        "native/g3c4_p2g2_facade_source_closure.txt",
+        "tests/g3c4/p2_g2_facade_test.esk",
+        "tests/g3c4/p2_g2_facade_feature_off_test.esk",
     }, "retirement escaped its private source, fixture or gate projection")
     print("P2/G2 carrier retirement source PASS")
 

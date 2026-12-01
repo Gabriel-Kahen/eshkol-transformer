@@ -1,0 +1,356 @@
+(load "m3_package_root.esk")
+(load "g3c4_i2_construction_extension.esk")
+(load "g3c4_model_extension.esk")
+(load "g3c4_call_entry_extension.esk")
+(load "g3c4_t1_output_decode_extension.esk")
+(load "g3c4_output_envelope_extension.esk")
+(load "g3c4_p2g2_ownership_extension.esk")
+(load "g3c4_p2g2_protected_scope_extension.esk")
+(load "g3c4_p2g2_t1_prefix_coordinator_extension.esk")
+(load "g3c4_p2g2_terminal_idle_input_extension.esk")
+(load "g3c4_p2g2_terminal_carriers_extension.esk")
+(load "g3c4_p2g2_terminal_carrier_retirement_extension.esk")
+(load "g3c4_p2g2_terminal_close_extension.esk")
+
+(extern i64 tc-i1-lease ptr ptr i64
+        :real et_g3c4_terminal_close_test_i1_lease_v1)
+(extern i64 tc-a2-read ptr ptr i64
+        :real et_g3c4_terminal_close_test_a2_read_v1)
+(extern i64 tc-a2-staged ptr ptr i64
+        :real et_g3c4_terminal_close_test_a2_staged_v1)
+(extern i64 tc-output-borrow ptr i64
+        :real et_g3c4_terminal_close_test_output_borrow_v1)
+(extern i64 tc-idle ptr
+        :real et_g3c4_terminal_close_test_idle_v1)
+(extern i64 tc-cache-len ptr
+        :real et_g3c4_terminal_close_test_cache_len_v1)
+(extern i64 tc-output-state ptr
+        :real et_g3c4_terminal_close_test_output_state_v1)
+(extern ptr tc-clone-create ptr
+        :real et_g3c4_terminal_close_test_clone_create_v1)
+(extern i64 tc-clone-verify-release ptr i64 i64 i64
+        :real et_g3c4_terminal_close_test_clone_verify_and_release_v1)
+(extern void tc-flush
+        :real et_g3c4_terminal_close_test_flush_v1)
+
+(define checks 0)
+(define (check label condition)
+  (if condition (set! checks (+ checks 1))
+      (begin (display "G3-C4 P2/G2 terminal close FAIL: ")
+             (display label) (newline) (exit 1))))
+(define (rejects? category thunk)
+  (guard (caught (#t (and (transformer-error? caught)
+                          (eq? (transformer-error-category caught) category))))
+    (thunk) #f))
+(define (config sampling seed eos)
+  (list ':profile 'diagnostic-c4 ':sampling sampling
+        ':temperature-bits 1065353216
+        ':top-k (if (eq? sampling 'greedy) 256 17)
+        ':top-p-bits (if (eq? sampling 'greedy) 1065353216 1056964608)
+        ':max-new-tokens 2 ':eos eos ':seed seed))
+
+(define tokenizer
+  (t1-private-register-core
+    (t1-tokenizer-core-create 'raw '() '() '())))
+(define model (g3c4-model-create-seeded-internal 1729))
+(define prompt-a
+  (g3c4-p2g2-owned-input-create
+    (t1-wave1-tokenizer-encode tokenizer (bytevector 0 255))))
+(define prompt-b
+  (g3c4-p2g2-owned-input-create
+    (t1-wave1-tokenizer-encode tokenizer (bytevector 7 11))))
+
+(define (run-failstop mode)
+  (let ((saved-barrier (make-bytevector 1 0))
+        (dummy (make-vector 25 #f)))
+    (vector-set! dummy 0 saved-barrier)
+    (if (string=? mode "tail-unarmed")
+        (begin
+          (display "P2/G2 terminal close intentional tail-unarmed fail-stop")
+          (newline)
+          (tc-flush)
+          (g3c4-p2g2-terminal-close-commit-tail! dummy))
+        (if (string=? mode "tail-stale-head")
+            (begin
+              (bytevector-u8-set! saved-barrier 0 1)
+              (vector-set! dummy 10 (vector '()))
+              (vector-set! dummy 12 (vector '()))
+              (vector-set! dummy 21 (cons 'wrong '()))
+              (vector-set! dummy 22 (cons 'wrong '()))
+              (display "P2/G2 terminal close intentional tail-stale-head fail-stop")
+              (newline)
+              (tc-flush)
+              (g3c4-p2g2-terminal-close-commit-tail! dummy))
+            (if (string=? mode "escaped-tamper")
+                (let ((gen (g3c4-generator-create-internal
+                             model tokenizer (config 'greedy 7 #f))))
+                  (display "P2/G2 terminal close intentional escaped-tamper fail-stop")
+                  (newline)
+                  (tc-flush)
+                  (g3c4-p2g2-terminal-close-probed-internal gen prompt-a
+                    (lambda (stage view)
+                      (if (eq? stage 'before-terminal-commit)
+                          (let ((bundle (vector-ref view 2)))
+                            (vector-set! bundle 0 (make-bytevector 1 0)))))))
+                (exit 2)))))
+  (exit 3))
+
+(define (verify-terminal-shell generator input expected-count)
+  (let* ((gen-entry (g3c4-generator-entry-call-ready generator 'fixture))
+         (native (vector-ref gen-entry 3))
+         (prev-protected (vector-ref g3c4-p2g2-protected-records 0))
+         (prev-p-anchors (vector-ref g3c4-p2g2-protected-anchors 0))
+         (shell (g3c4-p2g2-terminal-close-internal generator input))
+         (entry (g3c4-p2g2-terminal-output-entry-live shell 'fixture))
+         (anchor (g3c4-p2g2-terminal-anchor-for shell))
+         (out-native (vector-ref entry 3))
+         (selected-text (vector-ref entry 8))
+         (snap (g3c4-p2g2-terminal-output-snapshot-internal shell))
+         (id0 (vector-ref snap 0))
+         (id1 (vector-ref snap 1))
+         (count (vector-ref snap 2))
+         (cache-len (vector-ref snap 3))
+         (rng (vector-ref snap 4)))
+    (check "call and prefix stacks restored after terminal close"
+      (and (eq? (vector-ref g3c4-p2g2-protected-records 0) prev-protected)
+           (eq? (vector-ref g3c4-p2g2-protected-anchors 0) prev-p-anchors)
+           (not (vector-ref m3-call-state 0))
+           (= (tc-idle native) 1)))
+    (check "distinct terminal output kind and live surviving anchor"
+      (and (eq? (vector-ref entry 1) 'p2g2-terminal-output)
+           (eq? (vector-ref entry 2) 'live)
+           (eq? (vector-ref entry 4) #f)
+           (eq? (vector-ref entry 5) #f)
+           (eq? (vector-ref entry 6) #f)
+           (= (vector-ref entry 7) expected-count)
+           (= (vector-ref entry 9) (+ expected-count 2))
+           (eq? (vector-ref anchor 0) #f)
+           (eq? (vector-ref anchor 9) 'live)
+           (eq? (vector-ref anchor 11) #f)
+           (eq? (vector-ref anchor 12) anchor)
+           (= (g3c4-p2g2-terminal-shell-count shell) 1)
+           (= (tc-output-state out-native) 1)))
+    (check "snapshot matches selected text, count, cache, and Philox RNG"
+      (and (= count expected-count)
+           (= cache-len (+ expected-count 2))
+           (= (tc-cache-len native) cache-len)
+           (= (bytevector-length selected-text) count)
+           (= (bytevector-u8-ref selected-text 0) id0)
+           (if (= count 1)
+               (= id1 0)
+               (= (bytevector-u8-ref selected-text 1) id1))
+           (g3c4-rng-snapshot? rng)))
+    ;; Detached logical I1 clone survives source terminal release.
+    (let ((clone (tc-clone-create out-native)))
+      (check "detached native logical I1 clone created" (not (null? clone)))
+      ;; Held genuine I1 borrow blocks terminal release recoverably.
+      (check "open genuine I1 borrow on terminal output"
+             (= (tc-output-borrow out-native 1) 0))
+      (check "held I1 borrow rejects terminal release recoverably"
+             (rejects? 'invalid-state
+               (lambda () (g3c4-p2g2-terminal-output-release-internal! shell))))
+      (check "rejected terminal release leaves shell, anchor, and text intact"
+             (and (eq? (g3c4-p2g2-terminal-output-entry-live shell 'fixture)
+                       entry)
+                  (= (bytevector-u8-ref selected-text 0) id0)
+                  (= (tc-output-state out-native) 1)))
+      (check "end genuine I1 borrow on terminal output"
+             (= (tc-output-borrow out-native 0) 0))
+      (check "terminal output release succeeds after borrow ends"
+             (g3c4-p2g2-terminal-output-release-internal! shell))
+      (check "released terminal text scrubbed and entry/anchor tombstoned"
+             (and (eq? (vector-ref entry 1) 'p2g2-terminal-output)
+                  (eq? (vector-ref entry 2) 'dead)
+                  (eq? (vector-ref anchor 9) 'dead)
+                  (= (bytevector-u8-ref selected-text 0) 0)
+                  (if (= count 2) (= (bytevector-u8-ref selected-text 1) 0) #t)
+                  (= (tc-output-state out-native) 2)))
+      (check "repeated terminal release is idempotent"
+             (g3c4-p2g2-terminal-output-release-internal! shell))
+      (check "snapshot rejects released terminal output"
+             (rejects? 'invalid-state
+               (lambda () (g3c4-p2g2-terminal-output-snapshot-internal shell))))
+      (check "detached logical I1 clone remains valid after source release"
+             (= (tc-clone-verify-release clone count id0 id1) 0)))
+    (vector id0 id1)))
+
+(define (run-lease-and-rollback-tests)
+  (let* ((gen (g3c4-generator-create-internal
+                model tokenizer (config 'categorical 11 #f)))
+         (gen-entry (g3c4-generator-entry-call-ready gen 'fixture))
+         (native (vector-ref gen-entry 3))
+         (prev-registry (vector-ref g3c4-registry 0))
+         (prev-t-anchors (vector-ref g3c4-p2g2-terminal-anchors 0))
+         (earlier-bundle (g3c4-p2g2-terminal-carriers-create)))
+    (bytevector-u8-set! (vector-ref earlier-bundle 0) 0 77)
+    ;; 1. Committed-A2 read lease held after reserve blocks abort -> release ->
+    ;;    clean abort rollback preserves cache len 0 & earlier bundle.
+    (check "held committed-A2 read lease blocks abort then rolls back cleanly"
+      (rejects? 'unsupported
+        (lambda ()
+          (g3c4-p2g2-terminal-close-probed-internal gen prompt-a
+            (lambda (stage view)
+              (if (eq? stage 'after-reserve)
+                  (let* ((entry (vector-ref view 1))
+                         (out-native (vector-ref entry 3))
+                         (abort! (vector-ref view 4)))
+                    (check "begin committed-A2 read lease"
+                           (= (tc-a2-read native out-native 1) 0))
+                    (check "held A2 read lease rejects abort in-region"
+                           (rejects? 'invalid-argument (lambda () (abort!))))
+                    (check "end committed-A2 read lease"
+                           (= (tc-a2-read native out-native 0) 0))
+                    (check "abort succeeds after A2 read release" (abort!))
+                    (g3c4-fail 'unsupported 'fixture "controlled entry rollback"))))))))
+    (check "entry rollback restored registry, anchors, cache len 0, earlier bundle"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-anchors 0) prev-t-anchors)
+           (= (tc-idle native) 1)
+           (= (tc-cache-len native) 0)
+           (g3c4-p2g2-terminal-carriers-check earlier-bundle 'fixture)
+           (= (bytevector-u8-ref (vector-ref earlier-bundle 0) 0) 77)))
+    ;; 2. Held I1 + staged-A2 leases at after-first-decode block abort -> release
+    ;;    -> clean P2 rollback preserves cache len 2.
+    (check "held I1 + staged-A2 leases at first frame roll back to P2 cache 2"
+      (rejects? 'unsupported
+        (lambda ()
+          (g3c4-p2g2-terminal-close-probed-internal gen prompt-a
+            (lambda (stage view)
+              (if (eq? stage 'after-first-decode)
+                  (let* ((entry (vector-ref view 1))
+                         (out-native (vector-ref entry 3))
+                         (abort! (vector-ref view 4)))
+                    (check "begin I1 + staged-A2 leases"
+                           (and (= (tc-i1-lease native out-native 1) 0)
+                                (= (tc-a2-staged native out-native 1) 0)))
+                    (check "held staged-A2 + I1 leases reject abort in-region"
+                           (rejects? 'invalid-argument (lambda () (abort!))))
+                    (check "end staged-A2 lease"
+                           (= (tc-a2-staged native out-native 0) 0))
+                    (check "held I1 lease alone still rejects abort"
+                           (rejects? 'invalid-state (lambda () (abort!))))
+                    (check "end I1 lease"
+                           (= (tc-i1-lease native out-native 0) 0))
+                    (check "abort succeeds after both leases released" (abort!))
+                    (g3c4-fail 'unsupported 'fixture "controlled P2 rollback"))))))))
+    (check "P2 rollback restored registry, anchors, cache len 2"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-anchors 0) prev-t-anchors)
+           (= (tc-idle native) 1)
+           (= (tc-cache-len native) 2)))
+    ;; 3. Held I1 + staged-A2 leases post-prefix at before-terminal-commit block
+    ;;    abort -> release -> clean P3 rollback preserves cache len 3.
+    (check "held I1 + staged-A2 leases post-prefix roll back to P3 cache 3"
+      (rejects? 'unsupported
+        (lambda ()
+          (g3c4-p2g2-terminal-close-probed-internal gen prompt-a
+            (lambda (stage view)
+              (if (eq? stage 'before-terminal-commit)
+                  (let* ((entry (vector-ref view 1))
+                         (out-native (vector-ref entry 3))
+                         (abort! (vector-ref view 4)))
+                    (check "begin post-prefix I1 + staged-A2 leases"
+                           (and (= (tc-i1-lease native out-native 1) 0)
+                                (= (tc-a2-staged native out-native 1) 0)))
+                    (check "post-prefix held staged-A2 + I1 leases reject abort"
+                           (rejects? 'invalid-argument (lambda () (abort!))))
+                    (check "end post-prefix staged-A2 lease"
+                           (= (tc-a2-staged native out-native 0) 0))
+                    (check "post-prefix held I1 lease alone still rejects abort"
+                           (rejects? 'invalid-state (lambda () (abort!))))
+                    (check "end post-prefix I1 lease"
+                           (= (tc-i1-lease native out-native 0) 0))
+                    (check "post-prefix abort succeeds" (abort!))
+                    (g3c4-fail 'unsupported 'fixture "controlled P3 rollback"))))))))
+    (check "P3 rollback restored registry, anchors, cache len 3"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-anchors 0) prev-t-anchors)
+           (= (tc-idle native) 1)
+           (= (tc-cache-len native) 3)))
+    ;; 4. In-region carrier substitution is rejected recoverably; repairing it
+    ;;    before unwind allows clean abort rollback and subsequent clean retry.
+    (check "carrier substitution before terminal commit rejected in-region"
+      (rejects? 'unsupported
+        (lambda ()
+          (g3c4-p2g2-terminal-close-probed-internal gen prompt-a
+            (lambda (stage view)
+              (if (eq? stage 'before-terminal-commit)
+                  (let* ((bundle (vector-ref view 2))
+                         (abort! (vector-ref view 4))
+                         (verify! (vector-ref view 5))
+                         (orig (vector-ref bundle 0)))
+                    (vector-set! bundle 0 (make-bytevector 1 0))
+                    (check "substituted carrier fails verify-state in-region"
+                           (rejects? 'invalid-state (lambda () (verify!))))
+                    (check "substituted carrier fails abort in-region"
+                           (rejects? 'invalid-state (lambda () (abort!))))
+                    (vector-set! bundle 0 orig)
+                    (check "repaired carrier authenticates and aborts cleanly"
+                           (and (verify!) (abort!)))
+                    (g3c4-fail 'unsupported 'fixture
+                               "controlled post-tamper rollback"))))))))
+    (check "post-tamper rollback restored registry, anchors, and idle state"
+      (and (eq? (vector-ref g3c4-registry 0) prev-registry)
+           (eq? (vector-ref g3c4-p2g2-terminal-anchors 0) prev-t-anchors)
+           (= (tc-idle native) 1)
+           (= (tc-cache-len native) 3)))
+    (check "clean retry succeeds after rollbacks and tamper rejection"
+      (vector? (verify-terminal-shell gen prompt-a 2)))
+    (g3c4-p2g2-terminal-carriers-retire! earlier-bundle)
+    (g3c4-generator-close-internal! gen)))
+
+(define (run-all)
+  ;; Probe actual greedy/categorical tokens first, then test all three
+  ;; terminal outcomes (first-EOS, second-non-EOS, second-EOS) across both prompts.
+  (let* ((g-a (g3c4-generator-create-internal
+                model tokenizer (config 'greedy 7 #f)))
+         (ids-a (verify-terminal-shell g-a prompt-a 2))
+         (first-a (vector-ref ids-a 0))
+         (second-a (vector-ref ids-a 1))
+         ;; Consecutive second terminal close on the same generator.
+         (ids-a2 (verify-terminal-shell g-a prompt-b 2)))
+    (check "consecutive second call succeeded" (vector? ids-a2))
+    (g3c4-generator-close-internal! g-a)
+    ;; First-EOS (count=1, cache=3)
+    (let ((g-eos1 (g3c4-generator-create-internal
+                    model tokenizer (config 'greedy 7 first-a))))
+      (let ((ids-eos1 (verify-terminal-shell g-eos1 prompt-a 1)))
+        (check "first-EOS emitted exact first token and unused slot 0"
+               (and (= (vector-ref ids-eos1 0) first-a)
+                    (= (vector-ref ids-eos1 1) 0))))
+      (g3c4-generator-close-internal! g-eos1))
+    ;; Second-EOS (count=2, cache=4, emitted without extra draw)
+    (let ((eos2 (if (= second-a first-a)
+                    (bitwise-and (+ first-a 1) 255)
+                    second-a)))
+      (let ((g-eos2 (g3c4-generator-create-internal
+                      model tokenizer (config 'greedy 7 eos2))))
+        (check "second-EOS or two-token greedy close succeeded"
+               (vector? (verify-terminal-shell g-eos2 prompt-a 2)))
+        (g3c4-generator-close-internal! g-eos2))))
+  ;; Categorical two-token close on prompt-b
+  (let ((g-cat (g3c4-generator-create-internal
+                 model tokenizer (config 'categorical 19 #f))))
+    (check "categorical two-token close succeeded"
+           (vector? (verify-terminal-shell g-cat prompt-b 2)))
+    (g3c4-generator-close-internal! g-cat))
+  (run-lease-and-rollback-tests)
+  ;; Feature-off dynamic gate check (create budget-2 generator before toggling off)
+  (let ((g-off (g3c4-generator-create-internal
+                 model tokenizer (config 'greedy 7 #f))))
+    (vector-set! g3c4-p2g2-ownership-gate 0 #f)
+    (check "dynamic feature-off rejects terminal close"
+           (rejects? 'invalid-argument
+             (lambda () (g3c4-p2g2-terminal-close-internal g-off prompt-a))))
+    (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+    (g3c4-generator-close-internal! g-off))
+  (generation-tensor-release-internal! prompt-a)
+  (generation-tensor-release-internal! prompt-b)
+  (display "G3-C4 P2/G2 terminal close PASS: checks=")
+  (display checks)
+  (newline))
+
+(let ((args (cdr (command-line))))
+  (if (pair? args)
+      (run-failstop (car args))
+      (run-all)))

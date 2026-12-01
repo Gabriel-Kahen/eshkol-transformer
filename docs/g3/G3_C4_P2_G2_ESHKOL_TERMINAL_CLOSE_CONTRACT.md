@@ -129,6 +129,94 @@ compares feature-on/off external symbols. This prerequisite covers native I1
 ownership and the actual protected-abort native hook. Eshkol composition
 and production A2 release authority are separate gates.
 
+### Native call-bound A2 committed-read prerequisite
+
+The optional native aggregate records the cache at native construction.
+Only successful native P1/P2/P3 prefill or manual frame publication can
+replace that identity. Idle and active admission authenticate the installed
+cache before any provider operation. Call drain keeps that identity until
+successful close. Reservation binds the first sole pending output to the
+same call. Begin requires the original output and
+cache, a live budget-two call, and an idle token frame. It retains the
+actual typed A2 read borrow from the provider. Release authenticates the
+same context, pending owner and cache, and ends only the retained borrow.
+A failed begin leaves the slot reusable. A successful begin is one-use for
+that call. Drain clears the lease state before another call can start.
+
+The committed-read guard precedes prefill replacement, sampling, prefix
+and terminal publication, finish, pending output release, and abort. A
+genuine held borrow returns the provider's lease rejection before those
+paths change the active call or cache. A substituted owner or cache slot
+returns an identity error. Pending output release locates the first
+reservation's owner independently of the mutable tuple and parent edge.
+Unleased same-call replacement outputs can still be released and cannot
+begin a lease. The native gate covers pre-acquire cache substitution,
+committed lengths zero through three, real foreign and same-content
+controls, retagged release attempts, allocation cuts, preservation without
+publication, and exact release followed by abort retry. A combined run
+holds the original output I1 borrow and includes P2/G1 publication.
+
+Run the focused host gate with
+`G3C4_CALL_A2_READ_WITNESS=1 CC=clang bash tests/g3c4/test-p2-g2-call-i1-lease.sh EVIDENCE_DIRECTORY`.
+READY transaction views belong to a separate phase and type. This scope
+rejects READY and adds no Eshkol binding or external symbol. Call-bound
+staged-view release and Eshkol composition remain separate gates.
+
+### Native call-bound A2 staged-view prerequisite
+
+The optional `ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE` aggregate (requiring
+`ET_G3C4_P2_G2_FIRST_FRAME_PRIVATE`) adds an explicitly sized 40-byte
+`p2g2_a2_staged` suffix (`output`, `cache`, `transaction`, `view`, `used`)
+with `_Static_assert` layout verification across all 16 combinations of
+`PREFIX_COMMIT`, `MANUAL_FRAME_BEGIN`, `CALL_I1_LEASE`, and `CALL_A2_READ`,
+zero macro-off preprocessing drift, and zero new external symbols.
+
+The aggregate records the installed cache at native construction, updates it
+only on legitimate native prefill or manual frame publication, and clears it
+on context/generator close. Reservation binds the first sole P2/G2 pending
+output to the call; replacement outputs cannot inherit this authority.
+Budget-two `token_frame_begin_last` binds the exact staged A2 transaction
+pointer, and `token_frame_reset` clears it while failing closed if a staged
+view remains live. Context admission rejects substituted cache or budget-two
+transaction identities before any provider operation.
+
+Source-private `et_g3c4_p2g2_a2_staged_begin` and `et_g3c4_p2g2_a2_staged_end`
+admit only an active budget-two call in `ET_G3C4_TOKEN_FRAME_READY` (position
+2 first frame or position 3 second frame) with matching original pending
+output, cache, and staged transaction. Begin retains the actual typed
+`et_a2_kv_cache_transaction_view` from `et_a2_kv_cache_transaction_view_begin_v1`
+for layer 0. A failed begin (non-READY phase, wrong identity, outside active
+view, or A2 allocation cut) leaves `view == NULL` and `used == 0`, keeping
+the slot retryable. A successful begin is one-use for that call; call drain
+clears `output`, `transaction`, and `used` and aborts if `view != NULL`.
+
+The staged-view transition guard precedes prefill, sampling, staging, token
+forward, frame abort, first/second carrier bridges, prefix and terminal
+commit (including post-view recheck before the no-failure tail), prepare-end,
+finish, pending output release (with registry lookup independent of mutable
+tuple/parent fields), and call abort. While held, a genuine staged view
+returns A2's `ET_KERNEL_ERROR_INVALID_ARGUMENT` /
+`ET_KERNEL_CODE_PROVIDER_REJECTED` before mutation; tampered cache,
+transaction, output, or parent edges return `ET_G3C4_INVALID_STATE` /
+`ET_G3C4_CODE_IDENTITY`.
+
+Run the focused gate with
+`G3C4_CALL_A2_STAGED_WITNESS=1 CC=clang bash tests/g3c4/test-p2-g2-call-i1-lease.sh EVIDENCE_DIRECTORY`.
+Verified on host Clang 22.1.8 (normal, repeat, and ASan/UBSan/LSan with
+`detect_leaks=1:halt_on_error=1`): standalone staged-A2 `checks=1735`,
+combined I1 + committed-A2 + staged-A2 + P2/G1 publication `checks=1829`,
+16-way `_Static_assert` layout matrix, off/on symbol parity, isolated `#error`,
+macro-off preprocessing (`check-g3c4-p2g2-terminal.py`,
+`check-g3c4-p2g2-terminal-ids-clone.py`), A2-read (`checks=657`/`690`) and
+I1 (`checks=209`/`310`) regressions, all 46 structural checkers, and 20
+compiled semantic mutants. Verified in pinned container
+`eshkol-checked-promotion-llvm21:20260922` (`f31d1db76958`, Ubuntu 22.04 x86-64,
+`/usr/bin/clang-21` 21.1.8, `--network none --memory=6g`):
+`G3C4_CALL_A2_STAGED_WITNESS=1 CC=/usr/bin/clang-21 CXX=/usr/bin/clang++-21 bash tests/g3c4/test-p2-g2-call-i1-lease.sh`
+PASS (`checks=1735` standalone, `checks=1829` combined I1 + committed-A2 +
+staged-A2 + P2/G1 publication, normal/repeat/ASan+UBSan+LSan, 16-way
+`_Static_assert` layout matrix, off/on symbol parity, isolated `#error`).
+
 ## Constructor retirement prerequisite
 
 The source-private retirement scope preflights an exact current constructor
@@ -191,3 +279,276 @@ The new Eshkol terminal kind is distinct from legacy P2/G1 output/result kinds, 
 Only after the terminal region closes may a separate private `m3-call` allocate/validate an original snapshot destination, call the accepted 72-byte native snapshot, and authenticate ID0/ID1, logical count, cache length3/4 and four RNG words. Match IDs/count/cache with original retained text/branch facts; final RNG is first learned from this authenticated native snapshot and proved against independent Philox references in the gate. Do not claim comparison with an unavailable precommit RNG fact. If a private cached snapshot is retained, publish it only after all original-buffer/source/anchor reauthentication and result checks succeed; snapshot failure must not partially fill it. Snapshot errors leave the original destination/source usable. A later private adapter uses the accepted logical I1 clone/copy/release ABI and separate original allocation anchors to publish a genuine detached [1] or[2] owner; a bytevector alone is not a substitute. Do not cast the opaque clone to a public I1 handle. Additional public tensor/scalar accessors or public G2 facade require their own approved prerequisite contracts; scalar P2/G1 constructors still reject length2/cache4.
 
 Compile the actual same-aggregate Eshkol coordinator normal/repeat/ASan+UBSan+LSan with independent G3-S/Philox and full-prefix P3/T4 references. Cover both prompts, greedy/categorical, first EOS, second EOS/non-EOS, singleton/carry/final/exhausted draws, full selected-ID/T1 equality, exact G1 unused-slot exclusion, snapshots, detached I1 shape/parity, source release before clone read, repeated releases, and original model parameter/gradient/binding invariance. Compile feature-off and unchanged P2/G1/nonterminal predecessors. Exercise every allocation/decode/native preflight cut, original/equal-length/paired substitutions, owner/core/ledger drift, genuine held leases and repair/retry, P2/P3 full rollback, and fail-stop at post-native-success fault cuts. Source and emitted-code checks must show no allocation or recoverable callback crosses the successful native boundary. Seal exact source/compiler/runner/runtime/image and private/public symbol closures. Accepted native-only terminal/clone gates cannot stand in for this Eshkol proof.
+
+## Private Eshkol terminal close coordinator implementation
+
+`native/g3c4_p2g2_terminal_close_extension.esk` adds the source-private P2/G2
+same-call terminal close coordinator on top of the admitted idle owned-input,
+carrier-constructor, carrier-retirement, protected-scope, and native I1/A2
+lease prerequisites with zero modifications to `src/eshkol_transformer/g3c4_model_owner.c`
+or any public/installed facade:
+
+- **Single top-level coordinator** (`g3c4-p2g2-terminal-close-internal generator input`)
+  owns one `m3-call` region for both tokens, exposes no extensible post-commit
+  body, and returns only the original live terminal shell.
+- **Pre-boundary allocation & idle admission**: calls the idle owned-input
+  preflight verifier while idle, allocates all eight carriers via
+  `g3c4-p2g2-terminal-carriers-create`, preallocates the protected call/output
+  records, independent `terminal-anchor` (`g3c4-p2g2-terminal-anchors`) and
+  lexical shadow proof (`terminal-anchor-proofs`), list nodes, `committed-barrier`,
+  and 25-slot `tail-capture` before `g3c4-native-call-acquire`.
+- **EOS-capable first frame, conditional prefix + second frame, and rollback**:
+  routes first-token EOS directly to `et_g3c4_private_p2g2_terminal_commit_v1`
+  with `(first-raw, 9, NULL, 0)` (logical count 1, cache length 3) and non-EOS
+  through `et_g3c4_private_p2g2_prefix_commit_v1`, `'prefix-committed` phase
+  reauthentication, `et_g3c4_private_p2g2_second_frame_carrier_v1`, and
+  `(first-raw, 9, second-raw, 9)` (logical count 2, cache length 4; second EOS
+  emitted with no extra draw). Recoverable failures before native zero return
+  expire any unactivated retirement ticket and roll back via
+  `g3c4-p2g2-protected-abort!`, preserving P2/P3 cache and RNG state, scrubbing
+  and retiring carriers, and restoring exact pre-attempt roots without affecting
+  earlier owners.
+- **Irreversible zero-return boundary**: sets `committed-barrier` (`0 -> 1`) as
+  the first write on native zero return and invokes
+  `g3c4-p2g2-terminal-close-commit-tail!`, which transitions `committed-barrier`
+  (`1 -> 2`), invokes the direct carrier retirement leaf, transitions
+  the already-enrolled output entry in place to distinct kind
+  `'p2g2-terminal-output` / `'live`, transitions the surviving terminal anchor
+  in place to `'live` with its active-call edge cleared, tombstones the call,
+  and restores protected call/anchor stack successors with zero allocations,
+  callbacks, decodes, searches, or native calls. Impossible post-barrier faults
+  fail-stop via `_Exit(134)`.
+- **Surviving release and separate-region snapshot**:
+  `g3c4-p2g2-terminal-output-release-internal!` authenticates the live entry,
+  surviving anchor, and lexical proof, rejects held genuine I1 borrows
+  recoverably before mutation, scrubs only the selected terminal text on native
+  release success, and is idempotent on dead `'p2g2-terminal-output` entries.
+  `g3c4-p2g2-terminal-output-snapshot-internal` runs in its own separate
+  `m3-call`, calls `et_g3c4_private_p2g2_terminal_snapshot_v1` into an original
+  64-byte buffer (72-byte extent), matches IDs/count/cache against the
+  surviving anchor, learns final Philox RNG words solely from the native
+  snapshot, and scrubs temporary bytes on both success and failure.
+
+### Verification commands and status
+
+- Host-runnable native + static gate:
+  `G3C4_TERMINAL_CLOSE_HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-close.sh EVIDENCE_DIRECTORY`
+- Native C11 combined lease + terminal close gate:
+  `G3C4_TERMINAL_CLOSE_WITNESS=1 CC=clang bash tests/g3c4/test-p2-g2-call-i1-lease.sh EVIDENCE_DIRECTORY`
+- Full pinned strict-AOT gate (Ubuntu 22.04 x86-64, Eshkol `fe9dfd5`, Clang 21.1.8):
+  `bash scripts/test-g3c4-p2g2-terminal-close.sh EVIDENCE_DIRECTORY`
+
+Verified on host Clang 22.1.8:
+- `scripts/check-g3c4-p2g2-terminal-close.py --cc clang`: S-expression,
+  lexical-scope, extern ABI (`externs=5`), arity, commit-tail whitelist,
+  10-mutant contract checks, private confinement, and macro-off preprocessing
+  (`check-g3c4-p2g2-terminal.py`, `check-g3c4-p2g2-terminal-ids-clone.py`) PASS.
+- `G3C4_TERMINAL_CLOSE_WITNESS=1` (`tests/g3c4/test_p2_g2_terminal_close_native.c`):
+  normal, repeat, and ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`)
+  `checks=3199`, off/on symbol parity (0 extra symbols with all three lease
+  macros combined), and isolated `#error` PASS.
+- Native bridge `tests/g3c4/p2_g2_terminal_close_native.c` C11 `-Wall -Wextra -Werror -Wpedantic`
+  compilation PASS.
+- Predecessor native lease gates (`I1` `209`/`310`, `A2_READ` `657`/`690`,
+  `A2_STAGED` `1735`/`1829` + 16-way layout matrix), `make test-python-isolation`,
+  49 structural checkers, `test_p2_g2_first_enrollment`,
+  `test_p2_g2_terminal_idle_input`, `test_handler_order`, `bash -n`, and 20
+  compiled semantic mutants PASS.
+- **Verified in pinned strict-AOT container** (`eshkol-checked-promotion-llvm21:20260922`,
+  `f31d1db76958`, Ubuntu 22.04 x86-64, LLVM/Clang 21.1.8, Eshkol `fe9dfd52`
+  `eshkol-run` sha256 `55a552fbf25a...`, `--network none --memory=6g`):
+  `bash scripts/test-g3c4-p2g2-terminal-close.sh` (full AOT mode, no
+  `HOST_ONLY`) PASS — `static: externs=5 mutants=10`, Q0 isolation (5/5),
+  native gate `checks=3199`, AOT feature-off `checks=6`, AOT terminal close
+  `checks=111` (normal, repeat, and ASan/UBSan/LSan with `ESHKOL_ARENA_POISON=1`,
+  plus all 6 intentional fail-stop exits `134` for `tail-unarmed`,
+  `tail-stale-head`, and `escaped-tamper` across normal and sanitize). Test-only
+  bridge `tests/g3c4/p2_g2_terminal_close_native.c` was updated to resolve
+  borrowed outputs via `et_g3c4_transport_registry` when inspecting state or
+  ending a held I1 borrow (zero drift in `src/eshkol_transformer/g3c4_model_owner.c`).
+
+## Private detached Eshkol logical I1 clone and reader adapter
+
+`native/g3c4_p2g2_terminal_i1_clone_extension.esk` adds the source-private
+detached logical I1 clone and reader adapter over surviving
+`'p2g2-terminal-output` shells, loaded after
+`native/g3c4_p2g2_terminal_close_extension.esk`, with zero modifications to
+`src/eshkol_transformer/g3c4_model_owner.c`,
+`src/eshkol_transformer/g3c4_context_internal.h`, or any public/installed
+facade:
+
+- **Distinct detached owner and lexical proof**: enrolls a distinct private
+  `'p2g2-terminal-ids` registry entry (`shell`, native kind-9 clone pointer,
+  exact logical count `1` or `2`, no parent/generator/model/tokenizer edges),
+  an observable anchor in `g3c4-p2g2-terminal-ids-anchors`, and an unforgeable
+  lexical shadow proof in `clone-proofs`. Rejects equal-length/paired
+  substitutions, wrong-kind shells (`'p2g2-terminal-output`, `'input`, `'ids`),
+  foreign shells, and forged `'dead` flips.
+- **Sibling snapshot + original readback allocation anchor**:
+  `g3c4-p2g2-terminal-output-ids-clone-internal` authenticates the live
+  `'p2g2-terminal-output` via `g3c4-p2g2-terminal-output-snapshot-internal` in
+  a sibling scope before entering its own `m3-call`, preallocates the pending
+  clone record/anchor/proof/ledger and an original 8-byte (16-byte extent) or
+  16-byte (24-byte extent) readback bytevector bound to an immutable lexical
+  verifier (`allocate-readback-carrier`), calls
+  `et_g3c4_private_p2g2_terminal_ids_clone_v1`, reauthenticates the original
+  bytevector identity and allocated extent before and after
+  `et_g3c4_private_p2g2_terminal_ids_clone_copy_v1`, checks logical ID parity
+  against both the 72-byte native snapshot and surviving T1 raw text (strictly
+  excluding the unused second slot for first-EOS count 1), scrubs temporary
+  bytes on both success and failure, and publishes `(list shell)`. Any
+  prepublication failure releases the exact created native clone (fail-stopping
+  with `_Exit(134)` on impossible release failure), tombstones pending records,
+  and restores exact pre-attempt registry/anchor/proof heads.
+- **Independent detached read and idempotent release**:
+  `g3c4-p2g2-terminal-ids-clone-read-internal` authenticates the live
+  `'p2g2-terminal-ids` owner, copies exact logical IDs through a fresh
+  lexically anchored 16/24-byte readback bytevector, scrubs temporary bytes,
+  and returns `#(count (count) #(id0 ...))` (`[1]` for count 1, `[2]` for
+  count 2) even after `g3c4-p2g2-terminal-output-release-internal!` has
+  released the source terminal output.
+  `g3c4-p2g2-terminal-ids-clone-release-internal!` rejects held genuine native
+  I1 borrows recoverably before any Eshkol mutation, tombstones the entry,
+  anchor, and lexical proof on native release success, and is idempotent on
+  genuinely dead `'p2g2-terminal-ids` entries. Detached clones do not hold a
+  borrow on the source terminal output and never block source release; the
+  opaque kind-9 handle is never cast to a public I1 tensor handle.
+
+### Detached I1 clone verification commands and status
+
+- Host-runnable native + static gate:
+  `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh EVIDENCE_DIRECTORY`
+  (also accepts `G3C4_TERMINAL_I1_CLONE_HOST_ONLY=1`).
+- Full pinned strict-AOT gate (Ubuntu 22.04 x86-64, Eshkol `fe9dfd5`, Clang 21.1.8):
+  `bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh EVIDENCE_DIRECTORY`
+
+Verified on host Clang 22.1.8:
+- `scripts/check-g3c4-p2g2-terminal-i1-clone.py --cc clang`: source closure
+  (208 files), S-expression AST, extern ABI (`externs=4`), call arities,
+  sibling `m3-call` ordering, 12-mutant contract checks, private confinement,
+  and macro-off preprocessing (`check-g3c4-p2g2-terminal.py`,
+  `check-g3c4-p2g2-terminal-ids-clone.py`) PASS.
+- Native C11 combined lease + detached I1 clone adapter gate
+  (`tests/g3c4/test_p2_g2_terminal_i1_clone_native.c`): normal `-O2`, repeat,
+  and ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`) `checks=2884` PASS.
+- Native C11 logical I1 clone predecessor gate
+  (`tests/g3c4/test_p2_g2_terminal_ids_clone.c`): normal `-O2`, repeat, and
+  ASan/UBSan/LSan `checks=398` PASS.
+- Exact 3-symbol diff for `ET_G3C4_P2_G2_TERMINAL_IDS_CLONE_PRIVATE` over
+  terminal-only (`0` extra symbols with all three call-lease macros combined),
+  isolated `#error`, and C11 `-Wall -Wextra -Werror -Wpedantic` compilation of
+  `tests/g3c4/p2_g2_terminal_i1_clone_native.c` PASS.
+- Regressions: `G3C4_TERMINAL_CLOSE_HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-close.sh`
+  (`checks=3199`), 50 standalone `scripts/check-g3c4-*.py` structural and
+  macro-off checkers,
+  `tests/g3c4/test_mutations.py --cc clang --k1 native/kernel_abi.c`
+  (20 compiled semantic mutants),
+  `make test-python-isolation`, `test_p2_g2_terminal_idle_input`,
+  `test_p2_g2_first_enrollment`, `test_handler_order`, and `bash -n` PASS.
+- **Verified in pinned strict-AOT container** (`eshkol-checked-promotion-llvm21:20260922`,
+  `f31d1db76958`, Ubuntu 22.04 x86-64, LLVM/Clang 21.1.8, Eshkol `fe9dfd52`
+  `eshkol-run` sha256 `55a552fbf25a...`, `--network none --memory=6g`):
+  `bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh` (full AOT mode, no
+  `HOST_ONLY`) PASS — `static: externs=4 mutants=12`, Q0 isolation (5/5),
+  native `checks=2884` & `398` (exact 3-symbol diff, 0 extra lease symbols),
+  AOT feature-off `checks=5`, AOT detached I1 clone `checks=115` (normal,
+  repeat, and ASan/UBSan/LSan with `ESHKOL_ARENA_POISON=1`).
+
+## Opt-in P2/G2 multi-token (1..2 + EOS) generation result facade
+
+`native/g3c4_p2g2_facade_extension.esk` adds the opt-in, feature-guarded P2/G2
+multi-token (`1..2` token + EOS) generation result facade on top of
+`native/g3c4_p2g2_terminal_i1_clone_extension.esk`, with zero modifications to
+`src/eshkol_transformer/g3c4_model_owner.c`,
+`src/eshkol_transformer/g3c4_context_internal.h`, or any installed G1/CLI3
+generation facade (`cli3_generate_*`, `g3g_*`,
+`g3c4_public_generation_dispatch_extension.esk`,
+`g3c4_public_output_adapter_extension.esk`):
+
+- **Opt-in profile and zero G1/CLI3 drift**: gated by
+  `(and (vector-ref g3c4-p2g2-ownership-gate 0) (g3c4-call-tuple? 2 2))`,
+  admits only `:profile 'diagnostic-c4-p2g2` with exact `:max-new-tokens 2`,
+  `:eos` in `#f | 0..255`, greedy/categorical policy, and `:seed` or live
+  registered `:rng`. Rejects feature-off generation/accessor calls with
+  `invalid-argument` while preserving explicit release of already-published
+  owners. Every raised error crosses `g3c4-p2g2-facade-boundary` with exact E1
+  category, facade operation symbol, bounded details, and `cause #f`.
+- **Single-call sibling composition with strict terminal output release**:
+  `g3c4-p2g2-facade-generate!` preflights idle generator/input kinds, exact
+  budget-2 policy, eval model, raw V256 tokenizer, and native idle preflight
+  before mutating cache or RNG, then composes in strictly non-nested sibling
+  `m3-call` scopes:
+  1. `g3c4-p2g2-terminal-close-internal`,
+  2. `g3c4-p2g2-terminal-output-snapshot-internal` (authenticating branch vs
+     policy EOS -> `'eos` or `'max-new-tokens`),
+  3. `g3c4-p2g2-terminal-output-ids-clone-internal` +
+     `g3c4-p2g2-terminal-ids-clone-read-internal`,
+  4. canonical T1 raw-byte decode (`t1-private-tokenizer-decode-staging`),
+     checked byte-for-byte against surviving terminal bytes,
+  5. strict `g3c4-p2g2-terminal-output-release-internal!` **before** publishing
+     the detached `'p2g2-facade-result` owner (paired with lexical shadow proof
+     `facade-proofs` and observable `g3c4-p2g2-facade-results`).
+  Any pre-publication failure scrubs temporary buffers, releases any owned
+  detached clone and private terminal output (fail-stopping with `_Exit(134)` on
+  impossible cleanup failure), and leaves zero live `'p2g2-terminal-output`
+  shells.
+- **Detached G2/EOS result surface and lifecycle**:
+  - `g3c4-p2g2-facade-generator-create` / `g3c4-p2g2-facade-generator-close!`
+  - `g3c4-p2g2-facade-input-create` / `g3c4-p2g2-facade-tensor-release!`
+  - `g3c4-p2g2-facade-generate!` (1-token first-EOS: count `1`, `'eos`, cache
+    `3`; 2-token second-EOS: count `2`, `'eos`, cache `4`; 2-token non-EOS:
+    count `2`, `'max-new-tokens`, cache `4`)
+  - `g3c4-p2g2-facade-result-token-count` (`1` or `2`),
+    `g3c4-p2g2-facade-result-stop-reason` (`'eos` or `'max-new-tokens`),
+    `g3c4-p2g2-facade-result-ids-handle` (`(list clone-shell)`),
+    `g3c4-p2g2-facade-result-ids` (`#(count (1 count) #(id0 ...))` live readback
+    from the detached I1 clone with batched `[1, count]` shape),
+    `g3c4-p2g2-facade-result-text` (`(list fresh-bytevector)` matching canonical
+    T1 decode),
+    `g3c4-p2g2-facade-result-cache-length` (`3` or `4`),
+    `g3c4-p2g2-facade-result-rng` (fresh detached 5-slot Philox snapshot), and
+    `g3c4-p2g2-facade-result-release!` (releases detached I1 clone first so held
+    genuine I1 borrows reject recoverably before Eshkol mutation, scrubs text,
+    tombstones entry/record/proof, and is idempotent on genuinely dead results
+    while rejecting forged `'dead` flips).
+
+### P2/G2 facade verification commands and status
+
+- Host-runnable native + static gate:
+  `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-facade.sh EVIDENCE_DIRECTORY`
+  (also accepts `G3C4_P2G2_FACADE_HOST_ONLY=1`).
+- Full pinned strict-AOT gate (Ubuntu 22.04 x86-64, Eshkol `fe9dfd52`, Clang 21.1.8):
+  `bash scripts/test-g3c4-p2g2-facade.sh EVIDENCE_DIRECTORY`
+
+Verified on host Clang 22.1.8:
+- `scripts/check-g3c4-p2g2-facade.py --cc clang`: source closure (216 files),
+  S-expression AST, extern ABI (`externs=1`, `_Exit` only), call arities,
+  zero nested `m3-call`, strict preflight/close/snapshot/clone/read/decode/
+  terminal-release/publish ordering, 14-mutant contract checks, opt-in
+  confinement, and macro-off preprocessing (`check-g3c4-p2g2-terminal.py`,
+  `check-g3c4-p2g2-terminal-ids-clone.py`) PASS.
+- Native C11 combined lease + facade composition gate
+  (`tests/g3c4/test_p2_g2_facade_native.c`): normal `-O2`, repeat, and
+  ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`) `checks=2037`, zero extra
+  native symbols in `g3c4_model_owner.c`, and C11 `-Wall -Wextra -Werror -Wpedantic`
+  compilation of `tests/g3c4/p2_g2_facade_native.c` PASS.
+- Deep `.esk` static audit across `native/g3c4_p2g2_facade_extension.esk`,
+  `tests/g3c4/p2_g2_facade_test.esk`, and
+  `tests/g3c4/p2_g2_facade_feature_off_test.esk`: 34 loaded files, 934 defined
+  symbols, 11 checked externs, 0 unknown heads, 0 invalid E1 categories PASS.
+- Regressions: `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-i1-clone.sh`
+  (`checks=2884`/`398`), `G3C4_TERMINAL_CLOSE_HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-terminal-close.sh`
+  (`checks=3199`), 51 standalone `scripts/check-g3c4-*.py` structural/macro-off
+  checkers, `tests/g3c4/test_mutations.py --cc clang --k1 native/kernel_abi.c`
+  (20 compiled semantic mutants), `make test-python-isolation`,
+  `test_p2_g2_terminal_idle_input`, `test_p2_g2_first_enrollment`,
+  `test_handler_order`, and `bash -n` PASS.
+- **Verified in pinned strict-AOT container** (`eshkol-checked-promotion-llvm21:20260922`,
+  `f31d1db76958`, Ubuntu 22.04 x86-64, LLVM/Clang 21.1.8, Eshkol `fe9dfd52`
+  `eshkol-run` sha256 `55a552fbf25a...`, `--network none --memory=6g`):
+  `bash scripts/test-g3c4-p2g2-facade.sh` (full AOT mode, no `HOST_ONLY`) PASS
+  — `static: externs=1 mutants=14`, Q0 isolation (5/5), native `checks=2037`
+  (zero extra native symbols in `g3c4_model_owner.c`), AOT feature-off
+  `checks=7`, AOT facade `checks=109` (normal, repeat, and ASan/UBSan/LSan with
+  `ESHKOL_ARENA_POISON=1`). Installed `transformer.generation` / CLI3 dispatch
+  admission remains a separate later package gate.
