@@ -248,7 +248,49 @@ change, not adversarial re-signing or a swap with another valid report.
 
 ## Measured Validation Results
 
-The development-only DATA4-Q -> T2/D1 witness passed in the pinned
+On `b847a898`, all three same-aggregate Eshkol AOT gates passed serially in the
+pinned offline `eshkol-checked-promotion-llvm21:20260922` container
+(`--network none --memory=6g`, Ubuntu 22.04 / LLVM 21.1.8 / `clang-21` /
+`clang++-21`, read-only prebuilt Eshkol `fe9dfd52` with `eshkol-run` SHA-256
+`55a552fbf25a2c26daf2f951ad4ff0a9259228ba41f88bed70083849444683b2`):
+
+- `bash scripts/test-data4-q-t2n-e2e.sh`: PASS (40/40 `SHA256SUMS` verified).
+  - Compiled AOT ELF (`build/data4-q-t2n-e2e`) SHA-256:
+    `4636fc3975065085f508f15f4b51c784e24ad9022dc6e997a74aaa3aa36e8687`.
+  - Filtered 9 raw documents (514 bytes) to 3 kept documents (`doc.alpha`,
+    `doc.beta`, `doc.gamma`; 219 bytes; 1 UTF-8, 1 length, 1 quality,
+    1 repetition, 1 exact duplicate, 1 near duplicate `71/79`), trained
+    `vocab=272` (`merges=16`), and published `shards=10` (`tokens=156`,
+    `shard-token-limit=16`, `quality-report-bytes=1781`,
+    `quality-report-sha256=ed848d468529b202b742abe8e434604c87ea1736a83d74b6a18f9ac5eb1dc8f4`).
+  - Two fresh processes (`first/` == `second/`) produced byte-identical outputs:
+    - `trained.etbpe` file SHA-256: `4ca3dfde2d771ac865b38399debac875884579db40567dfdf3a26fc858121d6e` (internal `etbpe_sha256`: `dc487ae7a36f4615ae20d6202e238808d563cddbc083a6ba0de14a6b5ae0a84c`)
+    - `tokenizer.tsv` SHA-256: `1b7ef3a9f7f16862071ace0b26a7cc907f1c58024fe5e2b8916c7c4471255ea5` (fingerprint `sha256:eshkol-bpe-tokenizer-v1:0360eb25281cdf7a2ef8bb8d67c5d9d36fc50495a84c9d03d777e034e76a8e6f`)
+    - `manifest.etm` SHA-256: `f9b401408f12e19d537cd7455750df60ca612b45bf34f125300fdb82051acdce`
+    - `data4-quality-receipt.tsv` SHA-256: `846aea778087e727e795198403230052e56708c34331eb1b7a362b15868d27b5`
+  - Passed fresh-process `verify`, independent Python receipt check,
+    `swap+tamper+fingerprint+etbpe` negative controls, corrupt shard/manifest
+    detection, and preexisting directory/file/symlink zero-clobber checks.
+- `bash scripts/test-data4-quality-t2-d1.sh`: PASS (16/16 `SHA256SUMS` verified;
+  compiled ELF `build/quality-corpus` SHA-256
+  `852b60660f9d17fb72f8bdd9e57d710640c1ef2c5d2b0f976b91ab6d030cee78`; `mixed`
+  `manifest.etm` `14d52210c3cd2a380a47cf2e8e1ff281bdaabd28045f478cd21118d01e91967b`;
+  `reordered` `manifest.etm`
+  `9bd504e9f1f6eac87dd96c8acce5ba3204f54ed14e5d67f8b4434aad30a585bb`).
+- `bash scripts/test-t2-native-corpus.sh`: PASS (22/22 `SHA256SUMS` verified;
+  compiled ELF `build/witness` SHA-256
+  `48a03fef11900ed888475d41f28517fbf73f3e47d45fdb649c4120a9f21f66fc`;
+  two-process byte-identical `manifest.etm`
+  `3d7025228c91360f1bcdcc6ddfea314c3cb7c978b1727e2a5c7addb0e2f15e4b` and
+  `tokenizer.tsv`
+  `60eeff27850223ded7d57f130605994f23f800f0df7aead4e4137e7c3f8c958f`).
+- Host static checks: `make test-python-isolation` (5/5 PASS),
+  `bash scripts/check-ci-topology.sh` (PASS, 23 shared suites, 38 commands),
+  `bash -n scripts/test-data4-q-t2n-e2e.sh` (PASS).
+- This is local pinned-container verification evidence, not hosted CI
+  acceptance.
+
+The earlier development-only DATA4-Q -> T2/D1 witness passed in the pinned
 `eshkol-r0-debug:20260928` Ubuntu 22.04 / LLVM 21.1.8 environment with the
 `fe9dfd52` toolchain. The quality run kept `alpha`, `bravo`, `charlie` in
 ordinal order, rejected invalid UTF-8, low quality and an exact duplicate,

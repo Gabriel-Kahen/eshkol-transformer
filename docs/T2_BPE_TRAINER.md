@@ -151,6 +151,21 @@ change the tested native or AOT inputs.
 | AOT fresh-process rejection checks | PASS | Corrupt checksum (`-8`), truncated (`-7`), bad magic (`-5`), version mismatch (`-6`), symlink (`-11`) |
 | `tests/q0/test_python_isolation.py` & `scripts/check-ci-topology.sh` | PASS | 5/5 isolation tests, 23 shared CI suites verified |
 
+On `b847a898`, the same-aggregate `t2-native-bpe-import` and DATA4-Q + T2-N E2E
+AOT gates also passed serially in the pinned offline
+`eshkol-checked-promotion-llvm21:20260922` container (`--network none --memory=6g`,
+Ubuntu 22.04 / LLVM 21.1.8 / `clang-21` / `clang++-21`, read-only prebuilt
+Eshkol `fe9dfd52`, `eshkol-run` SHA-256
+`55a552fbf25a2c26daf2f951ad4ff0a9259228ba41f88bed70083849444683b2`):
+
+| Gate | Result | Measured Value |
+| --- | --- | --- |
+| `bash scripts/test-t2-native-corpus.sh` | PASS | 22/22 `SHA256SUMS`; ELF `build/witness` `48a03fef11900ed888475d41f28517fbf73f3e47d45fdb649c4120a9f21f66fc`; byte-identical `manifest.etm` `3d7025228c91360f1bcdcc6ddfea314c3cb7c978b1727e2a5c7addb0e2f15e4b`, `tokenizer.tsv` `60eeff27850223ded7d57f130605994f23f800f0df7aead4e4137e7c3f8c958f` |
+| `bash scripts/test-data4-q-t2n-e2e.sh` | PASS | 40/40 `SHA256SUMS`; ELF `build/data4-q-t2n-e2e` `4636fc3975065085f508f15f4b51c784e24ad9022dc6e997a74aaa3aa36e8687`; `vocab=272`, `merges=16`, `shards=10`, `tokens=156`; byte-identical `trained.etbpe` `4ca3dfde2d771ac865b38399debac875884579db40567dfdf3a26fc858121d6e` (internal `etbpe_sha256` `dc487ae7a36f4615ae20d6202e238808d563cddbc083a6ba0de14a6b5ae0a84c`), `tokenizer.tsv` `1b7ef3a9f7f16862071ace0b26a7cc907f1c58024fe5e2b8916c7c4471255ea5`, `manifest.etm` `f9b401408f12e19d537cd7455750df60ca612b45bf34f125300fdb82051acdce`, `data4-quality-receipt.tsv` `846aea778087e727e795198403230052e56708c34331eb1b7a362b15868d27b5` |
+| `bash scripts/test-data4-quality-t2-d1.sh` | PASS | 16/16 `SHA256SUMS`; ELF `build/quality-corpus` `852b60660f9d17fb72f8bdd9e57d710640c1ef2c5d2b0f976b91ab6d030cee78` |
+
+This is local pinned-container verification evidence, not hosted CI acceptance.
+
 ## Measured Limitations & Explicit Boundaries
 
 - CPU-only implementation (no GPU execution claimed).
