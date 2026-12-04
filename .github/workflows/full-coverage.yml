@@ -60,6 +60,9 @@ jobs:
           - suite: data4-corpus
             test_target: test-ci-data4-after-build
             timeout: 75
+          - suite: tr3-public-installed
+            test_target: test-ci-tr3-public-after-build
+            timeout: 120
           - suite: c2-format
             test_target: test-ci-c2-format-after-build
             timeout: 240
@@ -131,13 +134,13 @@ jobs:
           key: eshkol-v1-${{ runner.os }}-${{ runner.arch }}-llvm-21.1.8-${{ hashFiles('toolchain/eshkol.lock', 'scripts/bootstrap-eshkol.sh', 'scripts/common.sh') }}
 
       - name: Select pinned oracle Python
-        if: matrix.suite == 'native-numerics' || matrix.suite == 'native-optimizer' || matrix.suite == 'model-composition'
+        if: matrix.suite == 'native-numerics' || matrix.suite == 'native-optimizer' || matrix.suite == 'model-composition' || matrix.suite == 'tr3-public-installed'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.14.6'
 
       - name: Install pinned development oracle
-        if: matrix.suite == 'native-numerics' || matrix.suite == 'native-optimizer' || matrix.suite == 'model-composition'
+        if: matrix.suite == 'native-numerics' || matrix.suite == 'native-optimizer' || matrix.suite == 'model-composition' || matrix.suite == 'tr3-public-installed'
         shell: /usr/bin/bash -euo pipefail {0}
         run: |
           oracle_python="$RUNNER_TEMP/development-oracle/bin/python"

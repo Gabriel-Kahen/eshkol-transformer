@@ -122,6 +122,47 @@ class ChangedPathSelectorTests(unittest.TestCase):
         self.assertTrue(ci_changed_paths.requires_full_suite(
             base, mixed, repository=self.repository))
 
+    def test_tr3_public_installed_code_manifests_and_gate_require_full_suite(self) -> None:
+        self._git("config", "gc.auto", "0")
+        paths = (
+            "scripts/test-tr3-public-installed-linked.sh",
+            "lib/transformer/trainer.esk",
+            "native/tr3_public_installed_root.esk",
+            "native/tr3_public_installed_bridge.c",
+            "native/tr3_public_installed_exports.txt",
+            "native/tr3_public_installed_fe9_source_closure.txt",
+            "native/tr3_public_installed_fe9_undefined_symbols.txt",
+            "tests/tr3_public_installed/runtime.esk",
+            "tests/tr3_public_installed/step_runtime.esk",
+            "tests/tr3_public_installed/fresh_resume.esk",
+            "tests/tr3_public_installed/evaluate_runtime.esk",
+            "tests/tr3_public_installed/one_batch_overfit.esk",
+            "tests/tr3_public_installed/heldout_runtime.esk",
+            "tests/tr3_public_installed/check_one_batch_overfit.py",
+            "tests/tr3_public_installed/check_heldout.py",
+            "tests/tr3_metrics/linked_runtime.esk",
+        )
+        env = dict(CI_REF="refs/heads/main", CI_PUSH_FORCED="false",
+                   CI_PUSH_CREATED="false", CI_PUSH_DELETED="false")
+        base = self._git("rev-parse", "HEAD")
+        for path in paths:
+            with self.subTest(path=path):
+                self._write(path, "changed\n")
+                head = self._commit(path)
+                self.assertTrue(ci_changed_paths.requires_full_suite(
+                    base, head, repository=self.repository))
+                self.assertTrue(ci_changed_paths.push_requires_full_suite(
+                    base, head, env, repository=self.repository))
+                base = head
+        self._write("docs/TR3_PUBLIC_INSTALLED_FACET.md", "prose update\n")
+        docs = self._commit("TR3 prose")
+        self.assertFalse(ci_changed_paths.requires_full_suite(
+            base, docs, repository=self.repository))
+        self._write("tests/tr3_public_installed/check_heldout.py", "checker update\n")
+        mixed = self._commit("TR3 mixed prose and checker")
+        self.assertTrue(ci_changed_paths.requires_full_suite(
+            base, mixed, repository=self.repository))
+
     def test_mixed_prose_and_code_requires_full_suite(self) -> None:
         self._write("docs/guide.md", "updated\n")
         self._write("src/program.esk", "updated\n")
