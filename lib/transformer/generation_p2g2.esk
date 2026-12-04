@@ -2,6 +2,8 @@
 (require transformer.error_consumer)
 
 (provide p2g2-model-create-seeded
+         p2g2-model-save-checkpoint!
+         p2g2-model-load-checkpoint!
          p2g2-generator-create
          p2g2-generator-generate!
          p2g2-generation-input-create
@@ -25,6 +27,30 @@
         (vector-ref output 0)))))
 (define (p2g2-model-create-seeded seed)
   (g3g-p2g2-safe-model-create-seeded seed))
+
+(define g3g-p2g2-safe-model-save-checkpoint
+  (let ()
+    (extern void g3g-p2g2-boxed-model-save-checkpoint ptr ptr ptr ptr
+            :real et_e1b_public_g3_p2g2_model_save_checkpoint_v1)
+    (lambda (model path overwrite?)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-model-save-checkpoint
+          (vector model) (vector path) (vector overwrite?) output)
+        (vector-ref output 0)))))
+(define (p2g2-model-save-checkpoint! model path overwrite?)
+  (g3g-p2g2-safe-model-save-checkpoint model path overwrite?))
+
+(define g3g-p2g2-safe-model-load-checkpoint
+  (let ()
+    (extern void g3g-p2g2-boxed-model-load-checkpoint ptr ptr ptr
+            :real et_e1b_public_g3_p2g2_model_load_checkpoint_v1)
+    (lambda (model path)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-model-load-checkpoint
+          (vector model) (vector path) output)
+        (vector-ref output 0)))))
+(define (p2g2-model-load-checkpoint! model path)
+  (g3g-p2g2-safe-model-load-checkpoint model path))
 
 (define g3g-p2g2-safe-generator-create
   (let ()

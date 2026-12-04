@@ -174,7 +174,7 @@ for g3g_source in compile_api public_runtime; do
     "${g3g_evidence}/${g3g_source}.d" >>"${g3g_evidence}/static.stdout"
 done
 
-# Verify zero private symbol references in compile_api.o and exact 13 public P2/G2 symbols.
+# Verify zero private symbol references in compile_api.o and exact 15 public P2/G2 symbols.
 if nm -u --format=posix "${g3g_evidence}/compile_api.o" | \
     grep -E 'et_e1b_private_|et_g3c4_private_|et_g3t_private_|et_g3t_test_'; then
   die "G3-G P2/G2 public caller retained private authority"
@@ -187,6 +187,30 @@ grep '^et_e1b_public_g3_p2g2_' "${g3g_prefix}_public_exports.txt" \
 cmp "${g3g_evidence}/expected-api-p2g2-undefined.txt" \
   "${g3g_evidence}/api-p2g2-undefined.txt"
 
+g3g_prepare_ckpt_dir() {
+  local dir=$1
+  rm -rf -- "${dir}"
+  mkdir -p "${dir}"
+  printf 'CORRUPT-C1-CHECKPOINT-PAYLOAD-0000' >"${dir}/corrupt.etcp"
+}
+
+g3g_verify_ckpt_dir() {
+  local dir=$1
+  python3 -B - "${dir}" <<'PY'
+from pathlib import Path
+import stat
+import sys
+
+workdir = Path(sys.argv[1])
+ckpt = workdir / "model_1729.etcp"
+assert ckpt.is_file() and ckpt.stat().st_size > 0, f"missing checkpoint: {ckpt}"
+mode = stat.S_IMODE(ckpt.stat().st_mode)
+assert mode == 0o600, f"expected 0600 non-executable checkpoint, got {oct(mode)}"
+leftovers = [p.name for p in workdir.iterdir() if p.name.startswith(".et-c1-") and p.name.endswith(".tmp")]
+assert not leftovers, f"leftover temp files: {leftovers}"
+PY
+}
+
 # Normal + repeat AOT public runtime execution.
 g3g_compile "${g3g_cxx}" -O 0 -L "${g3g_artifact}" \
   --lib eshkol_transformer_g3g_p2g2 \
@@ -195,13 +219,16 @@ g3g_compile "${g3g_cxx}" -O 0 -L "${g3g_artifact}" \
   >"${g3g_evidence}/public.compile.stdout" \
   2>"${g3g_evidence}/public.compile.stderr"
 for g3g_mode in normal repeat; do
+  g3g_ckpt_dir="${g3g_evidence}/ckpt-${g3g_mode}"
+  g3g_prepare_ckpt_dir "${g3g_ckpt_dir}"
   ESHKOL_ARENA_POISON=1 timeout --foreground --signal=TERM --kill-after=5s 180s \
-    "${g3g_evidence}/public-runtime" \
+    "${g3g_evidence}/public-runtime" "${g3g_ckpt_dir}" \
     >"${g3g_evidence}/${g3g_mode}.stdout" \
     2>"${g3g_evidence}/${g3g_mode}.stderr"
   test ! -s "${g3g_evidence}/${g3g_mode}.stderr"
   grep -Eq '^G3G-P2G2-PUBLIC-PASS: checks=[1-9][0-9]*$' \
     "${g3g_evidence}/${g3g_mode}.stdout"
+  g3g_verify_ckpt_dir "${g3g_ckpt_dir}"
 done
 cmp "${g3g_evidence}/normal.stdout" "${g3g_evidence}/repeat.stdout"
 
@@ -217,17 +244,20 @@ g3g_compile "${g3g_evidence}/cxx-sanitize-wrap" -O 0 -L "${g3g_artifact}" \
   -o "${g3g_evidence}/public-runtime-sanitize" \
   >"${g3g_evidence}/sanitize.compile.stdout" \
   2>"${g3g_evidence}/sanitize.compile.stderr"
+g3g_ckpt_dir="${g3g_evidence}/ckpt-sanitize"
+g3g_prepare_ckpt_dir "${g3g_ckpt_dir}"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
   UBSAN_OPTIONS=halt_on_error=1 \
   ESHKOL_ARENA_POISON=1 \
   timeout --foreground --signal=TERM --kill-after=5s 180s \
-  "${g3g_evidence}/public-runtime-sanitize" \
+  "${g3g_evidence}/public-runtime-sanitize" "${g3g_ckpt_dir}" \
   >"${g3g_evidence}/sanitize.stdout" \
   2>"${g3g_evidence}/sanitize.stderr"
 test ! -s "${g3g_evidence}/sanitize.stderr"
 grep -Eq '^G3G-P2G2-PUBLIC-PASS: checks=[1-9][0-9]*$' \
   "${g3g_evidence}/sanitize.stdout"
 cmp "${g3g_evidence}/normal.stdout" "${g3g_evidence}/sanitize.stdout"
+g3g_verify_ckpt_dir "${g3g_ckpt_dir}"
 
 # If a second determinism archive was built and differed in bytes, prove
 # identical runtime output against it as well.
@@ -240,12 +270,15 @@ if [[ -d "${g3g_evidence}/installed-determinism" ]] && \
     -o "${g3g_evidence}/public-runtime-b" \
     >"${g3g_evidence}/public-b.compile.stdout" \
     2>"${g3g_evidence}/public-b.compile.stderr"
+  g3g_ckpt_dir="${g3g_evidence}/ckpt-determinism"
+  g3g_prepare_ckpt_dir "${g3g_ckpt_dir}"
   ESHKOL_ARENA_POISON=1 timeout --foreground --signal=TERM --kill-after=5s 180s \
-    "${g3g_evidence}/public-runtime-b" \
+    "${g3g_evidence}/public-runtime-b" "${g3g_ckpt_dir}" \
     >"${g3g_evidence}/determinism-run.stdout" \
     2>"${g3g_evidence}/determinism-run.stderr"
   test ! -s "${g3g_evidence}/determinism-run.stderr"
   cmp "${g3g_evidence}/normal.stdout" "${g3g_evidence}/determinism-run.stdout"
+  g3g_verify_ckpt_dir "${g3g_ckpt_dir}"
 fi
 
 if git -C "${PROJECT_ROOT}" rev-parse --is-inside-work-tree \

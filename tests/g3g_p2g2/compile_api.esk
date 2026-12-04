@@ -3,8 +3,10 @@
 (require transformer.module)
 (require transformer.error_consumer)
 
-(define (all-p2g2-operations seed model tokenizer config input encoded result err)
+(define (all-p2g2-operations seed model path overwrite tokenizer config input encoded result err)
   (p2g2-model-create-seeded seed)
+  (p2g2-model-save-checkpoint! model path overwrite)
+  (p2g2-model-load-checkpoint! model path)
   (module-eval! model)
   (module-train! model)
   (tokenizer-byte config)

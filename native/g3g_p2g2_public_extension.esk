@@ -57,9 +57,49 @@
             (vector-set! slots (+ index 1) value)
             (walk (cdr (cdr tail)) (+ index 2))))))))
 
+(define (g3g-p2g2-checkpoint-policy)
+  (c1-persistence-policy-internal 1048576 65536 65536 64 'cpu))
+
 (define (g3g-p2g2-public-model-create-seeded seed)
   (g3g-p2g2-public-boundary 'p2g2-model-create-seeded
     (g3c4-model-create-seeded-internal seed)))
+
+(define (g3g-p2g2-public-model-save-checkpoint model path overwrite?)
+  (g3g-p2g2-public-boundary 'p2g2-model-save-checkpoint!
+    (m3-call 'p2g2-model-save-checkpoint!
+      (g3c4-model-entry-live model 'p2g2-model-save-checkpoint! #f)
+      (if (not (c1-valid-file-path? path))
+          (c1-fail 'invalid-argument 'p2g2-model-save-checkpoint!
+                   "invalid checkpoint path"))
+      (if (not (boolean? overwrite?))
+          (c1-fail 'invalid-argument 'p2g2-model-save-checkpoint!
+                   "overwrite option must be boolean"))
+      (let ((sd (module-state-dict model))
+            (policy (g3g-p2g2-checkpoint-policy)))
+        (guard (caught
+                 (#t
+                   (guard (cleanup-err
+                            (#t (g3c4-p2g2-facade-fail-stop 134)))
+                     (state-dict-release! sd))
+                   (raise caught)))
+          (c1-checkpoint-save-state-internal!
+            sd path policy i2-checkpoint-codec-internal overwrite?)
+          (guard (cleanup-err
+                   (#t (g3c4-p2g2-facade-fail-stop 134)))
+            (state-dict-release! sd))
+          #t)))))
+
+(define (g3g-p2g2-public-model-load-checkpoint model path)
+  (g3g-p2g2-public-boundary 'p2g2-model-load-checkpoint!
+    (m3-call 'p2g2-model-load-checkpoint!
+      (g3c4-model-entry-live model 'p2g2-model-load-checkpoint! #f)
+      (if (not (c1-valid-file-path? path))
+          (c1-fail 'invalid-argument 'p2g2-model-load-checkpoint!
+                   "invalid checkpoint path"))
+      (let ((policy (g3g-p2g2-checkpoint-policy)))
+        (c1-checkpoint-load-module-internal!
+          model path policy i2-checkpoint-codec-internal i2-provider-name)
+        #t))))
 
 (define (g3g-p2g2-public-generator-create model tokenizer config)
   (g3g-p2g2-public-boundary 'p2g2-generator-create

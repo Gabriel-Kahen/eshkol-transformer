@@ -1,4 +1,4 @@
-;;; Public CLI3 P2/G2 multi-token (1..2 + EOS) generation executable entry.
+;;; Public CLI3 P2/G2 multi-token (1..2 + EOS) generation & C1 checkpoint executable entry.
 ;;; Imports only staged public facades from the installed G3-G P2/G2 package.
 (require transformer.config)
 (require transformer.generation_p2g2)
@@ -8,8 +8,14 @@
 
 (define cli-p2g2-i64-max 9223372036854775807)
 
+(define cli-p2g2-generate-usage-text
+  "Usage: eshkol-transformer-p2g2 generate-p2g2 (--model-seed N | --checkpoint PATH) --prompt-hex HHHH --sampling greedy|categorical --seed N --max-new-tokens 2 [--eos none|0..255]\n")
+
+(define cli-p2g2-checkpoint-save-usage-text
+  "Usage: eshkol-transformer-p2g2 checkpoint-save-p2g2 --model-seed N --out PATH [--overwrite]\n")
+
 (define cli-p2g2-usage-text
-  "Usage: eshkol-transformer-p2g2 generate-p2g2 --model-seed N --prompt-hex HHHH --sampling greedy|categorical --seed N --max-new-tokens 2 [--eos none|0..255]\n")
+  "Usage:\n  eshkol-transformer-p2g2 generate-p2g2 (--model-seed N | --checkpoint PATH) --prompt-hex HHHH --sampling greedy|categorical --seed N --max-new-tokens 2 [--eos none|0..255]\n  eshkol-transformer-p2g2 checkpoint-save-p2g2 --model-seed N --out PATH [--overwrite]\n")
 
 (define cli-p2g2-tokenizer-config-json
   "{\"config-schema-major\":1,\"config-schema-minor\":0,\"model.context-length\":4,\"model.hidden-size\":4,\"model.layer-count\":1,\"model.query-head-count\":2,\"model.vocabulary-size\":256,\"run.seed\":0}")
@@ -80,6 +86,13 @@
                 (string-append option " requires a signed-i64 nonnegative integer"))
               (loop (+ index 1) (+ (* value 10) digit)))))))
 
+(define (cli-p2g2-parse-path text option)
+  (if (or (not (string? text))
+          (= (string-length text) 0))
+      (cli-p2g2-usage-error
+        (string-append option " requires a non-empty path"))
+      text))
+
 (define (cli-p2g2-hex-digit ch)
   (let ((code (char->integer ch)))
     (cond ((and (>= code 48) (<= code 57)) (- code 48))
@@ -119,10 +132,11 @@
       #f
       (cli-p2g2-parse-u64 text "--eos" 255)))
 
-;;; Parse generate-p2g2 options into #(model-seed prompt-vec sampling seed max-new-tokens eos).
-(define (cli-p2g2-parse-options options)
-  (let ((seen (make-vector 6 #f))
-        (vals (make-vector 6 #f)))
+;;; Parse generate-p2g2 options into
+;;; #(model-seed prompt-vec sampling seed max-new-tokens eos checkpoint-path).
+(define (cli-p2g2-parse-generate-options options)
+  (let ((seen (make-vector 7 #f))
+        (vals (make-vector 7 #f)))
     (let loop ((remaining options))
       (if (null? remaining)
           #t
@@ -184,11 +198,26 @@
                  (vector-set! seen 5 #t)
                  (vector-set! vals 5 val)
                  (loop (cdr (cdr remaining)))))
+              ((string=? option "--checkpoint")
+               (if (vector-ref seen 6)
+                   (cli-p2g2-usage-error "duplicate --checkpoint")
+                   #t)
+               (let ((val (cli-p2g2-parse-path
+                            (cli-p2g2-next-value remaining option)
+                            option)))
+                 (vector-set! seen 6 #t)
+                 (vector-set! vals 6 val)
+                 (loop (cdr (cdr remaining)))))
               (else
                 (cli-p2g2-usage-error
                   (string-append "unknown option " option)))))))
-    (if (not (vector-ref seen 0))
-        (cli-p2g2-usage-error "missing required option --model-seed")
+    (if (and (vector-ref seen 0) (vector-ref seen 6))
+        (cli-p2g2-usage-error
+          "--model-seed and --checkpoint are mutually exclusive")
+        #t)
+    (if (and (not (vector-ref seen 0)) (not (vector-ref seen 6)))
+        (cli-p2g2-usage-error
+          "missing required option --model-seed or --checkpoint")
         #t)
     (if (not (vector-ref seen 1))
         (cli-p2g2-usage-error "missing required option --prompt-hex")
@@ -204,16 +233,100 @@
         #t)
     vals))
 
+;;; Parse checkpoint-save-p2g2 options into #(model-seed out-path overwrite?).
+(define (cli-p2g2-parse-checkpoint-save-options options)
+  (let ((seen (make-vector 3 #f))
+        (vals (make-vector 3 #f)))
+    (let loop ((remaining options))
+      (if (null? remaining)
+          #t
+          (let ((option (car remaining)))
+            (cond
+              ((string=? option "--model-seed")
+               (if (vector-ref seen 0)
+                   (cli-p2g2-usage-error "duplicate --model-seed")
+                   #t)
+               (let ((val (cli-p2g2-parse-u64
+                            (cli-p2g2-next-value remaining option)
+                            option cli-p2g2-i64-max)))
+                 (vector-set! seen 0 #t)
+                 (vector-set! vals 0 val)
+                 (loop (cdr (cdr remaining)))))
+              ((string=? option "--out")
+               (if (vector-ref seen 1)
+                   (cli-p2g2-usage-error "duplicate --out")
+                   #t)
+               (let ((val (cli-p2g2-parse-path
+                            (cli-p2g2-next-value remaining option)
+                            option)))
+                 (vector-set! seen 1 #t)
+                 (vector-set! vals 1 val)
+                 (loop (cdr (cdr remaining)))))
+              ((string=? option "--overwrite")
+               (if (vector-ref seen 2)
+                   (cli-p2g2-usage-error "duplicate --overwrite")
+                   #t)
+               (vector-set! seen 2 #t)
+               (vector-set! vals 2 #t)
+               (loop (cdr remaining)))
+              (else
+                (cli-p2g2-usage-error
+                  (string-append "unknown option " option)))))))
+    (if (not (vector-ref seen 0))
+        (cli-p2g2-usage-error "missing required option --model-seed")
+        #t)
+    (if (not (vector-ref seen 1))
+        (cli-p2g2-usage-error "missing required option --out")
+        #t)
+    vals))
+
 (define (cli-p2g2-display-hex2 byte)
   (let ((digits "0123456789abcdef"))
     (display (string-ref digits (quotient byte 16)))
     (display (string-ref digits (modulo byte 16)))))
 
-(define (cli-p2g2-emit-json cache-length eos id0 id1 token-count
-                            max-new-tokens model-seed prompt-b0 prompt-b1
-                            rng0 rng1 rng2 rng3 sampling seed stop-reason)
+(define (cli-p2g2-display-json-string text)
+  (display "\"")
+  (let loop ((index 0) (len (string-length text)))
+    (if (= index len)
+        #t
+        (let* ((ch (string-ref text index))
+               (code (char->integer ch)))
+          (cond
+            ((= code 34) (display "\\\""))
+            ((= code 92) (display "\\\\"))
+            ((= code 8) (display "\\b"))
+            ((= code 12) (display "\\f"))
+            ((= code 10) (display "\\n"))
+            ((= code 13) (display "\\r"))
+            ((= code 9) (display "\\t"))
+            ((< code 32)
+             (display "\\u00")
+             (cli-p2g2-display-hex2 code))
+            (else (display ch)))
+          (loop (+ index 1) len))))
+  (display "\""))
+
+(define (cli-p2g2-emit-checkpoint-save-json model-seed overwrite path)
+  (display "{\"artifact\":\"checkpoint-p2g2\",\"model_seed\":")
+  (display model-seed)
+  (display ",\"overwrite\":")
+  (display (if overwrite "true" "false"))
+  (display ",\"path\":")
+  (cli-p2g2-display-json-string path)
+  (display "}")
+  (newline))
+
+(define (cli-p2g2-emit-generate-json cache-length checkpoint-path eos id0 id1
+                                     token-count max-new-tokens model-seed
+                                     prompt-b0 prompt-b1 rng0 rng1 rng2 rng3
+                                     sampling seed stop-reason)
   (display "{\"artifact\":\"generation-p2g2\",\"cache_length\":")
   (display cache-length)
+  (display ",\"checkpoint\":")
+  (if checkpoint-path
+      (cli-p2g2-display-json-string checkpoint-path)
+      (display "null"))
   (display ",\"eos\":")
   (if eos (display eos) (display "null"))
   (display ",\"generated_hex\":\"")
@@ -231,7 +344,9 @@
   (display "],\"max_new_tokens\":")
   (display max-new-tokens)
   (display ",\"model_seed\":")
-  (display model-seed)
+  (if checkpoint-path
+      (display "null")
+      (display model-seed))
   (display ",\"prompt_hex\":\"")
   (cli-p2g2-display-hex2 prompt-b0)
   (cli-p2g2-display-hex2 prompt-b1)
@@ -254,13 +369,25 @@
   (display "}")
   (newline))
 
-(define (cli-p2g2-run parsed)
+(define (cli-p2g2-run-checkpoint-save parsed)
+  (let* ((model-seed (vector-ref parsed 0))
+         (out-path (vector-ref parsed 1))
+         (overwrite (vector-ref parsed 2))
+         (model (p2g2-model-create-seeded model-seed)))
+    (if (not (eq? (p2g2-model-save-checkpoint! model out-path overwrite) #t))
+        (cli-p2g2-internal-error
+          "P2/G2 checkpoint save violated public contract")
+        #t)
+    (cli-p2g2-emit-checkpoint-save-json model-seed overwrite out-path)))
+
+(define (cli-p2g2-run-generate parsed)
   (let ((model-seed (vector-ref parsed 0))
         (prompt-vec (vector-ref parsed 1))
         (sampling (vector-ref parsed 2))
         (seed (vector-ref parsed 3))
         (max-new-tokens (vector-ref parsed 4))
         (eos (vector-ref parsed 5))
+        (checkpoint-path (vector-ref parsed 6))
         (generator #f)
         (input #f)
         (result #f))
@@ -293,9 +420,16 @@
                          (config-parse cli-p2g2-tokenizer-config-json)
                          '()))
              (tokenizer (tokenizer-byte resolved))
-             (model (p2g2-model-create-seeded model-seed))
+             (model (p2g2-model-create-seeded
+                      (if checkpoint-path 0 model-seed)))
              (prompt-b0 (vector-ref prompt-vec 0))
              (prompt-b1 (vector-ref prompt-vec 1)))
+        (if checkpoint-path
+            (if (not (eq? (p2g2-model-load-checkpoint! model checkpoint-path) #t))
+                (cli-p2g2-internal-error
+                  "P2/G2 checkpoint load violated public contract")
+                #t)
+            #t)
         (module-eval! model)
         (let ((encoded (tokenizer-encode tokenizer (bytevector prompt-b0 prompt-b1))))
           (set! input (p2g2-generation-input-create encoded)))
@@ -357,10 +491,10 @@
                   (cli-p2g2-internal-error "P2/G2 result bytes disagree with IDs"))
                 #t)
             (cleanup)
-            (cli-p2g2-emit-json cache-length eos id0 id1 token-count
-                                max-new-tokens model-seed prompt-b0 prompt-b1
-                                rng0 rng1 rng2 rng3 sampling seed
-                                stop-reason)))))))
+            (cli-p2g2-emit-generate-json
+              cache-length checkpoint-path eos id0 id1 token-count
+              max-new-tokens model-seed prompt-b0 prompt-b1
+              rng0 rng1 rng2 rng3 sampling seed stop-reason)))))))
 
 (let ((args (cdr (command-line))))
   (cond
@@ -372,12 +506,25 @@
           (pair? (cdr args))
           (null? (cdr (cdr args)))
           (string=? (car (cdr args)) "--help"))
-     (display cli-p2g2-usage-text)
+     (display cli-p2g2-generate-usage-text)
+     (exit 0))
+    ((and (pair? args)
+          (string=? (car args) "checkpoint-save-p2g2")
+          (pair? (cdr args))
+          (null? (cdr (cdr args)))
+          (string=? (car (cdr args)) "--help"))
+     (display cli-p2g2-checkpoint-save-usage-text)
      (exit 0))
     ((and (pair? args) (string=? (car args) "generate-p2g2"))
-     (let ((parsed (cli-p2g2-parse-options (cdr args))))
+     (let ((parsed (cli-p2g2-parse-generate-options (cdr args))))
        (guard (err (#t (cli-p2g2-report-error err)))
-         (cli-p2g2-run parsed)
+         (cli-p2g2-run-generate parsed)
+         (exit 0))))
+    ((and (pair? args) (string=? (car args) "checkpoint-save-p2g2"))
+     (let ((parsed (cli-p2g2-parse-checkpoint-save-options (cdr args))))
+       (guard (err (#t (cli-p2g2-report-error err)))
+         (cli-p2g2-run-checkpoint-save parsed)
          (exit 0))))
     (else
-      (cli-p2g2-usage-error "expected --help or generate-p2g2 [OPTIONS]"))))
+      (cli-p2g2-usage-error
+        "expected --help, generate-p2g2 [OPTIONS], or checkpoint-save-p2g2 [OPTIONS]"))))

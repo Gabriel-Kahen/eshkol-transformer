@@ -483,9 +483,128 @@
       'invalid-state 'p2g2-generator-generate!
       (lambda () (p2g2-generator-generate! g-live prompt-a)))))
 
-(run-greedy-suite)
-(run-categorical-suite)
-(run-negative-suite)
+(define (run-checkpoint-suite workdir)
+  (let* ((ckpt-path (string-append workdir "/model_1729.etcp"))
+         (missing-path (string-append workdir "/does_not_exist.etcp"))
+         (corrupt-path (string-append workdir "/corrupt.etcp"))
+         (foreign (vector 'foreign)))
+    ;; Capture reference greedy & categorical outputs from seeded model (1729).
+    (let* ((g-ref-g (p2g2-generator-create model tokenizer
+                      (p2g2-seed-config 'greedy 7 #f)))
+           (r-ref-g (p2g2-generator-generate! g-ref-g prompt-a))
+           (ref-g (verify-result "ckpt ref greedy" r-ref-g 2 'max-new-tokens 4))
+           (g-ref-c (p2g2-generator-create model tokenizer
+                      (p2g2-seed-config 'categorical 19 #f)))
+           (r-ref-c (p2g2-generator-generate! g-ref-c prompt-b))
+           (ref-c (verify-result "ckpt ref categorical" r-ref-c 2 'max-new-tokens 4)))
+      (p2g2-generation-result-release! r-ref-g)
+      (p2g2-generator-close! g-ref-g)
+      (p2g2-generation-result-release! r-ref-c)
+      (p2g2-generator-close! g-ref-c)
+
+      ;; 1. Atomic save (overwrite? = #f), reject existing without overwrite, then overwrite #t.
+      (check "save checkpoint with overwrite=#f returns #t"
+             (eq? (p2g2-model-save-checkpoint! model ckpt-path #f) #t))
+      (expect-error "save checkpoint rejects existing file without overwrite"
+        'io 'p2g2-model-save-checkpoint!
+        (lambda () (p2g2-model-save-checkpoint! model ckpt-path #f)))
+      (check "save checkpoint with overwrite=#t returns #t"
+             (eq? (p2g2-model-save-checkpoint! model ckpt-path #t) #t))
+
+      ;; 2. Fresh different-seed model (42) diverges pre-reload, matches bit-for-bit post-reload.
+      (let* ((reloaded (p2g2-model-create-seeded 42)))
+        (check "reloaded model eval mode succeeds" (module-eval! reloaded))
+        (let* ((g-pre-g (p2g2-generator-create reloaded tokenizer
+                          (p2g2-seed-config 'greedy 7 #f)))
+               (r-pre-g (p2g2-generator-generate! g-pre-g prompt-a))
+               (pre-g (verify-result "ckpt pre-reload greedy" r-pre-g 2 'max-new-tokens 4))
+               (g-pre-c (p2g2-generator-create reloaded tokenizer
+                          (p2g2-seed-config 'categorical 19 #f)))
+               (r-pre-c (p2g2-generator-generate! g-pre-c prompt-b))
+               (pre-c (verify-result "ckpt pre-reload categorical" r-pre-c 2 'max-new-tokens 4)))
+          (p2g2-generation-result-release! r-pre-g)
+          (p2g2-generator-close! g-pre-g)
+          (p2g2-generation-result-release! r-pre-c)
+          (p2g2-generator-close! g-pre-c)
+          (check "seed 42 model differs from seed 1729 pre-reload"
+                 (or (not (= (vector-ref pre-g 0) (vector-ref ref-g 0)))
+                     (not (= (vector-ref pre-g 1) (vector-ref ref-g 1)))
+                     (not (= (vector-ref pre-c 0) (vector-ref ref-c 0)))
+                     (not (= (vector-ref pre-c 1) (vector-ref ref-c 1))))))
+
+        (check "load checkpoint into fresh model returns #t"
+               (eq? (p2g2-model-load-checkpoint! reloaded ckpt-path) #t))
+        (let* ((g-post-g (p2g2-generator-create reloaded tokenizer
+                           (p2g2-seed-config 'greedy 7 #f)))
+               (r-post-g (p2g2-generator-generate! g-post-g prompt-a))
+               (post-g (verify-result "ckpt post-reload greedy" r-post-g 2 'max-new-tokens 4))
+               (g-post-c (p2g2-generator-create reloaded tokenizer
+                           (p2g2-seed-config 'categorical 19 #f)))
+               (r-post-c (p2g2-generator-generate! g-post-c prompt-b))
+               (post-c (verify-result "ckpt post-reload categorical" r-post-c 2 'max-new-tokens 4)))
+          (check "reloaded model matches saved model bit-for-bit"
+                 (and (= (vector-ref post-g 0) (vector-ref ref-g 0))
+                      (= (vector-ref post-g 1) (vector-ref ref-g 1))
+                      (rng-equal? (vector-ref post-g 2) (vector-ref ref-g 2))
+                      (= (vector-ref post-c 0) (vector-ref ref-c 0))
+                      (= (vector-ref post-c 1) (vector-ref ref-c 1))
+                      (rng-equal? (vector-ref post-c 2) (vector-ref ref-c 2))))
+          (p2g2-generation-result-release! r-post-g)
+          (p2g2-generator-close! g-post-g)
+          (p2g2-generation-result-release! r-post-c)
+          (p2g2-generator-close! g-post-c))
+
+        ;; 3. Negative checkpoint boundary checks (all cause #f) + failure atomicity.
+        (expect-error "save checkpoint rejects forged model"
+          'invalid-argument 'p2g2-model-save-checkpoint!
+          (lambda () (p2g2-model-save-checkpoint! foreign ckpt-path #t)))
+        (expect-error "load checkpoint rejects forged model"
+          'invalid-argument 'p2g2-model-load-checkpoint!
+          (lambda () (p2g2-model-load-checkpoint! foreign ckpt-path)))
+        (expect-error "save checkpoint rejects empty path"
+          'invalid-argument 'p2g2-model-save-checkpoint!
+          (lambda () (p2g2-model-save-checkpoint! model "" #t)))
+        (expect-error "load checkpoint rejects empty path"
+          'invalid-argument 'p2g2-model-load-checkpoint!
+          (lambda () (p2g2-model-load-checkpoint! reloaded "")))
+        (expect-error "save checkpoint rejects non-string path"
+          'invalid-argument 'p2g2-model-save-checkpoint!
+          (lambda () (p2g2-model-save-checkpoint! model 123 #t)))
+        (expect-error "load checkpoint rejects non-string path"
+          'invalid-argument 'p2g2-model-load-checkpoint!
+          (lambda () (p2g2-model-load-checkpoint! reloaded 123)))
+        (expect-error "save checkpoint rejects non-boolean overwrite"
+          'invalid-argument 'p2g2-model-save-checkpoint!
+          (lambda () (p2g2-model-save-checkpoint! model ckpt-path 1)))
+        (expect-error "load checkpoint rejects missing file"
+          'io 'p2g2-model-load-checkpoint!
+          (lambda () (p2g2-model-load-checkpoint! reloaded missing-path)))
+        (expect-error "load checkpoint rejects corrupt file"
+          'corrupt-data 'p2g2-model-load-checkpoint!
+          (lambda () (p2g2-model-load-checkpoint! reloaded corrupt-path)))
+
+        ;; Verify model remained intact after corrupt load failure (failure atomicity).
+        (let* ((g-after-g (p2g2-generator-create reloaded tokenizer
+                            (p2g2-seed-config 'greedy 7 #f)))
+               (r-after-g (p2g2-generator-generate! g-after-g prompt-a))
+               (after-g (verify-result "ckpt post-corrupt greedy" r-after-g 2 'max-new-tokens 4)))
+          (check "corrupt load rejection preserved model weights atomically"
+                 (and (= (vector-ref after-g 0) (vector-ref ref-g 0))
+                      (= (vector-ref after-g 1) (vector-ref ref-g 1))))
+          (p2g2-generation-result-release! r-after-g)
+          (p2g2-generator-close! g-after-g))))))
+
+(let ((args (cdr (command-line))))
+  (if (not (and (pair? args) (null? (cdr args)) (string? (car args))))
+      (begin
+        (display "G3G-P2G2-PUBLIC-FAIL: expected single WORKDIR argument")
+        (newline)
+        (exit 1))
+      (begin
+        (run-greedy-suite)
+        (run-categorical-suite)
+        (run-negative-suite)
+        (run-checkpoint-suite (car args)))))
 
 ;;; Cleanly release all remaining owned inputs and verify idempotent release.
 (check "release prompt-a/b/c idempotently"
