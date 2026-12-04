@@ -53,6 +53,7 @@
 (define g3c4-p2g2-terminal-ids-clone-read-internal #f)
 (define g3c4-p2g2-terminal-ids-clone-release-internal! #f)
 
+(define g3c4-p2g2-terminal-i1-clone-init
 (let ((clone-proofs (vector '())))
   (define (proof-for shell)
     (let loop ((remaining (vector-ref clone-proofs 0)))
@@ -526,4 +527,5 @@
                   (g3c4-entry-dead! live)
                   (g3c4-p2g2-terminal-ids-tombstone-anchor! clone-anchor)
                   (tombstone-proof! proof)
-                  #t))))))))
+                  #t)))))))
+  #t))

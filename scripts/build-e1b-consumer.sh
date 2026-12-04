@@ -51,6 +51,17 @@ fi
 g3g_tuple_requested=0
 g3g_g0_tuple_requested=0
 g3g_manual_tuple_requested=0
+g3g_p2g2_tuple_requested=0
+for g3g_p2g2_raw_input in "${raw_private_root}" "${raw_package_bridge}" \
+    "${raw_package_renames}" "${raw_public_exports}"; do
+  case "$(realpath -m -- "${g3g_p2g2_raw_input}")" in
+    "${PROJECT_ROOT}/native/g3g_p2g2_package_root.esk"|\
+    "${PROJECT_ROOT}/native/g3g_p2g2_package_bridge.c"|\
+    "${PROJECT_ROOT}/native/g3g_p2g2_package_private_renames.txt"|\
+    "${PROJECT_ROOT}/native/g3g_p2g2_package_public_exports.txt")
+      g3g_p2g2_tuple_requested=1 ;;
+  esac
+done
 for g3g_manual_raw_input in "${raw_private_root}" "${raw_package_bridge}" \
     "${raw_package_renames}" "${raw_public_exports}"; do
   case "$(realpath -m -- "${g3g_manual_raw_input}")" in
@@ -100,7 +111,8 @@ fi
 source "${PROJECT_ROOT}/scripts/g3g-package-policy.sh"
 source "${PROJECT_ROOT}/scripts/g3g-g0-package-policy.sh"
 source "${PROJECT_ROOT}/scripts/g3g-manual-package-policy.sh"
-if [[ "${g3g_tuple_requested}" == 1 || "${g3g_g0_tuple_requested}" == 1 || "${g3g_manual_tuple_requested}" == 1 ]]; then
+source "${PROJECT_ROOT}/scripts/g3g-p2g2-package-policy.sh"
+if [[ "${g3g_tuple_requested}" == 1 || "${g3g_g0_tuple_requested}" == 1 || "${g3g_manual_tuple_requested}" == 1 || "${g3g_p2g2_tuple_requested}" == 1 ]]; then
   e3_tuple_requested=0
   m3_tuple_requested=0
   m3t_tuple_requested=0
@@ -500,6 +512,23 @@ if [[ "${e3_tuple_requested}" == 1 ]]; then
         "${PROJECT_ROOT}/native/e3_diagnostic_destinations.c"
       )
     fi
+elif [[ "${g3g_p2g2_tuple_requested}" == 1 ]]; then
+    package_policy=g3g-p2g2-public-aggregate
+    undefined_symbols="${g3g_p2g2_prefix}_undefined_symbols.txt"
+    package_public_strings="${g3g_p2g2_prefix}_public_strings.txt"
+    package_source_closure="${g3g_p2g2_prefix}_source_closure.txt"
+    package_native_source_closure="${g3g_p2g2_prefix}_native_source_closure.txt"
+    package_native_sources=(
+      "${PROJECT_ROOT}/native/data_io.c"
+      "${PROJECT_ROOT}/native/checkpoint_io.c"
+      "${PROJECT_ROOT}/native/kernel_abi.c"
+      "${PROJECT_ROOT}/src/eshkol_transformer/m3_i64_integration.c"
+      "${PROJECT_ROOT}/native/t1_i64_shell.c"
+      "${PROJECT_ROOT}/src/eshkol_transformer/m3_call_f32_integration.c"
+      "${PROJECT_ROOT}/src/eshkol_transformer/m3_model.c"
+      "${PROJECT_ROOT}/native/a2_kv_cache.c"
+      "${PROJECT_ROOT}/src/eshkol_transformer/g3c4_model_owner.c"
+    )
 elif [[ "${g3g_manual_tuple_requested}" == 1 ]]; then
     package_policy=g3g-manual-public-aggregate
     undefined_symbols="${g3g_manual_prefix}_undefined_symbols.txt"
@@ -1139,7 +1168,7 @@ if [[ "${package_policy}" == cli3-tr3-aggregate || \
 fi
 
 g3g_package_policy=0
-if [[ "${package_policy}" == g3g-public-aggregate || "${package_policy}" == g3g-g0-public-aggregate || "${package_policy}" == g3g-manual-public-aggregate ]]; then
+if [[ "${package_policy}" == g3g-public-aggregate || "${package_policy}" == g3g-g0-public-aggregate || "${package_policy}" == g3g-manual-public-aggregate || "${package_policy}" == g3g-p2g2-public-aggregate ]]; then
   g3g_package_policy=1
 fi
 e3_private_test_sanitize=0
@@ -1799,7 +1828,7 @@ elif [[ "${package_policy}" == m3-model-aggregate || \
       "${package_policy}" == m3t-diagnostic-aggregate ]]; then
   package_bridge_flags+=(-DET_M3T_PACKAGE_BUILD -I "${PROJECT_ROOT}/src")
 fi
-if [[ "${package_policy}" == g3g-manual-public-aggregate ]]; then
+if [[ "${package_policy}" == g3g-manual-public-aggregate || "${package_policy}" == g3g-p2g2-public-aggregate ]]; then
   package_bridge_flags+=(
     -DET_G3C4_I2_CONSTRUCTION_PRIVATE -DET_G3C4_NATIVE_OWNER_PRIVATE)
 fi
@@ -1973,6 +2002,8 @@ if [[ "${#package_native_sources[@]}" -gt 0 ]]; then
     elif [[ ( "${cli3_generate_fixture}" == 1 || "${cli3_production_generate}" == 1 ) &&
             "${package_native_source}" == "${PROJECT_ROOT}/native/a2_kv_cache.c" ]]; then
       package_source_flags=(-DET_A2_KV_CACHE_STORAGE_QUERY_PRIVATE)
+    elif [[ "${package_policy}" == g3g-p2g2-public-aggregate ]]; then
+      source "${PROJECT_ROOT}/scripts/g3g-p2g2-native-flags.sh"
     elif [[ "${g3g_package_policy}" == 1 &&
           "${package_native_source}" == "${PROJECT_ROOT}/src/eshkol_transformer/g3t_transport.c" ]]; then
       package_source_flags=(
@@ -2067,6 +2098,8 @@ elif [[ "${package_policy}" == g3g-g0-public-aggregate ]]; then
   source "${PROJECT_ROOT}/scripts/g3g-g0-native-inputs.sh"
 elif [[ "${package_policy}" == g3g-manual-public-aggregate ]]; then
   source "${PROJECT_ROOT}/scripts/g3g-manual-native-inputs.sh"
+elif [[ "${package_policy}" == g3g-p2g2-public-aggregate ]]; then
+  source "${PROJECT_ROOT}/scripts/g3g-p2g2-native-inputs.sh"
 elif [[ "${g3g_package_policy}" == 1 ]]; then
   source "${PROJECT_ROOT}/scripts/g3g-native-inputs.sh"
 elif [[ "${package_policy}" == m3t-diagnostic-aggregate ]]; then

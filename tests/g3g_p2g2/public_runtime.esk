@@ -1,0 +1,501 @@
+(require transformer.config)
+(require transformer.module)
+(require transformer.tokenizer)
+(require transformer.generation_p2g2)
+(require transformer.error_consumer)
+
+(define checks 0)
+(define (check label condition)
+  (if condition
+      (set! checks (+ checks 1))
+      (begin
+        (display "G3G-P2G2-PUBLIC-FAIL: ")
+        (display label)
+        (newline)
+        (exit 1))))
+
+(define (check2 label detail condition)
+  (if condition
+      (set! checks (+ checks 1))
+      (begin
+        (display "G3G-P2G2-PUBLIC-FAIL: ")
+        (display label)
+        (display " ")
+        (display detail)
+        (newline)
+        (exit 1))))
+
+(define (expect-error label category operation thunk)
+  (check label
+    (guard (e
+             ((transformer-error? e)
+              (and (eq? (transformer-error-category e) category)
+                   (eq? (transformer-error-operation e) operation)
+                   (string? (transformer-error-message e))
+                   (list? (transformer-error-details e))
+                   (eq? (transformer-error-cause e) #f)))
+             (#t #f))
+      (thunk)
+      #f)))
+
+(define (bytes-equal? left right)
+  (and (bytevector? left)
+       (bytevector? right)
+       (= (bytevector-length left) (bytevector-length right))
+       (let loop ((i 0))
+         (if (= i (bytevector-length left))
+             #t
+             (and (= (bytevector-u8-ref left i) (bytevector-u8-ref right i))
+                  (loop (+ i 1)))))))
+
+(define (rng-snapshot? v)
+  (and (vector? v)
+       (= (vector-length v) 5)
+       (eq? (vector-ref v 0) 'g3.philox4x32-10.categorical-f32.v1)
+       (= (vector-ref v 1) 1)
+       (>= (vector-ref v 2) 0)))
+
+(define (rng-equal? a b)
+  (and (rng-snapshot? a)
+       (rng-snapshot? b)
+       (= (vector-ref a 1) (vector-ref b 1))
+       (= (vector-ref a 2) (vector-ref b 2))
+       (= (vector-ref a 3) (vector-ref b 3))
+       (= (vector-ref a 4) (vector-ref b 4))))
+
+(define (p2g2-seed-config sampling seed eos)
+  (list ':profile 'diagnostic-c4-p2g2
+        ':sampling sampling
+        ':temperature-bits 1065353216
+        ':top-k (if (eq? sampling 'greedy) 256 17)
+        ':top-p-bits (if (eq? sampling 'greedy) 1065353216 1056964608)
+        ':max-new-tokens 2
+        ':eos eos
+        ':seed seed))
+
+(define (p2g2-rng-config sampling rng eos)
+  (list ':profile 'diagnostic-c4-p2g2
+        ':sampling sampling
+        ':temperature-bits 1065353216
+        ':top-k (if (eq? sampling 'greedy) 256 17)
+        ':top-p-bits (if (eq? sampling 'greedy) 1065353216 1056964608)
+        ':max-new-tokens 2
+        ':eos eos
+        ':rng rng))
+
+;;; 1. Public tokenizer and C4 model setup via canonical transformer.* facades.
+(define resolved-config
+  (config-resolve
+    (config-parse
+      "{\"config-schema-major\":1,\"config-schema-minor\":0,\"model.context-length\":4,\"model.hidden-size\":4,\"model.layer-count\":1,\"model.query-head-count\":2,\"model.vocabulary-size\":256,\"run.seed\":1729}")
+    '()))
+(define tokenizer (tokenizer-byte resolved-config))
+(check "byte tokenizer vocab size is 256" (= (tokenizer-vocab-size tokenizer) 256))
+(check "byte tokenizer fingerprint is non-empty string"
+       (and (string? (tokenizer-fingerprint tokenizer))
+            (> (string-length (tokenizer-fingerprint tokenizer)) 0)))
+
+(define model (p2g2-model-create-seeded 1729))
+(check "model eval mode succeeds" (module-eval! model))
+(let ((sd (module-state-dict model)))
+  (check "state-dict roundtrip works on P2/G2 model"
+         (and (module-load-state-dict! model sd)
+              (state-dict-release! sd))))
+
+(define t1-a (tokenizer-encode tokenizer (bytevector 0 255)))
+(define t1-b (tokenizer-encode tokenizer (bytevector 7 11)))
+(define t1-c (tokenizer-encode tokenizer (bytevector 65 66)))
+(check "T1 decode roundtrip"
+       (and (bytes-equal? (tokenizer-decode tokenizer t1-a) (bytevector 0 255))
+            (bytes-equal? (tokenizer-decode tokenizer t1-b) (bytevector 7 11))
+            (bytes-equal? (tokenizer-decode tokenizer t1-c) (bytevector 65 66))))
+
+(define prompt-a (p2g2-generation-input-create t1-a))
+(define prompt-b (p2g2-generation-input-create t1-b))
+(define prompt-c (p2g2-generation-input-create t1-c))
+
+;;; Helper to validate a P2/G2 generation result and detached copy invariants.
+(define (verify-result label result expected-count expected-reason expected-cache)
+  (let* ((count (p2g2-generation-result-token-count result))
+         (reason (p2g2-generation-result-stop-reason result))
+         (cache-len (p2g2-generation-result-cache-length result))
+         (ids-val (p2g2-generation-result-ids result))
+         (ids-vec (vector-ref ids-val 2))
+         (text-list (p2g2-generation-result-text result))
+         (text-bv (car text-list))
+         (rng-snap (p2g2-generation-result-rng result))
+         (id0 (vector-ref ids-vec 0))
+         (id1 (if (= count 2) (vector-ref ids-vec 1) 0)))
+    (check2 label "count/reason/cache"
+            (and (= count expected-count)
+                 (eq? reason expected-reason)
+                 (= cache-len expected-cache)))
+    (check2 label "ids batched [1, count] shape and byte range"
+            (and (vector? ids-val)
+                 (= (vector-length ids-val) 3)
+                 (= (vector-ref ids-val 0) expected-count)
+                 (equal? (vector-ref ids-val 1) (list 1 expected-count))
+                 (vector? ids-vec)
+                 (= (vector-length ids-vec) expected-count)
+                 (>= id0 0) (<= id0 255)
+                 (if (= expected-count 2)
+                     (and (>= id1 0) (<= id1 255))
+                     #t)))
+    (check2 label "decoded text bytes match generated IDs"
+            (and (pair? text-list)
+                 (null? (cdr text-list))
+                 (bytevector? text-bv)
+                 (= (bytevector-length text-bv) expected-count)
+                 (= (bytevector-u8-ref text-bv 0) id0)
+                 (if (= expected-count 2)
+                     (= (bytevector-u8-ref text-bv 1) id1)
+                     #t)))
+    (check2 label "detached 5-slot Philox RNG snapshot"
+            (rng-snapshot? rng-snap))
+    ;; Mutating returned text/ids/RNG copies must not corrupt stored result.
+    (let ((orig-ctr (vector-ref rng-snap 3)))
+      (bytevector-u8-set! text-bv 0 (bitwise-and (+ id0 1) 255))
+      (vector-set! ids-vec 0 (bitwise-and (+ id0 1) 255))
+      (vector-set! rng-snap 3 (+ orig-ctr 99))
+      (let ((re-text (car (p2g2-generation-result-text result)))
+            (re-ids (vector-ref (p2g2-generation-result-ids result) 2))
+            (re-rng (p2g2-generation-result-rng result)))
+        (check2 label "accessors return fresh detached copies"
+                (and (= (bytevector-u8-ref re-text 0) id0)
+                     (= (vector-ref re-ids 0) id0)
+                     (= (vector-ref re-rng 3) orig-ctr)))))
+    (vector id0 id1 (p2g2-generation-result-rng result))))
+
+;;; 2. Greedy mode: all three branches (2-token non-EOS, 1-token first-EOS,
+;;;    2-token second-EOS), plus detached survival after generator close.
+(define (run-greedy-suite)
+  (let* ((g-base (p2g2-generator-create model tokenizer
+                   (p2g2-seed-config 'greedy 7 #f)))
+         (r-a (p2g2-generator-generate! g-base prompt-a))
+         (info-a (verify-result "greedy non-EOS prompt-a" r-a 2 'max-new-tokens 4))
+         (r-b (p2g2-generator-generate! g-base prompt-b))
+         (info-b (verify-result "greedy non-EOS prompt-b" r-b 2 'max-new-tokens 4))
+         (r-c (p2g2-generator-generate! g-base prompt-c))
+         (info-c (verify-result "greedy non-EOS prompt-c" r-c 2 'max-new-tokens 4)))
+    ;; Greedy mode performs zero RNG draws.
+    (check "greedy RNG counter stays 0"
+           (and (= (vector-ref (vector-ref info-a 2) 3) 0)
+                (= (vector-ref (vector-ref info-b 2) 3) 0)
+                (= (vector-ref (vector-ref info-c 2) 3) 0)))
+    ;; Detached results survive generator close (and close is idempotent).
+    (check "greedy generator close is idempotent"
+           (and (p2g2-generator-close! g-base)
+                (p2g2-generator-close! g-base)))
+    (check "detached greedy results survive generator close"
+           (and (= (p2g2-generation-result-token-count r-a) 2)
+                (eq? (p2g2-generation-result-stop-reason r-a) 'max-new-tokens)
+                (= (p2g2-generation-result-cache-length r-a) 4)
+                (= (vector-ref (vector-ref (p2g2-generation-result-ids r-a) 2) 0)
+                   (vector-ref info-a 0))
+                (= (vector-ref (vector-ref (p2g2-generation-result-ids r-a) 2) 1)
+                   (vector-ref info-a 1))))
+    ;; Pick a prompt whose greedy (id0, id1) are distinct so second-EOS truly fires.
+    (let* ((chosen
+             (cond ((not (= (vector-ref info-a 0) (vector-ref info-a 1)))
+                    (vector prompt-a (vector-ref info-a 0) (vector-ref info-a 1)))
+                   ((not (= (vector-ref info-b 0) (vector-ref info-b 1)))
+                    (vector prompt-b (vector-ref info-b 0) (vector-ref info-b 1)))
+                   (else
+                    (vector prompt-c (vector-ref info-c 0) (vector-ref info-c 1)))))
+           (eos-prompt (vector-ref chosen 0))
+           (id0 (vector-ref chosen 1))
+           (id1 (vector-ref chosen 2)))
+      (check "found greedy prompt with distinct first and second tokens"
+             (not (= id0 id1)))
+      ;; Branch 1: 1-token first-EOS (count=1, 'eos, cache=3).
+      (let* ((g-eos1 (p2g2-generator-create model tokenizer
+                       (p2g2-seed-config 'greedy 7 id0)))
+             (res1 (p2g2-generator-generate! g-eos1 eos-prompt))
+             (info1 (verify-result "greedy first-EOS" res1 1 'eos 3)))
+        (check "greedy first-EOS exact ID and byte"
+               (and (= (vector-ref info1 0) id0)
+                    (bytes-equal? (car (p2g2-generation-result-text res1))
+                                  (bytevector id0))))
+        (check "greedy first-EOS release and close"
+               (and (p2g2-generation-result-release! res1)
+                    (p2g2-generation-result-release! res1)
+                    (p2g2-generator-close! g-eos1))))
+      ;; Branch 2: 2-token second-EOS (count=2, 'eos, cache=4).
+      (let* ((g-eos2 (p2g2-generator-create model tokenizer
+                       (p2g2-seed-config 'greedy 7 id1)))
+             (res2 (p2g2-generator-generate! g-eos2 eos-prompt))
+             (info2 (verify-result "greedy second-EOS" res2 2 'eos 4)))
+        (check "greedy second-EOS exact IDs and bytes"
+               (and (= (vector-ref info2 0) id0)
+                    (= (vector-ref info2 1) id1)
+                    (bytes-equal? (car (p2g2-generation-result-text res2))
+                                  (bytevector id0 id1))))
+        (check "greedy second-EOS release and close"
+               (and (p2g2-generation-result-release! res2)
+                    (p2g2-generator-close! g-eos2)))))
+    ;; Release non-EOS results idempotently.
+    (check "greedy non-EOS results release idempotently"
+           (and (p2g2-generation-result-release! r-a)
+                (p2g2-generation-result-release! r-a)
+                (p2g2-generation-result-release! r-b)
+                (p2g2-generation-result-release! r-c)))))
+
+;;; 3. Categorical mode: all three branches (2-token non-EOS, 1-token first-EOS,
+;;;    2-token second-EOS) + RNG continuation (:rng passed to next generator).
+(define (run-categorical-suite)
+  (let* ((g-cat (p2g2-generator-create model tokenizer
+                  (p2g2-seed-config 'categorical 19 #f)))
+         ;; First call: advances RNG counter 0 -> 2.
+         (r1 (p2g2-generator-generate! g-cat prompt-b))
+         (info1 (verify-result "categorical non-EOS call 1" r1 2 'max-new-tokens 4))
+         (id0 (vector-ref info1 0))
+         (id1 (vector-ref info1 1))
+         (rng1 (vector-ref info1 2))
+         ;; Second call on same generator: advances RNG counter 2 -> 4.
+         (r2 (p2g2-generator-generate! g-cat prompt-a))
+         (info2 (verify-result "categorical non-EOS call 2" r2 2 'max-new-tokens 4))
+         (next-id0 (vector-ref info2 0))
+         (next-id1 (vector-ref info2 1))
+         (rng2 (vector-ref info2 2)))
+    (check "categorical RNG counter progresses 0 -> 2 -> 4"
+           (and (= (vector-ref rng1 3) 2)
+                (= (vector-ref rng2 3) 4)))
+    ;; RNG continuation: pass detached 5-slot snapshot rng1 into a fresh generator!
+    (let* ((g-cont (p2g2-generator-create model tokenizer
+                     (p2g2-rng-config 'categorical rng1 #f)))
+           (r-cont (p2g2-generator-generate! g-cont prompt-a))
+           (info-cont (verify-result "categorical :rng continuation"
+                        r-cont 2 'max-new-tokens 4)))
+      (check "categorical :rng continuation reproduces exact IDs, text, and final RNG"
+             (and (= (vector-ref info-cont 0) next-id0)
+                  (= (vector-ref info-cont 1) next-id1)
+                  (bytes-equal? (car (p2g2-generation-result-text r-cont))
+                                (bytevector next-id0 next-id1))
+                  (rng-equal? (vector-ref info-cont 2) rng2)))
+      (check "release continuation generator and result"
+             (and (p2g2-generation-result-release! r-cont)
+                  (p2g2-generator-close! g-cont))))
+    ;; Branch 1: Categorical 1-token first-EOS (count=1, 'eos, cache=3, 1 draw).
+    (let* ((g-eos1 (p2g2-generator-create model tokenizer
+                     (p2g2-seed-config 'categorical 19 id0)))
+           (res1 (p2g2-generator-generate! g-eos1 prompt-b))
+           (e1-info (verify-result "categorical first-EOS" res1 1 'eos 3))
+           (e1-rng (vector-ref e1-info 2)))
+      (check "categorical first-EOS exact ID, byte, and 1 RNG draw"
+             (and (= (vector-ref e1-info 0) id0)
+                  (bytes-equal? (car (p2g2-generation-result-text res1))
+                                (bytevector id0))
+                  (= (vector-ref e1-rng 3) 1)))
+      ;; Continuation from 1-draw first-EOS RNG snapshot!
+      (let* ((g-after-eos1 (p2g2-generator-create model tokenizer
+                             (p2g2-rng-config 'categorical e1-rng #f)))
+             (r-after (p2g2-generator-generate! g-after-eos1 prompt-a))
+             (a-info (verify-result "categorical continuation after first-EOS"
+                       r-after 2 'max-new-tokens 4)))
+        (check "continuation after first-EOS advances RNG counter 1 -> 3"
+               (= (vector-ref (vector-ref a-info 2) 3) 3))
+        (check "release post-first-EOS continuation owners"
+               (and (p2g2-generation-result-release! r-after)
+                    (p2g2-generator-close! g-after-eos1))))
+      (check "release categorical first-EOS owners"
+             (and (p2g2-generation-result-release! res1)
+                  (p2g2-generator-close! g-eos1))))
+    ;; Branch 2: Categorical 2-token second-EOS (count=2, 'eos, cache=4, 2 draws).
+    ;; Find a seed/prompt pair with distinct id0 and id1 (trying seed 19, 23, 29).
+    (let* ((cat-eos2-setup
+             (if (not (= id0 id1))
+                 (vector 19 prompt-b id0 id1 rng1)
+                 (if (not (= next-id0 next-id1))
+                     (vector #f prompt-a next-id0 next-id1 rng2)
+                     (let* ((g-alt (p2g2-generator-create model tokenizer
+                                     (p2g2-seed-config 'categorical 29 #f)))
+                            (r-alt (p2g2-generator-generate! g-alt prompt-c))
+                            (i-alt (verify-result "categorical alt non-EOS"
+                                     r-alt 2 'max-new-tokens 4)))
+                       (p2g2-generation-result-release! r-alt)
+                       (p2g2-generator-close! g-alt)
+                       (vector 29 prompt-c (vector-ref i-alt 0)
+                               (vector-ref i-alt 1) (vector-ref i-alt 2))))))
+           (s-seed (vector-ref cat-eos2-setup 0))
+           (s-prompt (vector-ref cat-eos2-setup 1))
+           (s-id0 (vector-ref cat-eos2-setup 2))
+           (s-id1 (vector-ref cat-eos2-setup 3))
+           (s-rng (vector-ref cat-eos2-setup 4)))
+      (check "found categorical case with distinct first and second tokens"
+             (not (= s-id0 s-id1)))
+      (let* ((cfg (if s-seed
+                      (p2g2-seed-config 'categorical s-seed s-id1)
+                      (p2g2-rng-config 'categorical rng1 s-id1)))
+             (g-eos2 (p2g2-generator-create model tokenizer cfg))
+             (res2 (p2g2-generator-generate! g-eos2 s-prompt))
+             (e2-info (verify-result "categorical second-EOS" res2 2 'eos 4)))
+        (check "categorical second-EOS exact IDs, bytes, and RNG parity"
+               (and (= (vector-ref e2-info 0) s-id0)
+                    (= (vector-ref e2-info 1) s-id1)
+                    (bytes-equal? (car (p2g2-generation-result-text res2))
+                                  (bytevector s-id0 s-id1))
+                    (rng-equal? (vector-ref e2-info 2) s-rng)))
+        (check "release categorical second-EOS owners"
+               (and (p2g2-generation-result-release! res2)
+                    (p2g2-generator-close! g-eos2)))))
+    (check "release categorical base owners"
+           (and (p2g2-generation-result-release! r1)
+                (p2g2-generation-result-release! r2)
+                (p2g2-generator-close! g-cat)))))
+
+;;; 4. Negative / boundary tests with exact public E1 errors and cause #f.
+(define (run-negative-suite)
+  ;; Invalid model seed.
+  (expect-error "negative seed rejected" 'invalid-argument 'p2g2-model-create-seeded
+    (lambda () (p2g2-model-create-seeded -1)))
+  (expect-error "non-integer seed rejected" 'invalid-argument 'p2g2-model-create-seeded
+    (lambda () (p2g2-model-create-seeded "1729")))
+
+  ;; Forged generator / input / result shells.
+  (let ((foreign (vector 'foreign))
+        (copied-res (vector 'g3c4-p2g2-facade-result-private)))
+    (expect-error "forged generator in generate!" 'invalid-argument 'p2g2-generator-generate!
+      (lambda () (p2g2-generator-generate! foreign prompt-a)))
+    (expect-error "forged generator in close!" 'invalid-argument 'p2g2-generator-close!
+      (lambda () (p2g2-generator-close! foreign)))
+    (expect-error "forged input in input-create" 'invalid-argument 'p2g2-generation-input-create
+      (lambda () (p2g2-generation-input-create foreign)))
+    (expect-error "forged input in tensor-release!" 'invalid-argument 'p2g2-generation-tensor-release!
+      (lambda () (p2g2-generation-tensor-release! foreign)))
+    (expect-error "forged result in token-count" 'invalid-argument 'p2g2-generation-result-token-count
+      (lambda () (p2g2-generation-result-token-count copied-res)))
+    (expect-error "forged result in stop-reason" 'invalid-argument 'p2g2-generation-result-stop-reason
+      (lambda () (p2g2-generation-result-stop-reason copied-res)))
+    (expect-error "forged result in ids" 'invalid-argument 'p2g2-generation-result-ids
+      (lambda () (p2g2-generation-result-ids copied-res)))
+    (expect-error "forged result in text" 'invalid-argument 'p2g2-generation-result-text
+      (lambda () (p2g2-generation-result-text copied-res)))
+    (expect-error "forged result in cache-length" 'invalid-argument 'p2g2-generation-result-cache-length
+      (lambda () (p2g2-generation-result-cache-length copied-res)))
+    (expect-error "forged result in rng" 'invalid-argument 'p2g2-generation-result-rng
+      (lambda () (p2g2-generation-result-rng copied-res)))
+    (expect-error "forged result in result-release!" 'invalid-argument 'p2g2-generation-result-release!
+      (lambda () (p2g2-generation-result-release! copied-res))))
+
+  ;; Wrong prompt length (0, 1, 3 bytes).
+  (expect-error "0-byte prompt rejected" 'shape-mismatch 'p2g2-generation-input-create
+    (lambda () (p2g2-generation-input-create (tokenizer-encode tokenizer (bytevector)))))
+  (expect-error "1-byte prompt rejected" 'shape-mismatch 'p2g2-generation-input-create
+    (lambda () (p2g2-generation-input-create (tokenizer-encode tokenizer (bytevector 65)))))
+  (expect-error "3-byte prompt rejected" 'shape-mismatch 'p2g2-generation-input-create
+    (lambda () (p2g2-generation-input-create (tokenizer-encode tokenizer (bytevector 65 66 67)))))
+
+  ;; Wrong :max-new-tokens (1 and 3).
+  (expect-error "max-new-tokens=1 rejected" 'invalid-argument 'p2g2-generator-create
+    (lambda ()
+      (p2g2-generator-create model tokenizer
+        (list ':profile 'diagnostic-c4-p2g2 ':sampling 'greedy
+              ':temperature-bits 1065353216 ':top-k 256 ':top-p-bits 1065353216
+              ':max-new-tokens 1 ':eos #f ':seed 7))))
+  (expect-error "max-new-tokens=3 rejected" 'invalid-argument 'p2g2-generator-create
+    (lambda ()
+      (p2g2-generator-create model tokenizer
+        (list ':profile 'diagnostic-c4-p2g2 ':sampling 'greedy
+              ':temperature-bits 1065353216 ':top-k 256 ':top-p-bits 1065353216
+              ':max-new-tokens 3 ':eos #f ':seed 7))))
+
+  ;; Wrong :profile.
+  (expect-error "wrong profile diagnostic-c4 rejected" 'invalid-argument 'p2g2-generator-create
+    (lambda ()
+      (p2g2-generator-create model tokenizer
+        (list ':profile 'diagnostic-c4 ':sampling 'greedy
+              ':temperature-bits 1065353216 ':top-k 256 ':top-p-bits 1065353216
+              ':max-new-tokens 2 ':eos #f ':seed 7))))
+
+  ;; Invalid :eos (256, -1).
+  (expect-error "eos=256 rejected" 'invalid-argument 'p2g2-generator-create
+    (lambda () (p2g2-generator-create model tokenizer
+                 (p2g2-seed-config 'greedy 7 256))))
+  (expect-error "eos=-1 rejected" 'invalid-argument 'p2g2-generator-create
+    (lambda () (p2g2-generator-create model tokenizer
+                 (p2g2-seed-config 'greedy 7 -1))))
+
+  ;; Malformed :rng snapshot and bogus :rng value.
+  (expect-error "malformed :rng snapshot rejected" 'invalid-argument 'p2g2-generator-create
+    (lambda ()
+      (p2g2-generator-create model tokenizer
+        (p2g2-rng-config 'categorical
+          (vector 'g3.philox4x32-10.categorical-f32.v1 99 0 0 0) #f))))
+  (expect-error "non-vector :rng rejected" 'invalid-argument 'p2g2-generator-create
+    (lambda ()
+      (p2g2-generator-create model tokenizer
+        (p2g2-rng-config 'categorical 42 #f))))
+
+  ;; Train-mode model rejection (both create and generate!).
+  (let ((g-live (p2g2-generator-create model tokenizer
+                  (p2g2-seed-config 'greedy 7 #f))))
+    (check "switch model to train mode" (module-train! model))
+    (expect-error "train-mode model rejected at generator-create"
+      'invalid-state 'p2g2-generator-create
+      (lambda () (p2g2-generator-create model tokenizer
+                   (p2g2-seed-config 'greedy 7 #f))))
+    (expect-error "train-mode model rejected at generator-generate!"
+      'invalid-state 'p2g2-generator-generate!
+      (lambda () (p2g2-generator-generate! g-live prompt-a)))
+    (check "restore model to eval mode" (module-eval! model))
+    ;; Confirm generator still works cleanly after restoring eval mode.
+    (let ((r-ok (p2g2-generator-generate! g-live prompt-a)))
+      (check "generator recovers after restoring eval mode"
+             (= (p2g2-generation-result-token-count r-ok) 2))
+      ;; Release result and verify all result accessors reject dead result.
+      (check "release result idempotently"
+             (and (p2g2-generation-result-release! r-ok)
+                  (p2g2-generation-result-release! r-ok)))
+      (expect-error "released result token-count rejected"
+        'invalid-state 'p2g2-generation-result-token-count
+        (lambda () (p2g2-generation-result-token-count r-ok)))
+      (expect-error "released result stop-reason rejected"
+        'invalid-state 'p2g2-generation-result-stop-reason
+        (lambda () (p2g2-generation-result-stop-reason r-ok)))
+      (expect-error "released result ids rejected"
+        'invalid-state 'p2g2-generation-result-ids
+        (lambda () (p2g2-generation-result-ids r-ok)))
+      (expect-error "released result text rejected"
+        'invalid-state 'p2g2-generation-result-text
+        (lambda () (p2g2-generation-result-text r-ok)))
+      (expect-error "released result cache-length rejected"
+        'invalid-state 'p2g2-generation-result-cache-length
+        (lambda () (p2g2-generation-result-cache-length r-ok)))
+      (expect-error "released result rng rejected"
+        'invalid-state 'p2g2-generation-result-rng
+        (lambda () (p2g2-generation-result-rng r-ok))))
+    ;; Wrong input argument (forged/model) on live generator.
+    (expect-error "forged input in generate!" 'invalid-argument 'p2g2-generator-generate!
+      (lambda () (p2g2-generator-generate! g-live (vector 'foreign))))
+    ;; Released input rejected on live generator.
+    (let ((temp-in (p2g2-generation-input-create t1-a)))
+      (check "release temp input idempotently"
+             (and (p2g2-generation-tensor-release! temp-in)
+                  (p2g2-generation-tensor-release! temp-in)))
+      (expect-error "released input rejected at generate!"
+        'invalid-state 'p2g2-generator-generate!
+        (lambda () (p2g2-generator-generate! g-live temp-in))))
+    ;; Closed generator rejected.
+    (check "close generator idempotently"
+           (and (p2g2-generator-close! g-live)
+                (p2g2-generator-close! g-live)))
+    (expect-error "closed generator rejected at generate!"
+      'invalid-state 'p2g2-generator-generate!
+      (lambda () (p2g2-generator-generate! g-live prompt-a)))))
+
+(run-greedy-suite)
+(run-categorical-suite)
+(run-negative-suite)
+
+;;; Cleanly release all remaining owned inputs and verify idempotent release.
+(check "release prompt-a/b/c idempotently"
+       (and (p2g2-generation-tensor-release! prompt-a)
+            (p2g2-generation-tensor-release! prompt-a)
+            (p2g2-generation-tensor-release! prompt-b)
+            (p2g2-generation-tensor-release! prompt-b)
+            (p2g2-generation-tensor-release! prompt-c)
+            (p2g2-generation-tensor-release! prompt-c)))
+
+(display "G3G-P2G2-PUBLIC-PASS: checks=")
+(display checks)
+(newline)

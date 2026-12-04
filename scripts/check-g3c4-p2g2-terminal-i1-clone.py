@@ -247,6 +247,9 @@ def check_confinement():
         "scripts/test-g3c4-p2g2-facade.sh",
         "tests/g3c4/test_p2_g2_terminal_idle_input.py",
         "tests/q0/test_python_isolation.py",
+        "native/g3g_p2g2_package_root.esk",
+        "native/g3g_p2g2_package_source_closure.txt",
+        "docs/g3/G3_C4_P2_G2_PUBLIC_PACKAGE.md",
     }
     extra = files - allowed
     need(not extra,

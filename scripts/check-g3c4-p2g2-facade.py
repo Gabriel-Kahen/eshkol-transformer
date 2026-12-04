@@ -269,6 +269,13 @@ def check_confinement():
         "scripts/check-g3c4-p2g2-terminal-carrier-retirement.py",
         "tests/g3c4/test_p2_g2_terminal_idle_input.py",
         "tests/q0/test_python_isolation.py",
+        "docs/ROADMAP.md",
+        "docs/g3/G3_C4_P2_G2_PUBLIC_PACKAGE.md",
+        "native/g3g_p2g2_package_root.esk",
+        "native/g3g_p2g2_package_source_closure.txt",
+        "native/g3g_p2g2_public_extension.esk",
+        "scripts/check-g3g-p2g2-package.py",
+        "tests/g3g_p2g2/public_runtime.esk",
     }
     extra = files - allowed
     need(not extra,
