@@ -4,25 +4,36 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
 
 ## Current integration
 
-- The Wave 3 pinned stack (`codex/wave3-pinned-stack-20261204`) combines three
-  pinned `fe9dfd52` Ubuntu 22.04 / LLVM 21.1.8 qualified candidates with
-  independent source-and-test review (PASS, zero blocking findings):
+- The Wave 3 P2/G2 public rollup (`codex/wave3-p2g2-public-rollup-20261204`)
+  composes PR #304 (`codex/wave3-pinned-stack-20261204`), PR #305
+  (`codex/g3c4-p2g2-save-reload-20261204`, `599b645e`), PR #306
+  (`codex/g3g-p2g2-public-package-20261204`, `46a95ee9`), and PR #307
+  (`codex/cli3-p2g2-generate-20261204`, `8b4f3b9b`), alongside PR #303
+  (`codex/tr3-public-ci-admission-20261130`, `216d4069`) for required
+  `tr3-public-installed` CI admission:
   1. [C2 handler-order #121](C2_HANDLER_ORDER.md) and
      [E3-P1 final-runtime #108](E3_P1_MODES.md) gates bound to `fe9dfd52` with
      clean exit-0 pinned receipts and live `nm`/provenance validation.
   2. `CLI3` cross-command resumed (`1+1`) vs uninterrupted (`2`) parity in
      `scripts/test-cli3-cross-command-chain.sh`, checking byte-identical C2
      checkpoints and downstream `evaluate`/`generate` outputs.
-  3. The `G3-C4` `P2/G2` multi-token (`1..2` + EOS) stack in
-     [G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md](g3/G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md):
-     call-bound A2 committed-read and staged-view leases, private Eshkol
-     same-call terminal close (`checks=3199` native, `checks=104` AOT),
-     detached logical I1 clone (`checks=2884` + `398` native, `checks=115` AOT),
-     and opt-in `diagnostic-c4-p2g2` multi-token + EOS facade
-     (`checks=2037` native, `checks=109` AOT) with zero extra `g3c4_model_owner.c`
-     symbols and zero installed G1/CLI3 drift. Hosted CI, trained-model P2/G2
-     save/reload, and installed `transformer.generation`/`CLI3` P2/G2 dispatch
-     remain the next Wave 3 gates.
+  3. Complete `G3-C4` `P2/G2` multi-token (`1..2` + EOS) stack in
+     [G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md](g3/G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md)
+     and [G3_C4_P2_G2_PUBLIC_PACKAGE.md](g3/G3_C4_P2_G2_PUBLIC_PACKAGE.md):
+     call-bound A2 committed-read/staged-view leases, private Eshkol same-call
+     terminal close (`checks=3199` native, `checks=104` AOT), detached logical
+     I1 clone (`checks=2884` + `398` native, `checks=115` AOT), opt-in facade
+     (`checks=2037` native, `checks=109` AOT), C1 save/reload & trained-weight
+     witness (`in-process checks=207`, `fresh-process parity cases=6` across
+     normal/repeat/ASan+UBSan+LSan), localized installed public `G3-G` `P2/G2`
+     package (`lib/transformer/generation_p2g2.esk` + byte-identical two-build
+     `libeshkol_transformer_g3g_p2g2.a`, `checks=121` across normal/repeat/ASan+UBSan+LSan,
+     0 private symbol leaks), and public Eshkol-native `CLI3` `P2/G2` executable
+     (`src/eshkol_transformer/cli_p2g2.esk`, `positive=11 negative=31` across
+     normal/repeat/ASan+UBSan+LSan, 0 private symbol leaks). Every slice passed
+     independent source-and-test review with zero blocking findings and zero
+     installed P1/G1/CLI3 drift. Hosted CI admission, `E3` Stage 3 / retention
+     qualification, and wider `C>4`/`N>1` profiles remain the remaining Wave 3 gates.
 
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree

@@ -1,0 +1,1016 @@
+(load "m3_package_root.esk")
+(load "g3c4_i2_construction_extension.esk")
+(load "g3c4_model_extension.esk")
+(load "g3c4_call_entry_extension.esk")
+(load "g3c4_t1_output_decode_extension.esk")
+(load "g3c4_output_envelope_extension.esk")
+(load "g3c4_p2g2_ownership_extension.esk")
+(load "g3c4_p2g2_protected_scope_extension.esk")
+(load "g3c4_p2g2_t1_prefix_coordinator_extension.esk")
+(load "g3c4_p2g2_terminal_idle_input_extension.esk")
+(load "g3c4_p2g2_terminal_carriers_extension.esk")
+(load "g3c4_p2g2_terminal_carrier_retirement_extension.esk")
+(load "g3c4_p2g2_terminal_close_extension.esk")
+(load "g3c4_p2g2_terminal_i1_clone_extension.esk")
+(load "g3c4_p2g2_facade_extension.esk")
+(require c1_sha256)
+
+(extern i64 sr-idle ptr
+        :real et_g3c4_terminal_close_test_idle_v1)
+(extern i64 sr-cache-len ptr
+        :real et_g3c4_terminal_close_test_cache_len_v1)
+(extern i64 sr-live-clones
+        :real et_g3c4_terminal_i1_clone_test_live_count_v1)
+(extern i64 sr-live-outputs
+        :real et_g3c4_facade_test_live_terminal_output_count_v1)
+(extern i64 sr-gen-rng-word ptr i64
+        :real et_g3c4_facade_test_generator_rng_word_v1)
+(extern i64 sr-raw-atomic-write ptr ptr i64 i64
+        :real et_checkpoint_io_atomic_write_v1)
+
+(define checks 0)
+(define (check label condition)
+  (if condition
+      (set! checks (+ checks 1))
+      (begin
+        (display "G3-C4 P2/G2 save-reload FAIL: ")
+        (display label)
+        (newline)
+        (exit 1))))
+
+(define (expect-e1 label category thunk)
+  (let ((caught (guard (err (#t err)) (thunk) #f)))
+    (check (string-append label " raised transformer-error")
+           (and (transformer-error? caught)
+                (eq? (transformer-error-category caught) category)))
+    caught))
+
+(define (details-ref details key)
+  (cond ((null? details) #f)
+        ((and (pair? (car details)) (eq? (car (car details)) key))
+         (car (cdr (car details))))
+        (else (details-ref (cdr details) key))))
+
+;;; Canonical C1 persistence policy covering diagnostic-c4 and M3/C2 profiles.
+(define sr-policy
+  (c1-persistence-policy-internal 1048576 65536 65536 64 'cpu))
+
+(define sr-c1-header-bytes 128)
+(define sr-c1-checksum-bytes 32)
+(define sr-c1-container-domain
+  (bytevector 101 115 104 107 111 108 45 99 104 101 99 107 112 111 105 110
+              116 45 99 111 110 116 97 105 110 101 114 45 118 49 0))
+(define sr-c1-tensor-domain
+  (bytevector 101 115 104 107 111 108 45 99 104 101 99 107 112 111 105 110
+              116 45 116 101 110 115 111 114 45 118 49 0))
+
+(define (sr-write-raw-file! path bytes)
+  (let ((status (sr-raw-atomic-write path bytes (bytevector-length bytes) 1)))
+    (check (string-append "raw atomic write succeeded for " path) (= status 0))
+    #t))
+
+;;; Parse entry record table from a valid C1 container bytevector.
+;;; Returns #(provider-len entry-count alias-count payload-offset payload-bytes
+;;;           entries-vec alias-offset alias-bytes)
+;;; where each entry in entries-vec is #(rec-offset rec-size rel-off len).
+(define (sr-c1-layout bytes)
+  (let* ((size (bytevector-length bytes))
+         (metadata-offset (c1-read-u64 bytes 48))
+         (metadata-bytes (c1-read-u64 bytes 56))
+         (payload-offset (c1-read-u64 bytes 64))
+         (payload-bytes (c1-read-u64 bytes 72))
+         (entry-count (c1-read-u32 bytes 80))
+         (alias-count (c1-read-u32 bytes 84))
+         (provider-len (c1-read-u32 bytes 88))
+         (entries (make-vector entry-count #f)))
+    (let loop ((idx 0) (off (+ metadata-offset provider-len)))
+      (if (= idx entry-count)
+          (vector provider-len entry-count alias-count payload-offset
+                  payload-bytes entries off (- payload-offset off) size)
+          (let ((rec-size (c1-read-u64 bytes off))
+                (rel (c1-read-u64 bytes (+ off 8)))
+                (tlen (c1-read-u64 bytes (+ off 16))))
+            (vector-set! entries idx (vector off rec-size rel tlen))
+            (loop (+ idx 1) (+ off rec-size)))))))
+
+;;; Recompute per-tensor SHA-256 digests and container trailer SHA-256 in place.
+(define (sr-c1-resign! bytes)
+  (let* ((layout (sr-c1-layout bytes))
+         (entry-count (vector-ref layout 1))
+         (payload-offset (vector-ref layout 3))
+         (entries (vector-ref layout 5))
+         (size (bytevector-length bytes))
+         (unsigned-size (- size sr-c1-checksum-bytes)))
+    (let loop ((idx 0))
+      (if (< idx entry-count)
+          (let* ((ent (vector-ref entries idx))
+                 (rec-off (vector-ref ent 0))
+                 (rec-size (vector-ref ent 1))
+                 (rel (vector-ref ent 2))
+                 (tlen (vector-ref ent 3))
+                 (rec-zero (bytevector-copy bytes rec-off (+ rec-off rec-size)))
+                 (pay-start (+ payload-offset rel))
+                 (pay-slice (bytevector-copy bytes pay-start (+ pay-start tlen))))
+            (let z ((k 48))
+              (if (< k 80)
+                  (begin
+                    (bytevector-u8-set! rec-zero k 0)
+                    (z (+ k 1)))))
+            (let ((tdigest (c1-sha256
+                             (c1-concat
+                               (list sr-c1-tensor-domain rec-zero pay-slice)))))
+              (c1-copy-into! bytes (+ rec-off 48) tdigest))
+            (loop (+ idx 1)))))
+    (let* ((unsigned (bytevector-copy bytes 0 unsigned-size))
+           (cdigest (c1-sha256
+                      (c1-concat (list sr-c1-container-domain unsigned)))))
+      (c1-copy-into! bytes unsigned-size cdigest))
+    bytes))
+
+(define (sr-entry-payload bytes index)
+  (let* ((layout (sr-c1-layout bytes))
+         (payload-offset (vector-ref layout 3))
+         (entries (vector-ref layout 5))
+         (ent (vector-ref entries index))
+         (start (+ payload-offset (vector-ref ent 2)))
+         (len (vector-ref ent 3)))
+    (bytevector-copy bytes start (+ start len))))
+
+;;; Deterministic finite IEEE-754 f32 table (exact normal finite values).
+(define sr-finite-f32-bits
+  '#(1061158912   ;;  0.75
+     3204448256   ;; -0.50
+     1067450368   ;;  1.25
+     3196059648   ;; -0.25
+     1069547520   ;;  1.50
+     3208642560   ;; -0.75
+     1056964608   ;;  0.50
+     3212836864   ;; -1.00
+     1073741824   ;;  2.00
+     3214934016   ;; -1.25
+     1048576000   ;;  0.25
+     3217031168   ;; -1.50
+     1071644672   ;;  1.75
+     3187671040   ;; -0.125
+     1065353216   ;;  1.00
+     3221225472)) ;; -2.00
+
+(define (sr-write-f32-bits! bv byte-offset bits)
+  (c1-write-u32! bv byte-offset bits))
+
+;;; Build a deterministically perturbed ("trained") C1 container from model's
+;;; state-dict by updating:
+;;;   - entry 10: ("head" "weight") [256, 4] (4096 bytes)
+;;;   - entry 14: ("token_embedding" "weight") [256, 4] (exact tied copy!)
+;;;   - entry 13: ("position_embedding" "weight") [4, 4] (64 bytes)
+;;; with strictly finite IEEE-754 f32 weights, then re-signing C1 checksums.
+(define (sr-make-trained-c1-bytes base-bytes)
+  (let* ((bytes (bytevector-copy base-bytes 0 (bytevector-length base-bytes)))
+         (layout (sr-c1-layout bytes))
+         (payload-offset (vector-ref layout 3))
+         (entries (vector-ref layout 5))
+         (head-ent (vector-ref entries 10))
+         (pos-ent (vector-ref entries 13))
+         (tok-ent (vector-ref entries 14))
+         (head-off (+ payload-offset (vector-ref head-ent 2)))
+         (pos-off (+ payload-offset (vector-ref pos-ent 2)))
+         (tok-off (+ payload-offset (vector-ref tok-ent 2))))
+    ;; Update position_embedding/weight [4, 4] with orthogonal rows at pos 1
+    ;; (predicts token 0) and pos 2 (predicts token 1) so greedy & categorical
+    ;; generate distinct tokens (token0 != token1) and diverge from seed A.
+    (let ((pos-bits
+            '#(1048576000 3196059648 1040187392 3187671040   ;; pos 0: +0.25 -0.25 +0.125 -0.125
+               1090519040 3221225472          0          0   ;; pos 1: +8.0  -2.0   0.0    0.0
+               3238002688 1090519040          0          0   ;; pos 2: -8.0  +8.0   0.0    0.0
+               3196059648 1048576000 3187671040 1040187392)));; pos 3: -0.25 +0.25 -0.125 +0.125
+      (let pos-loop ((idx 0))
+        (if (< idx 16)
+            (begin
+              (sr-write-f32-bits! bytes (+ pos-off (* idx 4))
+                                  (vector-ref pos-bits idx))
+              (pos-loop (+ idx 1))))))
+    ;; Update head/weight [256, 4] and tied token_embedding/weight [256, 4]
+    ;; with deterministic finite f32 weights; align rows 73/74 with pos 1 and
+    ;; rows 149/150 with pos 2 while keeping background rows bounded.
+    (let ((bg-bits '#(1048576000 3196059648 1040187392 3187671040)))
+      (let row-loop ((row 0))
+        (if (< row 256)
+            (begin
+              (let col-loop ((col 0))
+                (if (< col 4)
+                    (let* ((flat (+ (* row 4) col))
+                           (bits
+                             (cond
+                               ((= row 73)
+                                (vector-ref '#(1073741824 3204448256
+                                               1048576000          0) col))
+                               ((= row 74)
+                                (vector-ref '#(1071644672 3204448256
+                                               3196059648          0) col))
+                               ((= row 149)
+                                (vector-ref '#(3204448256 1073741824
+                                               1048576000          0) col))
+                               ((= row 150)
+                                (vector-ref '#(3204448256 1071644672
+                                               3196059648          0) col))
+                               (else
+                                (vector-ref bg-bits
+                                            (modulo (+ (* row 3) col) 4))))))
+                      (sr-write-f32-bits! bytes (+ head-off (* flat 4)) bits)
+                      (sr-write-f32-bits! bytes (+ tok-off (* flat 4)) bits)
+                      (col-loop (+ col 1)))))
+              (row-loop (+ row 1))))))
+    (sr-c1-resign! bytes)))
+
+;;; Build a validly re-signed C1 container matching the M3/C2 profile where
+;;; entry 13 ("position_embedding" "weight") has shape [2,4] (32 bytes) instead
+;;; of C4's [4,4] (64 bytes).
+(define (sr-make-m3-pos2x4-c1-bytes base-bytes)
+  (let* ((layout (sr-c1-layout base-bytes))
+         (payload-offset (vector-ref layout 3))
+         (payload-bytes (vector-ref layout 4))
+         (entries (vector-ref layout 5))
+         (pos-ent (vector-ref entries 13))
+         (tok-ent (vector-ref entries 14))
+         (pos-rec-off (vector-ref pos-ent 0))
+         (pos-rel (vector-ref pos-ent 2))
+         (tok-rec-off (vector-ref tok-ent 0))
+         (tok-rel (vector-ref tok-ent 2))
+         (tok-len (vector-ref tok-ent 3))
+         (prefix (bytevector-copy base-bytes 0 (+ payload-offset pos-rel)))
+         (pos-pay32 (bytevector-copy base-bytes
+                                     (+ payload-offset pos-rel)
+                                     (+ payload-offset pos-rel 32)))
+         (tok-pay (bytevector-copy base-bytes
+                                   (+ payload-offset tok-rel)
+                                   (+ payload-offset tok-rel tok-len)))
+         (trailer (make-bytevector sr-c1-checksum-bytes 0))
+         (new-pay-bytes (- payload-bytes 32))
+         (new-file-size (+ payload-offset new-pay-bytes sr-c1-checksum-bytes)))
+    (c1-write-u64! prefix 40 new-file-size)
+    (c1-write-u64! prefix 72 new-pay-bytes)
+    ;; Entry 13: tensor-bytes 64 -> 32, elements 16 -> 8, dim0 4 -> 2.
+    (c1-write-u64! prefix (+ pos-rec-off 16) 32)
+    (c1-write-u64! prefix (+ pos-rec-off 40) 8)
+    (c1-write-u64! prefix (+ pos-rec-off 80) 2)
+    ;; Entry 14: relative offset shifts down by 32 bytes.
+    (c1-write-u64! prefix (+ tok-rec-off 8) (- tok-rel 32))
+    (sr-c1-resign! (c1-concat (list prefix pos-pay32 tok-pay trailer)))))
+
+;;; Build a validly re-signed C1 container with entry `drop-index` (e.g. 6 =
+;;; blocks.0.norm1.bias) removed, shifting alias indices accordingly.
+(define (sr-make-missing-param-c1-bytes base-bytes drop-index)
+  (let* ((layout (sr-c1-layout base-bytes))
+         (provider-len (vector-ref layout 0))
+         (entry-count (vector-ref layout 1))
+         (payload-offset (vector-ref layout 3))
+         (entries (vector-ref layout 5))
+         (provider-bytes (bytevector-copy base-bytes sr-c1-header-bytes
+                                          (+ sr-c1-header-bytes provider-len)))
+         (new-count (- entry-count 1)))
+    ;; Collect kept records (with recomputed relative offsets) and payloads.
+    (let loop ((idx 0) (rel 0) (recs '()) (pays '()))
+      (if (= idx entry-count)
+          (let* ((ordered-recs (let rev ((xs recs) (acc '()))
+                                 (if (null? xs) acc
+                                     (rev (cdr xs) (cons (car xs) acc)))))
+                 (ordered-pays (let rev ((xs pays) (acc '()))
+                                 (if (null? xs) acc
+                                     (rev (cdr xs) (cons (car xs) acc)))))
+                 ;; Alias group shifts 10 -> 9, 14 -> 13 when drop-index < 10.
+                 (alias-bytes (make-bytevector 16 0)))
+            (c1-write-u32! alias-bytes 0 2)
+            (c1-write-u32! alias-bytes 4 0)
+            (c1-write-u32! alias-bytes 8 (if (< drop-index 10) 9 10))
+            (c1-write-u32! alias-bytes 12 (if (< drop-index 14) 13 14))
+            (let* ((meta (c1-concat
+                           (cons provider-bytes
+                                 (let app ((a ordered-recs) (b (list alias-bytes)))
+                                   (if (null? a) b
+                                       (cons (car a) (app (cdr a) b)))))))
+                   (pay (c1-concat ordered-pays))
+                   (meta-len (bytevector-length meta))
+                   (pay-len (bytevector-length pay))
+                   (new-pay-off (+ sr-c1-header-bytes meta-len))
+                   (new-file-size (+ new-pay-off pay-len sr-c1-checksum-bytes))
+                   (hdr (bytevector-copy base-bytes 0 sr-c1-header-bytes))
+                   (trailer (make-bytevector sr-c1-checksum-bytes 0)))
+              (c1-write-u64! hdr 40 new-file-size)
+              (c1-write-u64! hdr 56 meta-len)
+              (c1-write-u64! hdr 64 new-pay-off)
+              (c1-write-u64! hdr 72 pay-len)
+              (c1-write-u32! hdr 80 new-count)
+              (c1-write-u32! hdr 84 1)
+              (sr-c1-resign! (c1-concat (list hdr meta pay trailer)))))
+          (if (= idx drop-index)
+              (loop (+ idx 1) rel recs pays)
+              (let* ((ent (vector-ref entries idx))
+                     (rec-off (vector-ref ent 0))
+                     (rec-size (vector-ref ent 1))
+                     (old-rel (vector-ref ent 2))
+                     (tlen (vector-ref ent 3))
+                     (rec (bytevector-copy base-bytes rec-off (+ rec-off rec-size)))
+                     (pstart (+ payload-offset old-rel))
+                     (pslice (bytevector-copy base-bytes pstart (+ pstart tlen))))
+                (c1-write-u64! rec 8 rel)
+                (loop (+ idx 1) (+ rel tlen)
+                      (cons rec recs) (cons pslice pays))))))))
+
+;;; Build a validly re-signed C1 container with alias-count = 0 (missing tie).
+(define (sr-make-stripped-alias-c1-bytes base-bytes)
+  (let* ((layout (sr-c1-layout base-bytes))
+         (payload-offset (vector-ref layout 3))
+         (payload-bytes (vector-ref layout 4))
+         (alias-offset (vector-ref layout 6))
+         (meta-no-alias (bytevector-copy base-bytes sr-c1-header-bytes alias-offset))
+         (pay (bytevector-copy base-bytes payload-offset (+ payload-offset payload-bytes)))
+         (meta-len (bytevector-length meta-no-alias))
+         (new-pay-off (+ sr-c1-header-bytes meta-len))
+         (new-file-size (+ new-pay-off payload-bytes sr-c1-checksum-bytes))
+         (hdr (bytevector-copy base-bytes 0 sr-c1-header-bytes))
+         (trailer (make-bytevector sr-c1-checksum-bytes 0)))
+    (c1-write-u64! hdr 40 new-file-size)
+    (c1-write-u64! hdr 56 meta-len)
+    (c1-write-u64! hdr 64 new-pay-off)
+    (c1-write-u32! hdr 84 0)
+    (sr-c1-resign! (c1-concat (list hdr meta-no-alias pay trailer)))))
+
+;;; Build a validly re-signed C1 container where tied token_embedding/weight
+;;; conflicts with head/weight while listed in the same alias group.
+(define (sr-make-conflicting-tie-c1-bytes base-bytes)
+  (let* ((bytes (bytevector-copy base-bytes 0 (bytevector-length base-bytes)))
+         (layout (sr-c1-layout bytes))
+         (payload-offset (vector-ref layout 3))
+         (entries (vector-ref layout 5))
+         (tok-ent (vector-ref entries 14))
+         (tok-off (+ payload-offset (vector-ref tok-ent 2)))
+         (cur (c1-read-u32 bytes tok-off))
+         (alt (if (= cur 1065353216) 1073741824 1065353216)))
+    (sr-write-f32-bits! bytes tok-off alt)
+    (sr-c1-resign! bytes)))
+
+;;; Flip one byte in a copy of a C1 container without re-signing.
+(define (sr-flip-byte base-bytes offset)
+  (let ((bytes (bytevector-copy base-bytes 0 (bytevector-length base-bytes))))
+    (bytevector-u8-set! bytes offset
+      (bitwise-xor (bytevector-u8-ref bytes offset) 1))
+    bytes))
+
+;;; Encode a model's live state-dict to C1 bytes and release the state-dict.
+(define (sr-model-c1-bytes model)
+  (let ((owned-before (i2-native-owned-clone-live-count))
+        (sd (module-state-dict model)))
+    (let ((encoded
+            (guard (caught
+                     (#t (state-dict-release! sd) (raise caught)))
+              (c1-checkpoint-encode-state-internal
+                sd sr-policy i2-checkpoint-codec-internal))))
+      (state-dict-release! sd)
+      (check "state-dict encode/release restored I2 owned clone count"
+             (= (i2-native-owned-clone-live-count) owned-before))
+      encoded)))
+
+;;; Save model state-dict to disk atomically via C1 and release state-dict.
+(define (sr-save-model! model path overwrite?)
+  (let ((owned-before (i2-native-owned-clone-live-count))
+        (sd (module-state-dict model)))
+    (let ((ok
+            (guard (caught
+                     (#t (state-dict-release! sd) (raise caught)))
+              (c1-checkpoint-save-state-internal!
+                sd path sr-policy i2-checkpoint-codec-internal overwrite?))))
+      (state-dict-release! sd)
+      (check "save/release restored I2 owned clone count"
+             (= (i2-native-owned-clone-live-count) owned-before))
+      ok)))
+
+;;; Verify diagnostic-c4 structural contract: 15 logical paths, 14 unique
+;;; tensors, 4,768 unique bytes, and head/weight <-> token_embedding/weight tie.
+(define (sr-verify-c4-topology model label)
+  (let* ((tree (module-parameters model))
+         (paths (parameter-tree-paths tree))
+         (ties (parameter-tree-tie-groups tree))
+         (head-h (parameter-tree-handle tree '("head" "weight")))
+         (tok-h (parameter-tree-handle tree '("token_embedding" "weight")))
+         (pos-h (parameter-tree-handle tree '("position_embedding" "weight"))))
+    (check (string-append label " has 15 canonical logical paths")
+           (and (= (c1-list-length-bounded paths 32) 15)
+                (equal? paths
+                  '(("blocks" "0" "attention" "key" "weight")
+                    ("blocks" "0" "attention" "output" "weight")
+                    ("blocks" "0" "attention" "query" "weight")
+                    ("blocks" "0" "attention" "value" "weight")
+                    ("blocks" "0" "ffn" "down" "weight")
+                    ("blocks" "0" "ffn" "up" "weight")
+                    ("blocks" "0" "norm1" "bias")
+                    ("blocks" "0" "norm1" "weight")
+                    ("blocks" "0" "norm2" "bias")
+                    ("blocks" "0" "norm2" "weight")
+                    ("head" "weight")
+                    ("norm_final" "bias")
+                    ("norm_final" "weight")
+                    ("position_embedding" "weight")
+                    ("token_embedding" "weight")))))
+    (check (string-append label " ties head/weight and token_embedding/weight")
+           (and (equal? ties '((("head" "weight") ("token_embedding" "weight"))))
+                (eq? head-h tok-h)
+                (equal? (parameter-handle-shape head-h) '(256 4))
+                (equal? (parameter-handle-shape pos-h) '(4 4))))
+    ;; Verify 14 unique handles and 1192 unique f32 elements = 4,768 unique bytes.
+    (let loop ((rem paths) (seen '()) (unique-count 0) (unique-elems 0))
+      (if (null? rem)
+          (check (string-append label " has 14 unique tensors and 4768 unique bytes")
+                 (and (= unique-count 14)
+                      (= (* unique-elems 4) 4768)))
+          (let* ((p (car rem))
+                 (h (parameter-tree-handle tree p))
+                 (already
+                   (let mem ((xs seen))
+                     (cond ((null? xs) #f)
+                           ((eq? (car xs) h) #t)
+                           (else (mem (cdr xs)))))))
+            (if already
+                (loop (cdr rem) seen unique-count unique-elems)
+                (let* ((sh (parameter-handle-shape h))
+                       (elems (c1-shape-product sh 'sr-verify-c4-topology)))
+                  (loop (cdr rem) (cons h seen)
+                        (+ unique-count 1) (+ unique-elems elems)))))))))
+
+(define (sr-capture-handles model)
+  (let* ((tree (module-parameters model))
+         (paths (parameter-tree-paths tree))
+         (vec (make-vector 15 #f)))
+    (let loop ((rem paths) (idx 0))
+      (if (null? rem) vec
+          (begin
+            (vector-set! vec idx (parameter-tree-handle tree (car rem)))
+            (loop (cdr rem) (+ idx 1)))))))
+
+(define (sr-handles-eq? before after)
+  (let loop ((idx 0))
+    (if (= idx 15) #t
+        (and (eq? (vector-ref before idx) (vector-ref after idx))
+             (loop (+ idx 1))))))
+
+(define (sr-verify-checkpoint-file path label)
+  (let* ((fsize (file-size path))
+         (meta (c1-checkpoint-inspect-internal path sr-policy)))
+    (check (string-append label " checkpoint is non-empty and SHA-256 checksummed")
+           (and (> fsize 0)
+                (eq? (c1-checkpoint-metadata-ref-internal meta 'format-id)
+                     'eshkol-checkpoint)
+                (equal? (c1-checkpoint-metadata-ref-internal meta 'format-version)
+                        '(1 0))
+                (eq? (c1-checkpoint-metadata-ref-internal meta 'checksum-algorithm)
+                     'sha256)
+                (string=? (c1-checkpoint-metadata-ref-internal meta 'provider-id)
+                          "i2-dense-cpu-f32-v1")
+                (= (c1-checkpoint-metadata-ref-internal meta 'tensor-count) 15)
+                (= (c1-checkpoint-metadata-ref-internal meta 'payload-bytes) 8864)
+                (= (c1-checkpoint-metadata-ref-internal meta 'file-bytes) fsize)))))
+
+(define (sr-facade-config sampling seed eos)
+  (list ':profile 'diagnostic-c4-p2g2 ':sampling sampling
+        ':temperature-bits 1065353216
+        ':top-k (if (eq? sampling 'greedy) 256 17)
+        ':top-p-bits (if (eq? sampling 'greedy) 1065353216 1056964608)
+        ':max-new-tokens 2 ':eos eos ':seed seed))
+
+;;; Run a single P2/G2 generation through the opt-in facade and return a
+;;; detached immutable summary vector:
+;;; #(count reason cache-len id0 id1 b0 b1 w0 w1 w2 w3)
+(define (sr-run-case model tokenizer input sampling seed eos
+                     expected-count expected-reason expected-cache
+                     expected-draws label)
+  (let* ((outputs-before (sr-live-outputs))
+         (clones-before (sr-live-clones))
+         (gen (g3c4-p2g2-facade-generator-create
+                model tokenizer (sr-facade-config sampling seed eos)))
+         (gen-entry (g3c4-generator-entry-call-ready gen 'sr-fixture))
+         (gen-native (vector-ref gen-entry 3))
+         (ctr-before (sr-gen-rng-word gen-native 2))
+         (res (g3c4-p2g2-facade-generate! gen input))
+         (count (g3c4-p2g2-facade-result-token-count res))
+         (reason (g3c4-p2g2-facade-result-stop-reason res))
+         (cache-len (g3c4-p2g2-facade-result-cache-length res))
+         (ids-val (g3c4-p2g2-facade-result-ids res))
+         (ids-vec (vector-ref ids-val 2))
+         (id0 (vector-ref ids-vec 0))
+         (id1 (if (= count 2) (vector-ref ids-vec 1) -1))
+         (text-bv (car (g3c4-p2g2-facade-result-text res)))
+         (b0 (bytevector-u8-ref text-bv 0))
+         (b1 (if (= count 2) (bytevector-u8-ref text-bv 1) -1))
+         (rng-snap (g3c4-p2g2-facade-result-rng res))
+         (w0 (vector-ref rng-snap 1))
+         (w1 (vector-ref rng-snap 2))
+         (w2 (vector-ref rng-snap 3))
+         (w3 (vector-ref rng-snap 4)))
+    (check (string-append label " exact count/reason/cache/ids/text/rng")
+           (and (= count expected-count)
+                (eq? reason expected-reason)
+                (= cache-len expected-cache)
+                (= (sr-cache-len gen-native) expected-cache)
+                (= (sr-idle gen-native) 1)
+                (equal? (vector-ref ids-val 1) (list 1 expected-count))
+                (= (bytevector-length text-bv) expected-count)
+                (= b0 id0)
+                (if (= count 2) (= b1 id1) #t)
+                (= w0 (sr-gen-rng-word gen-native 0))
+                (= w1 (sr-gen-rng-word gen-native 1))
+                (= w2 (+ ctr-before expected-draws))
+                (= w2 (sr-gen-rng-word gen-native 2))
+                (= w3 (sr-gen-rng-word gen-native 3))))
+    (check (string-append label " release leaves zero live outputs/clones")
+           (and (g3c4-p2g2-facade-result-release! res)
+                (g3c4-p2g2-facade-generator-close! gen)
+                (= (sr-live-outputs) outputs-before)
+                (= (sr-live-clones) clones-before)))
+    (vector count reason cache-len id0 id1 b0 b1 w0 w1 w2 w3)))
+
+;;; Run all 6 P2/G2 branches (greedy + categorical x {non-EOS, first-EOS,
+;;; second-EOS}) using model's own discovered non-EOS tokens for EOS targets.
+;;; Returns #(g-none g-eos1 g-eos2 c-none c-eos1 c-eos2).
+(define (sr-run-six-cases model tokenizer prompt-g prompt-c label)
+  (let* ((g-none (sr-run-case model tokenizer prompt-g 'greedy 7 #f
+                              2 'max-new-tokens 4 0
+                              (string-append label " greedy-non-eos")))
+         (g-id0 (vector-ref g-none 3))
+         (g-id1 (vector-ref g-none 4)))
+    (check (string-append label " greedy token0 != token1 for distinct second-EOS")
+           (not (= g-id0 g-id1)))
+    (let* ((g-eos1 (sr-run-case model tokenizer prompt-g 'greedy 7 g-id0
+                                1 'eos 3 0
+                                (string-append label " greedy-first-eos")))
+           (g-eos2 (sr-run-case model tokenizer prompt-g 'greedy 7 g-id1
+                                2 'eos 4 0
+                                (string-append label " greedy-second-eos")))
+           (c-none (sr-run-case model tokenizer prompt-c 'categorical 19 #f
+                                2 'max-new-tokens 4 2
+                                (string-append label " cat-non-eos")))
+           (c-id0 (vector-ref c-none 3))
+           (c-id1 (vector-ref c-none 4)))
+      (check (string-append label " categorical token0 != token1 for distinct second-EOS")
+             (not (= c-id0 c-id1)))
+      (let* ((c-eos1 (sr-run-case model tokenizer prompt-c 'categorical 19 c-id0
+                                  1 'eos 3 1
+                                  (string-append label " cat-first-eos")))
+             (c-eos2 (sr-run-case model tokenizer prompt-c 'categorical 19 c-id1
+                                  2 'eos 4 2
+                                  (string-append label " cat-second-eos"))))
+        (check (string-append label " first-EOS and second-EOS tokens match non-EOS")
+               (and (= (vector-ref g-eos1 3) g-id0)
+                    (= (vector-ref g-eos2 3) g-id0)
+                    (= (vector-ref g-eos2 4) g-id1)
+                    (= (vector-ref c-eos1 3) c-id0)
+                    (= (vector-ref c-eos2 3) c-id0)
+                    (= (vector-ref c-eos2 4) c-id1)))
+        (vector g-none g-eos1 g-eos2 c-none c-eos1 c-eos2)))))
+
+(define (sr-case-equal? a b)
+  (and (= (vector-ref a 0) (vector-ref b 0))
+       (eq? (vector-ref a 1) (vector-ref b 1))
+       (= (vector-ref a 2) (vector-ref b 2))
+       (= (vector-ref a 3) (vector-ref b 3))
+       (= (vector-ref a 4) (vector-ref b 4))
+       (= (vector-ref a 5) (vector-ref b 5))
+       (= (vector-ref a 6) (vector-ref b 6))
+       (= (vector-ref a 7) (vector-ref b 7))
+       (= (vector-ref a 8) (vector-ref b 8))
+       (= (vector-ref a 9) (vector-ref b 9))
+       (= (vector-ref a 10) (vector-ref b 10))))
+
+(define (sr-six-equal? a b)
+  (and (sr-case-equal? (vector-ref a 0) (vector-ref b 0))
+       (sr-case-equal? (vector-ref a 1) (vector-ref b 1))
+       (sr-case-equal? (vector-ref a 2) (vector-ref b 2))
+       (sr-case-equal? (vector-ref a 3) (vector-ref b 3))
+       (sr-case-equal? (vector-ref a 4) (vector-ref b 4))
+       (sr-case-equal? (vector-ref a 5) (vector-ref b 5))))
+
+(define (sr-emit-case name summary)
+  (display "CASE ") (display name)
+  (display " count=") (display (vector-ref summary 0))
+  (display " reason=") (display (vector-ref summary 1))
+  (display " cache=") (display (vector-ref summary 2))
+  (display " ids=") (display (vector-ref summary 3))
+  (display ",") (display (vector-ref summary 4))
+  (display " text=") (display (vector-ref summary 5))
+  (display ",") (display (vector-ref summary 6))
+  (display " rng=") (display (vector-ref summary 7))
+  (display ",") (display (vector-ref summary 8))
+  (display ",") (display (vector-ref summary 9))
+  (display ",") (display (vector-ref summary 10))
+  (newline))
+
+(define (sr-emit-six six)
+  (sr-emit-case "greedy-non-eos" (vector-ref six 0))
+  (sr-emit-case "greedy-first-eos" (vector-ref six 1))
+  (sr-emit-case "greedy-second-eos" (vector-ref six 2))
+  (sr-emit-case "cat-non-eos" (vector-ref six 3))
+  (sr-emit-case "cat-first-eos" (vector-ref six 4))
+  (sr-emit-case "cat-second-eos" (vector-ref six 5)))
+
+;;; Verify that a rejected checkpoint load leaves destination model bytes,
+;;; handle identities, I2 owned clones, and P2/G2 generation bit-for-bit intact.
+(define (sr-verify-atomic-rejection model tokenizer prompt-g prompt-c
+                                    baseline-bytes baseline-handles
+                                    baseline-g baseline-c
+                                    label category thunk)
+  (let ((owned-before (i2-native-owned-clone-live-count)))
+    (expect-e1 label category thunk)
+    (check (string-append label " leaks zero I2 owned clones")
+           (= (i2-native-owned-clone-live-count) owned-before))
+    (check (string-append label " preserves destination handle identities")
+           (sr-handles-eq? baseline-handles (sr-capture-handles model)))
+    (check (string-append label " preserves destination tensor bytes bit-for-bit")
+           (c1-bytes=? baseline-bytes (sr-model-c1-bytes model)))
+    (let ((after-g (sr-run-case model tokenizer prompt-g 'greedy 7 #f
+                                2 'max-new-tokens 4 0
+                                (string-append label " post-reject greedy")))
+          (after-c (sr-run-case model tokenizer prompt-c 'categorical 19 #f
+                                2 'max-new-tokens 4 2
+                                (string-append label " post-reject cat"))))
+      (check (string-append label " preserves subsequent P2/G2 generation")
+             (and (sr-case-equal? baseline-g after-g)
+                  (sr-case-equal? baseline-c after-c))))))
+
+;;; Apply deterministic trained update to model-a via accepted C1/P1/I2 path.
+(define (sr-train-model-a! model-a)
+  (let* ((init-bytes (sr-model-c1-bytes model-a))
+         (trained-bytes (sr-make-trained-c1-bytes init-bytes))
+         (owned-before (i2-native-owned-clone-live-count))
+         (sd (c1-checkpoint-decode-state-internal
+               trained-bytes sr-policy i2-checkpoint-codec-internal
+               i2-provider-name)))
+    (check "decoded trained C1 state owns 15 logical I2 clones"
+           (= (i2-native-owned-clone-live-count) (+ owned-before 15)))
+    (guard (caught (#t (state-dict-release! sd) (raise caught)))
+      (module-load-state-dict! model-a sd))
+    (state-dict-release! sd)
+    (check "trained state release restores I2 owned clone count"
+           (= (i2-native-owned-clone-live-count) owned-before))
+    (let ((after-bytes (sr-model-c1-bytes model-a)))
+      ;; Verify head/weight (10), position_embedding/weight (13), and tied
+      ;; token_embedding/weight (14) changed, while all other 12 entries stayed
+      ;; bit-for-bit equal to initial seed A!
+      (check "trained update mutated head, token_embedding, and position_embedding"
+             (and (not (c1-bytes=? (sr-entry-payload init-bytes 10)
+                                   (sr-entry-payload after-bytes 10)))
+                  (not (c1-bytes=? (sr-entry-payload init-bytes 13)
+                                   (sr-entry-payload after-bytes 13)))
+                  (not (c1-bytes=? (sr-entry-payload init-bytes 14)
+                                   (sr-entry-payload after-bytes 14)))
+                  (c1-bytes=? (sr-entry-payload after-bytes 10)
+                              (sr-entry-payload after-bytes 14))))
+      (let unchanged ((idx 0))
+        (if (< idx 15)
+            (begin
+              (if (and (not (= idx 10)) (not (= idx 13)) (not (= idx 14)))
+                  (check "unmodified parameter stayed bit-identical to seed A"
+                         (c1-bytes=? (sr-entry-payload init-bytes idx)
+                                     (sr-entry-payload after-bytes idx))))
+              (unchanged (+ idx 1)))))
+      after-bytes)))
+
+(define (run-in-process workdir)
+  (let* ((tokenizer (t1-private-register-core
+                      (t1-tokenizer-core-create 'raw '() '() '())))
+         (prompt-g (g3c4-p2g2-facade-input-create
+                     (t1-wave1-tokenizer-encode tokenizer (bytevector 0 255))))
+         (prompt-c (g3c4-p2g2-facade-input-create
+                     (t1-wave1-tokenizer-encode tokenizer (bytevector 7 11))))
+         (model-a (g3c4-model-create-seeded-internal 11))
+         (model-b (g3c4-model-create-seeded-internal 29))
+         (init-path (string-append workdir "/seed_a_initial.etcp"))
+         (trained-path (string-append workdir "/trained_c4.etcp")))
+    ;; 1. Structural topology checks on both models.
+    (sr-verify-c4-topology model-a "model-a seed 11")
+    (sr-verify-c4-topology model-b "model-b seed 29")
+
+    ;; 2. Initial seeded weights save/reload witness.
+    (let* ((a-init-g (sr-run-case model-a tokenizer prompt-g 'greedy 7 #f
+                                  2 'max-new-tokens 4 0 "seed-a init greedy"))
+           (a-init-c (sr-run-case model-a tokenizer prompt-c 'categorical 19 #f
+                                  2 'max-new-tokens 4 2 "seed-a init cat"))
+           (b-pre-g (sr-run-case model-b tokenizer prompt-g 'greedy 7 #f
+                                 2 'max-new-tokens 4 0 "seed-b pre greedy"))
+           (b-pre-c (sr-run-case model-b tokenizer prompt-c 'categorical 19 #f
+                                 2 'max-new-tokens 4 2 "seed-b pre cat")))
+      (check "initial seed-a and seed-b generate different outputs pre-reload"
+             (or (not (sr-case-equal? a-init-g b-pre-g))
+                 (not (sr-case-equal? a-init-c b-pre-c))))
+      (check "atomic save of initial seed-a returns #t"
+             (sr-save-model! model-a init-path #f))
+      (sr-verify-checkpoint-file init-path "seed-a initial")
+      (let ((owned-before (i2-native-owned-clone-live-count)))
+        (c1-checkpoint-load-module-internal!
+          model-b init-path sr-policy i2-checkpoint-codec-internal
+          i2-provider-name)
+        (check "initial reload restored I2 owned clone count"
+               (= (i2-native-owned-clone-live-count) owned-before)))
+      (let ((b-init-g (sr-run-case model-b tokenizer prompt-g 'greedy 7 #f
+                                   2 'max-new-tokens 4 0 "seed-b init-reload greedy"))
+            (b-init-c (sr-run-case model-b tokenizer prompt-c 'categorical 19 #f
+                                   2 'max-new-tokens 4 2 "seed-b init-reload cat")))
+        (check "initial seeded reload matches seed-a bit-for-bit"
+               (and (sr-case-equal? a-init-g b-init-g)
+                    (sr-case-equal? a-init-c b-init-c))))
+
+      ;; 3. Trained/perturbed weights on model-a (head/weight + position_embedding/weight).
+      (let* ((a-handles-before (sr-capture-handles model-a))
+             (trained-bytes (sr-train-model-a! model-a)))
+        (check "trained update preserved model-a handle identities"
+               (sr-handles-eq? a-handles-before (sr-capture-handles model-a)))
+        (sr-verify-c4-topology model-a "model-a trained")
+        (let ((a-trained-six (sr-run-six-cases model-a tokenizer prompt-g prompt-c
+                                               "model-a trained")))
+          (check "trained model-a diverges from initial seed-a generation"
+                 (and (not (sr-case-equal? a-init-g (vector-ref a-trained-six 0)))
+                      (not (sr-case-equal? a-init-c (vector-ref a-trained-six 3)))))
+          (check "atomic save of trained model-a returns #t"
+                 (sr-save-model! model-a trained-path #f))
+          (sr-verify-checkpoint-file trained-path "trained model-a")
+
+          ;; 4. Fresh seed-B model (seed 43) pre-reload divergence + explicit
+          ;;    c1-checkpoint-load-state-internal + module-load-state-dict! +
+          ;;    state-dict-release! reload parity across all 6 P2/G2 branches.
+          (let* ((model-c (g3c4-model-create-seeded-internal 43))
+                 (c-handles-before (sr-capture-handles model-c))
+                 (c-pre-g (sr-run-case model-c tokenizer prompt-g 'greedy 7 #f
+                                       2 'max-new-tokens 4 0 "seed-c pre greedy"))
+                 (c-pre-c (sr-run-case model-c tokenizer prompt-c 'categorical 19 #f
+                                       2 'max-new-tokens 4 2 "seed-c pre cat")))
+            (check "fresh model-c (seed 43) diverges from trained model-a pre-reload"
+                   (and (not (sr-case-equal? c-pre-g (vector-ref a-trained-six 0)))
+                        (not (sr-case-equal? c-pre-c (vector-ref a-trained-six 3)))))
+            (let* ((owned-before (i2-native-owned-clone-live-count))
+                   (loaded-sd (c1-checkpoint-load-state-internal
+                                trained-path sr-policy
+                                i2-checkpoint-codec-internal i2-provider-name)))
+              (check "loaded state-dict has 15 paths, 15 owned clones, 1 tie group"
+                     (and (= (c1-list-length-bounded (state-dict-paths loaded-sd) 32) 15)
+                          (equal? (state-dict-alias-groups loaded-sd)
+                                  '((("head" "weight") ("token_embedding" "weight"))))
+                          (= (i2-native-owned-clone-live-count) (+ owned-before 15))))
+              (guard (caught (#t (state-dict-release! loaded-sd) (raise caught)))
+                (module-load-state-dict! model-c loaded-sd))
+              (state-dict-release! loaded-sd)
+              (check "explicit reload/release restored I2 owned clone count"
+                     (= (i2-native-owned-clone-live-count) owned-before)))
+            (check "explicit reload preserved model-c handle identities"
+                   (sr-handles-eq? c-handles-before (sr-capture-handles model-c)))
+            (sr-verify-c4-topology model-c "model-c reloaded")
+            (check "reloaded model-c state bytes equal trained model-a bit-for-bit"
+                   (c1-bytes=? trained-bytes (sr-model-c1-bytes model-c)))
+            (let ((c-reloaded-six (sr-run-six-cases model-c tokenizer prompt-g prompt-c
+                                                    "model-c reloaded")))
+              (check "in-process reload matches trained model-a across all 6 P2/G2 branches"
+                     (sr-six-equal? a-trained-six c-reloaded-six)))
+
+            ;; 5. Negative tests (failure atomicity) targeting model-c!
+            (let* ((base-bytes (sr-model-c1-bytes model-c))
+                   (base-handles (sr-capture-handles model-c))
+                   (base-g (vector-ref a-trained-six 0))
+                   (base-c (vector-ref a-trained-six 3))
+                   (disk-bytes (c1-read-file trained-path sr-policy 'sr-fixture))
+                   (layout (sr-c1-layout disk-bytes))
+                   (payload-off (vector-ref layout 3))
+                   (alias-off (vector-ref layout 6))
+                   (corrupt-pay-path (string-append workdir "/neg_corrupt_payload.etcp"))
+                   (corrupt-hdr-path (string-append workdir "/neg_corrupt_header.etcp"))
+                   (corrupt-tie-path (string-append workdir "/neg_corrupt_tie.etcp"))
+                   (m3-shape-path (string-append workdir "/neg_m3_wrong_shape.etcp"))
+                   (missing-param-path (string-append workdir "/neg_missing_param.etcp"))
+                   (stripped-tie-path (string-append workdir "/neg_stripped_tie.etcp"))
+                   (conflict-tie-path (string-append workdir "/neg_conflict_tie.etcp")))
+              ;; 5a. Corrupted payload byte (bit-flip inside tensor payload).
+              (sr-write-raw-file! corrupt-pay-path
+                                  (sr-flip-byte disk-bytes (+ payload-off 17)))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "corrupt payload byte" 'corrupt-data
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c corrupt-pay-path sr-policy
+                    i2-checkpoint-codec-internal i2-provider-name)))
+              ;; 5b. Corrupted header byte (bit-flip inside magic header).
+              (sr-write-raw-file! corrupt-hdr-path
+                                  (sr-flip-byte disk-bytes 4))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "corrupt header byte" 'corrupt-data
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c corrupt-hdr-path sr-policy
+                    i2-checkpoint-codec-internal i2-provider-name)))
+              ;; 5c. Corrupted tie metadata byte on disk (un-resigned).
+              (sr-write-raw-file! corrupt-tie-path
+                                  (sr-flip-byte disk-bytes (+ alias-off 8)))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "corrupt tie metadata byte" 'corrupt-data
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c corrupt-tie-path sr-policy
+                    i2-checkpoint-codec-internal i2-provider-name)))
+              ;; 5d. Wrong-shape checkpoint matching M3/C2 profile
+              ;;     (position_embedding/weight [2,4] instead of C4 [4,4]).
+              (sr-write-raw-file! m3-shape-path
+                                  (sr-make-m3-pos2x4-c1-bytes disk-bytes))
+              (let ((m3-meta (c1-checkpoint-inspect-internal
+                               m3-shape-path sr-policy)))
+                (check "M3/C2 [2,4] wrong-shape checkpoint passes C1 checksums"
+                       (and (= (c1-checkpoint-metadata-ref-internal
+                                 m3-meta 'tensor-count) 15)
+                            (= (c1-checkpoint-metadata-ref-internal
+                                 m3-meta 'payload-bytes) 8832))))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "wrong-shape M3/C2 [2,4] checkpoint" 'shape-mismatch
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c m3-shape-path sr-policy
+                    i2-checkpoint-codec-internal i2-provider-name)))
+              ;; 5e. Validly re-signed checkpoint with missing parameter
+              ;;     (blocks/0/norm1/bias dropped -> 14 entries).
+              (sr-write-raw-file! missing-param-path
+                                  (sr-make-missing-param-c1-bytes disk-bytes 6))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "missing parameter checkpoint" 'shape-mismatch
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c missing-param-path sr-policy
+                    i2-checkpoint-codec-internal i2-provider-name)))
+              ;; 5f. Validly re-signed checkpoint with stripped tie metadata
+              ;;     (alias-count = 0).
+              (sr-write-raw-file! stripped-tie-path
+                                  (sr-make-stripped-alias-c1-bytes disk-bytes))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "tampered stripped tie metadata" 'shape-mismatch
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c stripped-tie-path sr-policy
+                    i2-checkpoint-codec-internal i2-provider-name)))
+              ;; 5g. Validly re-signed checkpoint with conflicting tied payloads.
+              (sr-write-raw-file! conflict-tie-path
+                                  (sr-make-conflicting-tie-c1-bytes disk-bytes))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "tampered conflicting tied payloads" 'corrupt-data
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c conflict-tie-path sr-policy
+                    i2-checkpoint-codec-internal i2-provider-name)))
+              ;; 5h. Missing and malformed checkpoint paths + non-overwrite guard.
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "missing checkpoint file path" 'io
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c (string-append workdir "/does_not_exist.etcp")
+                    sr-policy i2-checkpoint-codec-internal i2-provider-name)))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "empty checkpoint file path" 'invalid-argument
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c "" sr-policy i2-checkpoint-codec-internal
+                    i2-provider-name)))
+              (sr-verify-atomic-rejection
+                model-c tokenizer prompt-g prompt-c base-bytes base-handles
+                base-g base-c "malformed non-string checkpoint path" 'invalid-argument
+                (lambda ()
+                  (c1-checkpoint-load-module-internal!
+                    model-c 'not-a-path
+                    sr-policy i2-checkpoint-codec-internal i2-provider-name)))
+              (let* ((bad-save-path
+                       (string-append workdir "/nonexistent_parent/out.etcp"))
+                     (sd (module-state-dict model-c))
+                     (err1
+                       (guard (e (#t e))
+                         (c1-checkpoint-save-state-internal!
+                           sd bad-save-path sr-policy
+                           i2-checkpoint-codec-internal #t)
+                         #f))
+                     (err2
+                       (guard (e (#t e))
+                         (c1-checkpoint-save-state-internal!
+                           sd trained-path sr-policy
+                           i2-checkpoint-codec-internal #f)
+                         #f))
+                     (err3
+                       (guard (e (#t e))
+                         (c1-checkpoint-save-state-internal!
+                           sd "" sr-policy
+                           i2-checkpoint-codec-internal #t)
+                         #f)))
+                (state-dict-release! sd)
+                (check "save to missing parent rejected with io and published?=#f"
+                       (and (transformer-error? err1)
+                            (eq? (transformer-error-category err1) 'io)
+                            (eq? (details-ref (transformer-error-details err1)
+                                              'published?) #f)))
+                (check "no-overwrite on existing checkpoint rejected with published?=#f"
+                       (and (transformer-error? err2)
+                            (eq? (transformer-error-category err2) 'io)
+                            (eq? (details-ref (transformer-error-details err2)
+                                              'published?) #f)))
+                (check "save to empty path rejected with invalid-argument"
+                       (and (transformer-error? err3)
+                            (eq? (transformer-error-category err3)
+                                 'invalid-argument)))
+                (check "existing trained checkpoint untouched after no-overwrite rejection"
+                       (c1-bytes=? disk-bytes
+                                   (c1-read-file trained-path sr-policy
+                                                 'sr-fixture)))))))))
+    (g3c4-p2g2-facade-tensor-release! prompt-g)
+    (g3c4-p2g2-facade-tensor-release! prompt-c)
+    (check "final live outputs, clones, I2 owned clones are zero and m3-call idle"
+           (and (= (sr-live-outputs) 0)
+                (= (sr-live-clones) 0)
+                (= (i2-native-owned-clone-live-count) 0)
+                (not (vector-ref m3-call-state 0))))
+    (display "G3-C4 P2/G2 save-reload in-process PASS: checks=")
+    (display checks)
+    (newline)))
+
+(define (run-save-process workdir)
+  (let* ((tokenizer (t1-private-register-core
+                      (t1-tokenizer-core-create 'raw '() '() '())))
+         (prompt-g (g3c4-p2g2-facade-input-create
+                     (t1-wave1-tokenizer-encode tokenizer (bytevector 0 255))))
+         (prompt-c (g3c4-p2g2-facade-input-create
+                     (t1-wave1-tokenizer-encode tokenizer (bytevector 7 11))))
+         (model-a (g3c4-model-create-seeded-internal 11))
+         (ckpt-path (string-append workdir "/fresh_trained.etcp")))
+    (sr-verify-c4-topology model-a "fresh-save model-a")
+    (sr-train-model-a! model-a)
+    (check "fresh-save atomic write succeeded"
+           (sr-save-model! model-a ckpt-path #t))
+    (sr-verify-checkpoint-file ckpt-path "fresh-save trained")
+    (let ((six (sr-run-six-cases model-a tokenizer prompt-g prompt-c
+                                 "fresh-save trained")))
+      (g3c4-p2g2-facade-tensor-release! prompt-g)
+      (g3c4-p2g2-facade-tensor-release! prompt-c)
+      (check "fresh-save zero live outputs/clones/I2 owned clones"
+             (and (= (sr-live-outputs) 0)
+                  (= (sr-live-clones) 0)
+                  (= (i2-native-owned-clone-live-count) 0)
+                  (not (vector-ref m3-call-state 0))))
+      (sr-emit-six six))))
+
+(define (run-reload-process workdir)
+  (let* ((tokenizer (t1-private-register-core
+                      (t1-tokenizer-core-create 'raw '() '() '())))
+         (prompt-g (g3c4-p2g2-facade-input-create
+                     (t1-wave1-tokenizer-encode tokenizer (bytevector 0 255))))
+         (prompt-c (g3c4-p2g2-facade-input-create
+                     (t1-wave1-tokenizer-encode tokenizer (bytevector 7 11))))
+         (model-b (g3c4-model-create-seeded-internal 29))
+         (ckpt-path (string-append workdir "/fresh_trained.etcp"))
+         (b-handles-before (sr-capture-handles model-b)))
+    (sr-verify-c4-topology model-b "fresh-reload model-b")
+    (sr-verify-checkpoint-file ckpt-path "fresh-reload input")
+    (let ((b-pre-g (sr-run-case model-b tokenizer prompt-g 'greedy 7 #f
+                                2 'max-new-tokens 4 0 "fresh-reload pre greedy"))
+          (b-pre-c (sr-run-case model-b tokenizer prompt-c 'categorical 19 #f
+                                2 'max-new-tokens 4 2 "fresh-reload pre cat"))
+          (owned-before (i2-native-owned-clone-live-count)))
+      (c1-checkpoint-load-module-internal!
+        model-b ckpt-path sr-policy i2-checkpoint-codec-internal i2-provider-name)
+      (check "fresh-reload restored I2 owned clone count and handle identities"
+             (and (= (i2-native-owned-clone-live-count) owned-before)
+                  (sr-handles-eq? b-handles-before (sr-capture-handles model-b))))
+      (let ((six (sr-run-six-cases model-b tokenizer prompt-g prompt-c
+                                   "fresh-reload trained")))
+        (check "fresh-reload model-b diverged from its own pre-reload seed-29 weights"
+               (and (not (sr-case-equal? b-pre-g (vector-ref six 0)))
+                    (not (sr-case-equal? b-pre-c (vector-ref six 3)))))
+        (g3c4-p2g2-facade-tensor-release! prompt-g)
+        (g3c4-p2g2-facade-tensor-release! prompt-c)
+        (check "fresh-reload zero live outputs/clones/I2 owned clones"
+               (and (= (sr-live-outputs) 0)
+                    (= (sr-live-clones) 0)
+                    (= (i2-native-owned-clone-live-count) 0)
+                    (not (vector-ref m3-call-state 0))))
+        (sr-emit-six six)))))
+
+(define (run-save-reload-witness)
+  (let ((args (cdr (command-line))))
+    (if (not (and (pair? args) (pair? (cdr args)) (null? (cdr (cdr args)))))
+        (begin
+          (display "usage: p2g2-save-reload (in-process|save-process|reload-process) <workdir>")
+          (newline)
+          (exit 2)))
+    (let ((mode (car args))
+          (workdir (car (cdr args))))
+      (cond ((string=? mode "in-process") (run-in-process workdir))
+            ((string=? mode "save-process") (run-save-process workdir))
+            ((string=? mode "reload-process") (run-reload-process workdir))
+            (else
+              (display "unknown mode: ") (display mode) (newline)
+              (exit 2))))))
+
+(run-save-reload-witness)

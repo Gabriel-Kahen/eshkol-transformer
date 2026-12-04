@@ -552,3 +552,87 @@ Verified on host Clang 22.1.8:
   `checks=7`, AOT facade `checks=109` (normal, repeat, and ASan/UBSan/LSan with
   `ESHKOL_ARENA_POISON=1`). Installed `transformer.generation` / CLI3 dispatch
   admission remains a separate later package gate.
+
+## Opt-in P2/G2 C1 save/reload and trained-weight multi-token/EOS witness
+
+`tests/g3c4/p2_g2_save_reload_test.esk` and
+`scripts/test-g3c4-p2g2-save-reload.sh` provide an opt-in end-to-end
+checkpoint persistence and trained-weight multi-token (`1..2` + EOS)
+generation parity witness for `diagnostic-c4` (`P2/G2`) with zero
+modifications to `src/eshkol_transformer/g3c4_model_owner.c`,
+`native/g3g_*`, `native/cli3_*`, or any installed P1/G1/CLI3 manifest:
+
+- **Accepted contracts only**: composes `SHARED-R2` I2 1.1 `storage.copy`
+  (`[4,4]`, `[4,8]`, `[8,4]`, `[256,4]`, `[4]`), P1 `module-state-dict` /
+  `module-load-state-dict!` / `state-dict-release!`, C1 atomic checksummed
+  persistence (`c1-checkpoint-save-state-internal!`,
+  `c1-checkpoint-load-state-internal`, `c1-checkpoint-load-module-internal!`,
+  `c1-checkpoint-inspect-internal`, `i2-checkpoint-codec-internal`), and
+  `native/g3c4_p2g2_facade_extension.esk`.
+- **Topology, initial & trained-weight persistence**: verifies all 15
+  canonical logical paths, 14 unique tensors, 4,768 unique bytes, and the
+  `head/weight`–`token_embedding/weight` tie; verifies both initial seeded
+  weights (`seed 11`) and deterministically perturbed finite f32 trained
+  weights applied to `head/weight` (tied `token_embedding/weight`) and
+  `position_embedding/weight` via `module-load-state-dict!`; confirms the
+  12 untouched tensors stay bit-identical while trained generation diverges
+  from initial `seed 11` and from `seed 29` / `seed 43`; verifies saved C1
+  files are non-empty, SHA-256 checksummed, mode `0600` (non-executable), and
+  leave zero `.et-c1-*.tmp` temp files.
+- **In-process and fresh-process 6-branch parity**: proves bit-exact parity
+  between pre-save trained `seed 11` and reloaded `seed 43` (in-process) and
+  reloaded `seed 29` (completely separate OS process `save-process` ->
+  `reload-process`) across all six P2/G2 branches — 1-token first-EOS
+  (`count=1`, `'eos`, `cache=3`), 2-token second-EOS (`count=2`, `'eos`,
+  `cache=4`), and 2-token non-EOS (`count=2`, `'max-new-tokens`, `cache=4`)
+  in both `greedy` (`0` draws) and `categorical` (`+1` / `+2` draws) modes,
+  matching exact IDs (`73,149`), canonical T1 decoded bytes, and all 4 Philox
+  RNG words, with handle identities preserved and zero leaked terminal
+  outputs, detached I1 clones, or I2 owned clones.
+- **Failure-atomicity negative suite**: verifies typed E1 rejection before
+  any destination mutation (preserving destination bytes, handle identities,
+  I2 owned-clone baseline, and subsequent greedy/categorical P2/G2
+  generation) for:
+  - payload bit-flip (`'corrupt-data`),
+  - header magic bit-flip (`'corrupt-data`),
+  - tie-metadata byte bit-flip (`'corrupt-data`),
+  - validly re-signed M3/C2 wrong-shape `position_embedding/weight` `[2,4]`
+    checkpoint (`'shape-mismatch`),
+  - validly re-signed missing-parameter 14-entry checkpoint (`'shape-mismatch`),
+  - validly re-signed stripped-tie `alias-count=0` checkpoint (`'shape-mismatch`),
+  - validly re-signed conflicting tied-payload checkpoint (`'corrupt-data`),
+  - missing file path (`'io`), empty and non-string paths (`'invalid-argument`),
+  - save to missing parent directory and `overwrite?=#f` on existing file
+    (`'io`, `published?=#f`, existing file untouched, zero partial files).
+
+### P2/G2 save/reload verification commands and status
+
+- Host-runnable static + isolation gate:
+  `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-save-reload.sh EVIDENCE_DIRECTORY`
+  (also accepts `G3C4_P2G2_SAVE_RELOAD_HOST_ONLY=1`).
+- Full pinned strict-AOT gate (Ubuntu 22.04 x86-64, Eshkol `fe9dfd52`, Clang 21.1.8):
+  `bash scripts/test-g3c4-p2g2-save-reload.sh EVIDENCE_DIRECTORY`
+
+Verified:
+- **Pinned strict-AOT container** (`eshkol-checked-promotion-llvm21:20260922`,
+  `f31d1db76958`, Ubuntu 22.04 x86-64, LLVM/Clang 21.1.8, Eshkol `fe9dfd52`
+  `eshkol-run` sha256 `55a552fbf25a...`, `--network none --memory=6g`):
+  `bash scripts/test-g3c4-p2g2-save-reload.sh` (full AOT mode, no
+  `HOST_ONLY`) PASS — `static: externs=6 mutants=8`, Q0 isolation (5/5),
+  C11 `-Wall -Wextra -Werror -Wpedantic` bridge check, AOT `in-process`
+  `checks=207`, and AOT fresh-process (`save-process` vs `reload-process`)
+  6-case byte-identical parity (`cases=6`, `0600` non-executable checkpoints,
+  zero leftover temp files) across normal `-O2`, repeat `-O2`, and
+  ASan/UBSan/LSan (`detect_leaks=1:halt_on_error=1`) with
+  `ESHKOL_ARENA_POISON=1`.
+- **Host regressions**: `make test-python-isolation` (5/5),
+  `make test-ci-topology` (23 shared suites, 38 commands),
+  `bash -n scripts/test-g3c4-p2g2-save-reload.sh`,
+  `scripts/check-g3c4-p2g2-save-reload.py --cc clang` (`externs=6 mutants=8`),
+  `scripts/check-g3c4-p2g2-facade.py --cc clang` (`externs=1 mutants=14`),
+  `scripts/check-g3c4-p2g2-terminal-i1-clone.py --cc clang` (`externs=4 mutants=12`),
+  `scripts/check-g3c4-p2g2-terminal-close.py --cc clang` (`externs=5 mutants=10`),
+  `scripts/check-g3c4-p2g2-terminal-carrier-retirement.py`,
+  `tests.g3c4.test_p2_g2_terminal_idle_input` (3/3), and
+  `HOST_ONLY=1 CC=clang bash scripts/test-g3c4-p2g2-facade.sh` (`checks=2037`)
+  PASS.

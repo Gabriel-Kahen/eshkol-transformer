@@ -119,6 +119,8 @@ def check_source():
         "tests/g3c4/p2_g2_facade_feature_off_test.esk",
         "native/g3g_p2g2_package_root.esk",
         "native/g3g_p2g2_package_source_closure.txt",
+        "native/g3c4_p2g2_save_reload_source_closure.txt",
+        "tests/g3c4/p2_g2_save_reload_test.esk",
     }, "retirement escaped its private source, fixture or gate projection")
     print("P2/G2 carrier retirement source PASS")
 
