@@ -4,6 +4,26 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
 
 ## Current integration
 
+- The Wave 3 pinned stack (`codex/wave3-pinned-stack-20261204`) combines three
+  pinned `fe9dfd52` Ubuntu 22.04 / LLVM 21.1.8 qualified candidates with
+  independent source-and-test review (PASS, zero blocking findings):
+  1. [C2 handler-order #121](C2_HANDLER_ORDER.md) and
+     [E3-P1 final-runtime #108](E3_P1_MODES.md) gates bound to `fe9dfd52` with
+     clean exit-0 pinned receipts and live `nm`/provenance validation.
+  2. `CLI3` cross-command resumed (`1+1`) vs uninterrupted (`2`) parity in
+     `scripts/test-cli3-cross-command-chain.sh`, checking byte-identical C2
+     checkpoints and downstream `evaluate`/`generate` outputs.
+  3. The `G3-C4` `P2/G2` multi-token (`1..2` + EOS) stack in
+     [G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md](g3/G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md):
+     call-bound A2 committed-read and staged-view leases, private Eshkol
+     same-call terminal close (`checks=3199` native, `checks=104` AOT),
+     detached logical I1 clone (`checks=2884` + `398` native, `checks=115` AOT),
+     and opt-in `diagnostic-c4-p2g2` multi-token + EOS facade
+     (`checks=2037` native, `checks=109` AOT) with zero extra `g3c4_model_owner.c`
+     symbols and zero installed G1/CLI3 drift. Hosted CI, trained-model P2/G2
+     save/reload, and installed `transformer.generation`/`CLI3` P2/G2 dispatch
+     remain the next Wave 3 gates.
+
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
   `e0dae2e168700c2416a8f7f32efd5f6801f9fe0c`. The executable SHA-256 is
@@ -3684,9 +3704,12 @@ publication, public G2 and continuation remain pending.
   retains the original pending output's actual typed borrow and releases it
   while the same call is active. Its native gate exercises lease rejection,
   abort retry, and equal-I1 substitution at prefix and terminal publication.
-  A2 release and Eshkol composition remain pending.
-  Same-call terminal publication, detached Eshkol output, public G2,
-  and CLI adoption follow separately.
+  A2 committed-read and staged-view call-bound leases, private Eshkol same-call
+  terminal close, detached logical I1 clone, and the opt-in `diagnostic-c4-p2g2`
+  multi-token (`1..2` + EOS) generation result facade now pass pinned `fe9dfd52`
+  strict-AOT (normal, repeat, and ASan/UBSan/LSan) and independent source-and-test
+  review. Trained-model P2/G2 save/reload and installed `transformer.generation`
+  / `CLI3` P2/G2 dispatch remain the next gates.
 
 - **Private P2/G2 terminal pending-allocation precursor:** The
   [abort-only anchor candidate](g3/G3_C4_P2_G2_TERMINAL_PENDING_ANCHOR_LEAF.md)
