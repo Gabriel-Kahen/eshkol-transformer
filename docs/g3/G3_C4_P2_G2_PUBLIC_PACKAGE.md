@@ -134,3 +134,77 @@ Verified in pinned container `eshkol-checked-promotion-llvm21:20260922`
   raw byte V256 tokenizer).
 - Existing installed `transformer.generation` (`P1/G1`, `G0`, `manual`) and
   `CLI3` packages remain separate and unmodified.
+
+## Public CLI3 P2/G2 executable
+
+Status: implemented and qualified in the pinned `fe9dfd52` Ubuntu 22.04 x86-64 /
+LLVM 21.1.8 strict-AOT container.
+
+- **Entry source**: `src/eshkol_transformer/cli_p2g2.esk` -> native executable
+  `eshkol-transformer-p2g2`.
+- **Public facade & archive isolation**:
+  - Imports ONLY staged public facades from `facades/`: `transformer.config`
+    (required to construct the canonical V256 `x1-resolved?` config for
+    `tokenizer-byte`), `transformer.generation_p2g2`, `transformer.tokenizer`,
+    `transformer.module`, and `transformer.error_consumer`.
+  - Links ONLY against `-L <artifact> --lib eshkol_transformer_g3g_p2g2` with
+    zero private/internal includes or symbols (`nm -u cli_p2g2.o` references
+    all 13 `et_e1b_public_g3_p2g2_*_v1` symbols and zero `et_e1b_private_*`,
+    `et_g3c4_private_*`, `et_g3t_private_*`, `et_g3t_test_*`, or
+    `et_cli3_private_*` symbols; `--emit-depfile` passes
+    `tests/g3g_p2g2/check_public_closure.py` with 6 source files).
+- **CLI contract**:
+  - `--help` and `generate-p2g2 --help`: print deterministic usage line to
+    stdout, empty stderr, exit `0`.
+  - `generate-p2g2 --model-seed N --prompt-hex HHHH --sampling greedy|categorical --seed N --max-new-tokens 2 [--eos none|0..255]`:
+    - Strict option parser rejects missing required flags, duplicate flags
+      (including duplicate `--eos`), unknown flags, missing option values,
+      non-4-hex `--prompt-hex`, invalid `--sampling`, non-`2`
+      `--max-new-tokens`, invalid `--eos`, and non-canonical/negative/out-of-range
+      `--model-seed` or `--seed` with deterministic stderr diagnostic, empty
+      stdout, and exit code `64`.
+    - Creates the canonical V256 byte tokenizer, seeds `diagnostic-c4` via
+      `p2g2-model-create-seeded`, switches to eval mode via `module-eval!`,
+      encodes the 2-byte prompt, runs `p2g2-generator-generate!` under profile
+      `'diagnostic-c4-p2g2` (`temperature=1.0`, `top-k=256`, `top-p=1.0`),
+      validates result invariants, deterministically releases `result`, `input`,
+      and `generator` (including on error), and emits one canonical
+      alphabetical-key JSON line to stdout (exit `0`):
+      ```json
+      {"artifact":"generation-p2g2","cache_length":4,"eos":null,"generated_hex":"1fd1","ids":[31,209],"max_new_tokens":2,"model_seed":11,"prompt_hex":"4142","rng_words":[1,7,0,0],"sampling":"greedy","seed":7,"stop_reason":"max-new-tokens","token_count":2}
+      ```
+    - On structured E1 `transformer-error?`, emits `category`, `operation`, and
+      `message` to stderr (never printing `cause` or internal pointers), empty
+      stdout, and exits `2` (`70` for unexpected non-transformer conditions).
+- **Qualification command**:
+  ```bash
+  bash scripts/test-cli3-p2g2-generate.sh --container EVIDENCE_DIR [BUILT_ARTIFACT]
+  # or --host when the pinned toolchain is active on the host
+  ```
+- **Pinned Strict-AOT Qualification Receipt** (`eshkol-checked-promotion-llvm21:20260922`,
+  `/home/gabe/.cache/eshkol-fe9dfd52-ubuntu22`, `--network none --memory=6g`):
+  - `libeshkol_transformer_g3g_p2g2.a` sha256:
+    `c890602226fb6c33fbf8dc28860d471b4ae560e5efe25a71f2303634d5e96d4d`
+  - `eshkol-transformer-p2g2` sha256:
+    `e3fd9453f9f609372fd0082c9d51551de7a3c5a980817202a58e1f9705ab12e8`
+  - `eshkol-transformer-p2g2-sanitize` sha256:
+    `642dc2cbfbc2c9745e46036edc76109d83a5f83d8c5399a111f25aa8b5ad521c`
+  - Fresh-build and `[BUILT_ARTIFACT]` reuse modes both passed:
+    `CLI3-P2G2-GENERATE-PASS: positive=11 negative=31`,
+    `G3-G P2/G2 public closure PASS: 6 source files`,
+    `G3-G P2/G2 public package source contract: PASS`.
+  - Positive matrix (11 cases, each verified byte-identical across **normal**,
+    **repeat**, and **ASan/UBSan/LSan** with
+    `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`,
+    `UBSAN_OPTIONS=halt_on_error=1`, `ESHKOL_ARENA_POISON=1`, empty stderr):
+    - `--help` and `generate-p2g2 --help`
+    - All 6 multi-token + EOS branches (`model_seed=11`, `prompt_hex=4142`):
+      - `greedy` (`seed=7`): `--eos none` (`ids=[31,209]`, `cache_length=4`, `max-new-tokens`, `rng_words=[1,7,0,0]`), `--eos 31` (`ids=[31]`, `cache_length=3`, `eos`, `rng_words=[1,7,0,0]`), `--eos 209` (`ids=[31,209]`, `cache_length=4`, `eos`, `rng_words=[1,7,0,0]`)
+      - `categorical` (`seed=19`): `--eos none` (`ids=[175,79]`, `cache_length=4`, `max-new-tokens`, `rng_words=[1,19,2,0]`), `--eos 175` (`ids=[175]`, `cache_length=3`, `eos`, `rng_words=[1,19,1,0]`), `--eos 79` (`ids=[175,79]`, `cache_length=4`, `eos`, `rng_words=[1,19,2,0]`)
+    - Default omitted `--eos` parity with `--eos none` in both modes, plus
+      uppercase `--prompt-hex 0A0F` normalization and `0` boundary seeds.
+  - Negative matrix (31 cases, each verified exit `64`, empty stdout,
+    byte-identical usage stderr across **normal** and **ASan/UBSan/LSan**).
+  - Existing `P1/G1` `CLI3` (`src/eshkol_transformer/cli.esk`, `native/cli3_*`),
+    `g3c4_model_owner.c`, `lib/transformer/generation.esk`, `native/g3g_package_*`,
+    and CI topology remain untouched with zero drift.
