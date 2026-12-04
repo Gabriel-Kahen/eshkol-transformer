@@ -1,0 +1,161 @@
+;;; Installed diagnostic-C4 P2/G2 multi-token (1..2 + EOS) generation facade.
+(require transformer.error_consumer)
+
+(provide p2g2-model-create-seeded
+         p2g2-generator-create
+         p2g2-generator-generate!
+         p2g2-generation-input-create
+         p2g2-generation-result-token-count
+         p2g2-generation-result-stop-reason
+         p2g2-generation-result-ids
+         p2g2-generation-result-text
+         p2g2-generation-result-cache-length
+         p2g2-generation-result-rng
+         p2g2-generation-tensor-release!
+         p2g2-generation-result-release!
+         p2g2-generator-close!)
+
+(define g3g-p2g2-safe-model-create-seeded
+  (let ()
+    (extern void g3g-p2g2-boxed-model-create-seeded ptr ptr
+            :real et_e1b_public_g3_p2g2_model_create_seeded_v1)
+    (lambda (seed)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-model-create-seeded (vector seed) output)
+        (vector-ref output 0)))))
+(define (p2g2-model-create-seeded seed)
+  (g3g-p2g2-safe-model-create-seeded seed))
+
+(define g3g-p2g2-safe-generator-create
+  (let ()
+    (extern void g3g-p2g2-boxed-generator-create ptr ptr ptr ptr
+            :real et_e1b_public_g3_p2g2_generator_create_v1)
+    (lambda (model tokenizer config)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generator-create
+          (vector model) (vector tokenizer) (vector config) output)
+        (vector-ref output 0)))))
+(define (p2g2-generator-create model tokenizer config)
+  (g3g-p2g2-safe-generator-create model tokenizer config))
+
+(define g3g-p2g2-safe-generator-generate
+  (let ()
+    (extern void g3g-p2g2-boxed-generator-generate ptr ptr ptr
+            :real et_e1b_public_g3_p2g2_generator_generate_v1)
+    (lambda (generator input)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generator-generate
+          (vector generator) (vector input) output)
+        (vector-ref output 0)))))
+(define (p2g2-generator-generate! generator input)
+  (g3g-p2g2-safe-generator-generate generator input))
+
+(define g3g-p2g2-safe-generation-input-create
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-input-create ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_input_create_v1)
+    (lambda (encoded)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-input-create (vector encoded) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-input-create encoded)
+  (g3g-p2g2-safe-generation-input-create encoded))
+
+(define g3g-p2g2-safe-generation-result-token-count
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-result-token-count ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_result_token_count_v1)
+    (lambda (result)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-result-token-count (vector result) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-result-token-count result)
+  (g3g-p2g2-safe-generation-result-token-count result))
+
+(define g3g-p2g2-safe-generation-result-stop-reason
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-result-stop-reason ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_result_stop_reason_v1)
+    (lambda (result)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-result-stop-reason (vector result) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-result-stop-reason result)
+  (g3g-p2g2-safe-generation-result-stop-reason result))
+
+(define g3g-p2g2-safe-generation-result-ids
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-result-ids ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_result_ids_v1)
+    (lambda (result)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-result-ids (vector result) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-result-ids result)
+  (g3g-p2g2-safe-generation-result-ids result))
+
+(define g3g-p2g2-safe-generation-result-text
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-result-text ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_result_text_v1)
+    (lambda (result)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-result-text (vector result) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-result-text result)
+  (g3g-p2g2-safe-generation-result-text result))
+
+(define g3g-p2g2-safe-generation-result-cache-length
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-result-cache-length ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_result_cache_length_v1)
+    (lambda (result)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-result-cache-length (vector result) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-result-cache-length result)
+  (g3g-p2g2-safe-generation-result-cache-length result))
+
+(define g3g-p2g2-safe-generation-result-rng
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-result-rng ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_result_rng_v1)
+    (lambda (result)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-result-rng (vector result) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-result-rng result)
+  (g3g-p2g2-safe-generation-result-rng result))
+
+(define g3g-p2g2-safe-generation-tensor-release
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-tensor-release ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_tensor_release_v1)
+    (lambda (input)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-tensor-release (vector input) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-tensor-release! input)
+  (g3g-p2g2-safe-generation-tensor-release input))
+
+(define g3g-p2g2-safe-generation-result-release
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-result-release ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_result_release_v1)
+    (lambda (result)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-result-release (vector result) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-result-release! result)
+  (g3g-p2g2-safe-generation-result-release result))
+
+(define g3g-p2g2-safe-generator-close
+  (let ()
+    (extern void g3g-p2g2-boxed-generator-close ptr ptr
+            :real et_e1b_public_g3_p2g2_generator_close_v1)
+    (lambda (generator)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generator-close (vector generator) output)
+        (vector-ref output 0)))))
+(define (p2g2-generator-close! generator)
+  (g3g-p2g2-safe-generator-close generator))

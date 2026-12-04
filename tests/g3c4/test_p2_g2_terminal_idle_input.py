@@ -94,6 +94,8 @@ class TerminalIdleInputTests(unittest.TestCase):
             "scripts/check-g3c4-p2g2-facade.py",
             "tests/g3c4/p2_g2_facade_test.esk",
             "tests/g3c4/p2_g2_facade_feature_off_test.esk",
+            "native/g3g_p2g2_package_root.esk",
+            "native/g3g_p2g2_package_source_closure.txt",
         })
         self.assertEqual((ROOT / FIXTURE).read_text().count(f'(load "{Path(LEAF).name}")'), 1)
 

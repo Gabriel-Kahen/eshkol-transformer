@@ -164,6 +164,7 @@
 (define g3c4-p2g2-terminal-output-release-internal! #f)
 (define g3c4-p2g2-terminal-output-snapshot-internal #f)
 
+(define g3c4-p2g2-terminal-close-init
 (let ((terminal-anchor-proofs (vector '())))
   (define (proof-for shell)
     (let loop ((remaining (vector-ref terminal-anchor-proofs 0)))
@@ -840,4 +841,5 @@
   ;;; extensible body and returns only the original live terminal shell.
   (set! g3c4-p2g2-terminal-close-internal
     (lambda (generator input)
-      (g3c4-p2g2-terminal-close-probed-internal generator input #f))))
+      (g3c4-p2g2-terminal-close-probed-internal generator input #f)))
+  #t))
