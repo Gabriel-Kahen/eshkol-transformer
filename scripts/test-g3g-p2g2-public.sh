@@ -73,7 +73,7 @@ fi
 g3g_prefix="${PROJECT_ROOT}/native/g3g_p2g2_package"
 
 # Mixed package tuple rejection check.
-if /usr/bin/bash "${PROJECT_ROOT}/scripts/build-e1b-consumer.sh" \
+if /usr/bin/bash "${PROJECT_ROOT}/scripts/build-e1b-consumer-g3g-p2g2.sh" \
     "${g3g_prefix}_root.esk" \
     "${PROJECT_ROOT}/native/m3_package_bridge.c" \
     "${g3g_prefix}_private_renames.txt" \
