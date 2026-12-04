@@ -5,6 +5,7 @@
 (define g3c4-p2g2-terminal-carriers-retire! #f)
 (define g3c4-p2g2-terminal-carriers-capture-retirement #f)
 
+(define g3c4-p2g2-terminal-carriers-init
 (let ((roots (vector '())))
   (define retirement-key (vector 'g3c4-private-carrier-retirement))
   (define (root-for bundle operation)
@@ -129,4 +130,5 @@
                      (cons (car entries) (remove (cdr entries)))))))
         (proof #t operation)
         (vector-set! roots 0 remaining)
-        #t))))
+        #t)))
+  #t))

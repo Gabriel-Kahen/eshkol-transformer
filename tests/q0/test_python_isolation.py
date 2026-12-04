@@ -53,6 +53,7 @@ G3C4_DEVELOPMENT_SCRIPTS = frozenset({
         "check-g3c4-p2g2-terminal-close.py",
         "check-g3c4-p2g2-terminal-i1-clone.py",
         "check-g3c4-p2g2-facade.py",
+        "check-g3c4-p2g2-save-reload.py",
         "check-g3c4-terminal-carrier-failures.py",
         "check-g3c4-p2g2-ownership.py",
         "check-g3c4-p2g2-protected-scope.py",
@@ -110,6 +111,7 @@ DEVELOPMENT_SCRIPTS = frozenset({
     ROOT / "scripts" / "check-g3g-package.py",
     ROOT / "scripts" / "check-g3g-g0-package.py",
     ROOT / "scripts" / "check-g3g-manual-package.py",
+    ROOT / "scripts" / "check-g3g-p2g2-package.py",
     ROOT / "scripts" / "check-g3r-record-codec.py",
     ROOT / "scripts" / "check-g3r-p1-roster.py",
 }) | G3C4_DEVELOPMENT_SCRIPTS
