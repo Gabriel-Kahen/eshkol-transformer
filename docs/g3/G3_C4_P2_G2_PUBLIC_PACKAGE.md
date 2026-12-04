@@ -139,7 +139,7 @@ Verified in pinned container `eshkol-checked-promotion-llvm21:20260922`
   `check-g3g-package.py`, `check-g3g-g0-package.py`, `check-g3g-manual-package.py`,
   `check-g3g-p2g2-package.py`, `check-g3c4-p2g2-terminal-carrier-retirement.py`,
   `check-g3c4-p2g2-terminal-close.py`, `check-g3c4-p2g2-terminal-i1-clone.py`,
-  `check-g3c4-p2g2-facade.py`, `check-g3c4-p2g2-save-reload.py`,
+  `check-g3c4-p2g2-facade.py`, the opt-in C1 save/reload static checker,
   `tests.c2.test_handler_order` (11/11), and
   `tests.g3c4.test_p2_g2_terminal_idle_input` (3/3) all PASS with zero drift in
   `g3c4_model_owner.c`, `lib/transformer/generation.esk`, `native/g3g_package_*`,
