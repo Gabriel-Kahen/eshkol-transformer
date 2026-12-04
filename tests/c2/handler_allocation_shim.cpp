@@ -59,13 +59,13 @@ extern "C" void *__wrap_malloc(size_t bytes) {
 #if ET_C2_HANDLER_DIAGNOSTIC_LOAD_DUAL_RESERVE10
       if (site == 3 && mode == 3 && blocked) {
         ++hits;
-        require(requested_reserve == 11 && actual_reserve == 10 && pushes == 19 &&
+        require(requested_reserve == 11 && actual_reserve == 10 && pushes == 20 &&
                     active_on_attempt == 10 && binds == 1 && !p1 && i2 == 1 && !o2 &&
                     events[0] == 1 && !events[1] && !events[2],
                 "reserve-10 diagnostic reached the exact LOAD dual-fault push");
         std::fprintf(
             stderr,
-            "C2-HANDLER-DIAGNOSTIC case=3 mode=3 reserve=11/10 push=19 active=10 bind=1 provider=0/1/0 acquire=1/0/0 EXPECTED\n");
+            "C2-HANDLER-DIAGNOSTIC case=3 mode=3 reserve=11/10 push=20 active=10 bind=1 provider=0/1/0 acquire=1/0/0 EXPECTED\n");
         std::fflush(stderr);
         std::_Exit(97);
       }

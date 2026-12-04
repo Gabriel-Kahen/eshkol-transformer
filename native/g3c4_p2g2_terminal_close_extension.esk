@@ -1,0 +1,843 @@
+;;; Source-private P2/G2 same-call terminal close coordinator.
+;;; Load after g3c4_p2g2_ownership_extension.esk,
+;;; g3c4_p2g2_protected_scope_extension.esk,
+;;; g3c4_p2g2_t1_prefix_coordinator_extension.esk,
+;;; g3c4_p2g2_terminal_idle_input_extension.esk,
+;;; g3c4_p2g2_terminal_carriers_extension.esk, and
+;;; g3c4_p2g2_terminal_carrier_retirement_extension.esk.
+;;; Never install this source as a public generation facade.
+
+(extern void g3c4-p2g2-terminal-close-fail-stop i64 :real _Exit)
+(extern i64 g3c4-p2g2-native-eos-first-frame ptr ptr ptr i64
+        :real et_g3c4_private_p2g2_eos_first_frame_carrier_v1)
+(extern i64 g3c4-p2g2-native-second-frame ptr ptr ptr i64
+        :real et_g3c4_private_p2g2_second_frame_carrier_v1)
+(extern i64 g3c4-p2g2-native-terminal-commit ptr ptr ptr i64 ptr i64
+        :real et_g3c4_private_p2g2_terminal_commit_v1)
+(extern i64 g3c4-p2g2-native-terminal-snapshot ptr ptr i64
+        :real et_g3c4_private_p2g2_terminal_snapshot_v1)
+
+;;; Independent surviving terminal-anchor root. Pending anchors are rooted
+;;; before first prefill, removed on abort, and transitioned in place to 'live
+;;; on native terminal zero return so they survive call/prefix stack removal.
+(define g3c4-p2g2-terminal-anchors (vector '()))
+
+(define g3c4-p2g2-terminal-i64-sign 9223372036854775808)
+(define g3c4-p2g2-terminal-u64-modulus 18446744073709551616)
+
+(define (g3c4-p2g2-terminal-read-le-i64 bytes offset)
+  (let loop ((index 7) (value 0))
+    (if (< index 0)
+        (if (>= value g3c4-p2g2-terminal-i64-sign)
+            (- value g3c4-p2g2-terminal-u64-modulus)
+            value)
+        (loop (- index 1)
+              (+ (* value 256)
+                 (bytevector-u8-ref bytes (+ offset index)))))))
+
+(define (g3c4-p2g2-terminal-shell-count shell)
+  (let scan ((entries (vector-ref g3c4-registry 0)) (count 0))
+    (if (null? entries) count
+        (scan (cdr entries)
+              (if (eq? (vector-ref (car entries) 0) shell)
+                  (+ count 1)
+                  count)))))
+
+(define (g3c4-p2g2-terminal-anchor-for shell)
+  (let loop ((remaining (vector-ref g3c4-p2g2-terminal-anchors 0)))
+    (cond ((null? remaining) #f)
+          ((eq? (vector-ref (car remaining) 1) shell) (car remaining))
+          (else (loop (cdr remaining))))))
+
+(define (g3c4-p2g2-terminal-staging-id staging operation)
+  (if (not (and (bytevector? staging) (= (bytevector-length staging) 8)))
+      (g3c4-fail 'invalid-state operation
+                 "P2/G2 terminal staging carrier extent changed"))
+  (let ((selected (bytevector-u8-ref staging 0)))
+    (let upper ((index 1))
+      (if (< index 8)
+          (if (= (bytevector-u8-ref staging index) 0)
+              (upper (+ index 1))
+              (g3c4-fail 'invalid-state operation
+                         "P2/G2 native ID is outside raw V256"))))
+    selected))
+
+(define (g3c4-p2g2-terminal-tombstone-anchor! terminal-anchor)
+  (vector-set! terminal-anchor 0 #f)
+  (vector-set! terminal-anchor 1 #f)
+  (vector-set! terminal-anchor 2 #f)
+  (vector-set! terminal-anchor 3 #f)
+  (vector-set! terminal-anchor 4 #f)
+  (vector-set! terminal-anchor 5 #f)
+  (vector-set! terminal-anchor 6 #f)
+  (vector-set! terminal-anchor 7 #f)
+  (vector-set! terminal-anchor 8 #f)
+  (vector-set! terminal-anchor 9 'dead)
+  (vector-set! terminal-anchor 10 #f)
+  (vector-set! terminal-anchor 11 #f)
+  (vector-set! terminal-anchor 12 #f)
+  (vector-set! terminal-anchor 13 #f)
+  #t)
+
+;;; Audited no-failure tail executed only after native terminal commit returns
+;;; zero. Every operand, successor, and tag is preflighted before crossing the
+;;; boundary. Zero allocations, callbacks, decodes, searches, or native calls.
+(define (g3c4-p2g2-terminal-close-commit-tail! (capture : vector))
+  (let ((barrier (vector-ref capture 0)))
+    ;; Barrier must be exactly 1 (set on native zero return); transition to 2.
+    (if (eq? (bytevector-u8-ref barrier 0) 1)
+        (bytevector-u8-set! barrier 0 2)
+        (g3c4-p2g2-terminal-close-fail-stop 134))
+    (let* ((retirement (vector-ref capture 1))
+           (entry (vector-ref capture 2))
+           (terminal-anchor (vector-ref capture 3))
+           (call (vector-ref capture 4))
+           (ledger (vector-ref capture 5))
+           (model-entry (vector-ref capture 6))
+           (generator-entry (vector-ref capture 7))
+           (record (vector-ref capture 8))
+           (anchor (vector-ref capture 9))
+           (protected-records (vector-ref capture 10))
+           (previous-records (vector-ref capture 11))
+           (protected-anchors (vector-ref capture 12))
+           (previous-anchors (vector-ref capture 13))
+           (selected-text (vector-ref capture 14))
+           (logical-count (vector-ref capture 15))
+           (cache-length (vector-ref capture 16))
+           (terminal-kind (vector-ref capture 17))
+           (live-tag (vector-ref capture 18))
+           (dead-tag (vector-ref capture 19))
+           (committed-tag (vector-ref capture 20))
+           (record-node (vector-ref capture 21))
+           (anchor-node (vector-ref capture 22))
+           (owned-bundle (vector-ref capture 23))
+           (state (vector-ref capture 24)))
+      (if (not (and (eq? (vector-ref protected-records 0) record-node)
+                    (eq? (vector-ref protected-anchors 0) anchor-node)
+                    (eq? (vector-ref model-entry 10) call)
+                    (eq? (vector-ref generator-entry 9) call)
+                    (eq? (vector-ref ledger 4) entry)
+                    (eq? (vector-ref call 2) live-tag)))
+          (g3c4-p2g2-terminal-close-fail-stop 134))
+      ;; Retire constructor carriers: scrubs all six work carriers and unused
+      ;; text, tombstones bundle, and restores immutable constructor successor.
+      (g3c4-p2g2-terminal-carrier-retirement-tail! retirement)
+      (vector-set! owned-bundle 0 #f)
+      ;; Transition already-enrolled output entry in place; never re-enroll.
+      (vector-set! entry 1 terminal-kind)
+      (vector-set! entry 4 #f)
+      (vector-set! entry 5 #f)
+      (vector-set! entry 6 #f)
+      (vector-set! entry 7 logical-count)
+      (vector-set! entry 8 selected-text)
+      (vector-set! entry 9 cache-length)
+      (vector-set! entry 10 #f)
+      (vector-set! entry 2 live-tag)
+      ;; Transition surviving terminal anchor in place; drop active-call edge.
+      (vector-set! terminal-anchor 0 #f)
+      (vector-set! terminal-anchor 9 live-tag)
+      ;; Remove active-call/child edges, tombstone call, restore stack heads.
+      (vector-set! ledger 4 #f)
+      (vector-set! ledger 3 committed-tag)
+      (vector-set! model-entry 10 #f)
+      (vector-set! generator-entry 9 #f)
+      (vector-set! call 3 #f)
+      (vector-set! call 4 #f)
+      (vector-set! call 5 #f)
+      (vector-set! call 6 #f)
+      (vector-set! call 7 #f)
+      (vector-set! call 8 #f)
+      (vector-set! call 9 #f)
+      (vector-set! call 11 #f)
+      (vector-set! call 2 dead-tag)
+      (vector-set! call 10 #f)
+      (vector-set! record 0 #f)
+      (vector-set! anchor 0 #f)
+      (vector-set! protected-records 0 previous-records)
+      (vector-set! protected-anchors 0 previous-anchors)
+      (vector-set! state 0 committed-tag)
+      #t)))
+
+(define g3c4-p2g2-terminal-close-probed-internal #f)
+(define g3c4-p2g2-terminal-close-internal #f)
+(define g3c4-p2g2-terminal-output-entry-live #f)
+(define g3c4-p2g2-terminal-output-release-internal! #f)
+(define g3c4-p2g2-terminal-output-snapshot-internal #f)
+
+(let ((terminal-anchor-proofs (vector '())))
+  (define (proof-for shell)
+    (let loop ((remaining (vector-ref terminal-anchor-proofs 0)))
+      (cond ((null? remaining) #f)
+            ((eq? (vector-ref (car remaining) 0) shell) (car remaining))
+            (else (loop (cdr remaining))))))
+
+  (define (tombstone-proof! proof-record)
+    (let ((owner-cell (vector-ref proof-record 2)))
+      (if (vector? owner-cell) (vector-set! owner-cell 0 #f)))
+    (vector-set! proof-record 0 #f)
+    (vector-set! proof-record 1 #f)
+    (vector-set! proof-record 2 #f)
+    (vector-set! proof-record 3 #f)
+    (vector-set! proof-record 4 #f)
+    (vector-set! proof-record 5 #f)
+    (vector-set! proof-record 6 #f)
+    #t)
+
+  (define (live-terminal-record shell operation)
+    (let* ((entry (g3c4-registry-find shell operation))
+           (terminal-anchor (g3c4-p2g2-terminal-anchor-for shell))
+           (proof (proof-for shell)))
+      (if (not (and (vector? entry) (= (vector-length entry) 12)
+                    (= (g3c4-p2g2-terminal-shell-count shell) 1)
+                    terminal-anchor (vector? terminal-anchor)
+                    (= (vector-length terminal-anchor) 14)
+                    proof (vector? proof) (= (vector-length proof) 7)
+                    (eq? (vector-ref proof 0) shell)
+                    (eq? (vector-ref proof 1) entry)
+                    (vector? (vector-ref proof 2))
+                    (eq? (vector-ref proof 5) terminal-anchor)
+                    (eq? (vector-ref entry 0) shell)
+                    (eq? (vector-ref entry 1) 'p2g2-terminal-output)
+                    (eq? (vector-ref entry 2) 'live)
+                    (vector-ref entry 3)
+                    (eq? (vector-ref entry 3)
+                         (vector-ref (vector-ref proof 2) 0))
+                    (eq? (vector-ref entry 4) #f)
+                    (eq? (vector-ref entry 5) #f)
+                    (eq? (vector-ref entry 6) #f)
+                    (m3t-exact-i64? (vector-ref entry 7))
+                    (or (= (vector-ref entry 7) 1)
+                        (= (vector-ref entry 7) 2))
+                    (bytevector? (vector-ref entry 8))
+                    (= (bytevector-length (vector-ref entry 8))
+                       (vector-ref entry 7))
+                    (m3t-exact-i64? (vector-ref entry 9))
+                    (= (vector-ref entry 9) (+ (vector-ref entry 7) 2))
+                    (eq? (vector-ref entry 10) #f)
+                    (eq? (vector-ref entry 11) g3c4-model-profile)
+                    (eq? (vector-ref terminal-anchor 0) #f)
+                    (eq? (vector-ref terminal-anchor 1) shell)
+                    (eq? (vector-ref terminal-anchor 2) entry)
+                    (eq? (vector-ref terminal-anchor 3) (vector-ref entry 3))
+                    (eq? (vector-ref terminal-anchor 4) (vector-ref proof 3))
+                    (eq? (vector-ref terminal-anchor 5) (vector-ref proof 4))
+                    (eq? (vector-ref terminal-anchor 6) (vector-ref entry 7))
+                    (or (and (= (vector-ref entry 7) 1)
+                             (eq? (vector-ref terminal-anchor 7) 'first-eos)
+                             (eq? (vector-ref entry 8) (vector-ref proof 3))
+                             (eq? (vector-ref terminal-anchor 10)
+                                  (vector-ref proof 3)))
+                        (and (= (vector-ref entry 7) 2)
+                             (or (eq? (vector-ref terminal-anchor 7) 'second-eos)
+                                 (eq? (vector-ref terminal-anchor 7)
+                                      'second-non-eos))
+                             (eq? (vector-ref entry 8) (vector-ref proof 4))
+                             (eq? (vector-ref terminal-anchor 10)
+                                  (vector-ref proof 4))))
+                    (eq? (vector-ref terminal-anchor 8) (vector-ref entry 9))
+                    (eq? (vector-ref terminal-anchor 9) 'live)
+                    (eq? (vector-ref terminal-anchor 11) #f)
+                    (eq? (vector-ref terminal-anchor 12) terminal-anchor)
+                    (eq? (vector-ref terminal-anchor 13) (vector-ref proof 6))))
+          (g3c4-fail 'invalid-state operation
+                     "P2/G2 terminal output shell or anchor is not live"))
+      (vector entry terminal-anchor proof)))
+
+  (set! g3c4-p2g2-terminal-output-entry-live
+    (lambda (shell operation)
+      (vector-ref (live-terminal-record shell operation) 0)))
+
+  (set! g3c4-p2g2-terminal-output-release-internal!
+    (lambda (shell)
+      (let ((operation 'g3c4-p2g2-terminal-output-release-internal!))
+        (m3-call operation
+          (let ((entry (g3c4-registry-find shell operation)))
+            (if (g3c4-dead-entry? entry 'p2g2-terminal-output)
+                #t
+                (let* ((verified (live-terminal-record shell operation))
+                       (live (vector-ref verified 0))
+                       (terminal-anchor (vector-ref verified 1))
+                       (proof (vector-ref verified 2))
+                       (output-native (vector-ref live 3))
+                       (logical-count (vector-ref live 7))
+                       (selected-text (vector-ref live 8)))
+                  ;; Native release rejects a held genuine I1 borrow
+                  ;; recoverably before any Eshkol mutation.
+                  (g3c4-native-check
+                    (g3c4-native-output-release output-native) operation)
+                  (g3c4-p2g2-zero-bytes! selected-text logical-count)
+                  (g3c4-entry-dead! live)
+                  (g3c4-p2g2-terminal-tombstone-anchor! terminal-anchor)
+                  (tombstone-proof! proof)
+                  #t)))))))
+
+  (set! g3c4-p2g2-terminal-output-snapshot-internal
+    (lambda (shell)
+      (let ((operation 'g3c4-p2g2-terminal-output-snapshot-internal))
+        (m3-call operation
+          (if (not (and (vector-ref g3c4-p2g2-ownership-gate 0)
+                        (g3c4-call-tuple? 2 2)))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 terminal snapshot is disabled"))
+          (let* ((verified (live-terminal-record shell operation))
+                 (live (vector-ref verified 0))
+                 (terminal-anchor (vector-ref verified 1))
+                 (output-native (vector-ref live 3))
+                 (logical-count (vector-ref live 7))
+                 (selected-text (vector-ref live 8))
+                 (expected-cache (vector-ref live 9))
+                 (dest (make-bytevector 64 0)))
+            (guard (caught
+                     (#t
+                       (g3c4-p2g2-zero-bytes! dest 64)
+                       (if (transformer-error? caught)
+                           (raise caught)
+                           (g3c4-fail 'internal operation
+                                      "P2/G2 terminal snapshot failed"))))
+              (if (not (and (bytevector? dest) (= (bytevector-length dest) 64)))
+                  (g3c4-fail 'invalid-state operation
+                             "P2/G2 snapshot destination extent changed"))
+              (g3c4-native-check
+                (g3c4-p2g2-native-terminal-snapshot output-native dest 72)
+                operation)
+              (let* ((rechecked (live-terminal-record shell operation))
+                     (id0 (g3c4-p2g2-terminal-read-le-i64 dest 0))
+                     (id1 (g3c4-p2g2-terminal-read-le-i64 dest 8))
+                     (count (g3c4-p2g2-terminal-read-le-i64 dest 16))
+                     (cache-length (g3c4-p2g2-terminal-read-le-i64 dest 24))
+                     (rng0 (g3c4-p2g2-terminal-read-le-i64 dest 32))
+                     (rng1 (g3c4-p2g2-terminal-read-le-i64 dest 40))
+                     (rng2 (g3c4-p2g2-terminal-read-le-i64 dest 48))
+                     (rng3 (g3c4-p2g2-terminal-read-le-i64 dest 56))
+                     (rng (vector g3c4-rng-algorithm rng0 rng1 rng2 rng3)))
+                (if (not (and (eq? (vector-ref rechecked 0) live)
+                              (eq? (vector-ref rechecked 1) terminal-anchor)
+                              (eq? (vector-ref live 3) output-native)
+                              (eq? (vector-ref live 8) selected-text)
+                              (= (bytevector-length dest) 64)
+                              (= count logical-count)
+                              (= cache-length expected-cache)
+                              (>= id0 0) (<= id0 255)
+                              (= id0 (bytevector-u8-ref selected-text 0))
+                              (if (= count 1)
+                                  (= id1 0)
+                                  (and (>= id1 0) (<= id1 255)
+                                       (= id1 (bytevector-u8-ref
+                                                selected-text 1))))
+                              (g3c4-rng-snapshot? rng)))
+                    (g3c4-fail 'invalid-state operation
+                               "P2/G2 terminal snapshot disagrees with anchor"))
+                (g3c4-p2g2-zero-bytes! dest 64)
+                (vector id0 id1 count cache-length rng))))))))
+
+  ;;; Test-only probe runs strictly before pre-commit reauthentication and is
+  ;;; passed #f by the top-level coordinator. No callback ever crosses the
+  ;;; native terminal zero-return boundary.
+  (set! g3c4-p2g2-terminal-close-probed-internal
+    (lambda (generator input probe)
+      (let ((operation 'g3c4-p2g2-terminal-close-internal))
+        (m3-call operation
+          (if (not (and (vector-ref g3c4-p2g2-ownership-gate 0)
+                        (g3c4-call-tuple? 2 2)))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 terminal close is disabled"))
+          (if (and probe (not (procedure? probe)))
+              (g3c4-fail 'invalid-argument operation
+                         "P2/G2 terminal close probe must be #f or procedure"))
+          (let* ((idle-verify
+                   (g3c4-p2g2-terminal-idle-input-preflight
+                     generator input operation))
+                 (admission (idle-verify generator input))
+                 (generator-entry (vector-ref admission 1))
+                 (native (vector-ref admission 2))
+                 (model-entry (vector-ref admission 4))
+                 (model-native (vector-ref admission 5))
+                 (tokenizer (vector-ref admission 6))
+                 (tokenizer-entry (vector-ref admission 7))
+                 (core (vector-ref admission 8))
+                 (policy (vector-ref admission 9))
+                 (input-entry (vector-ref admission 11))
+                 (input-native (vector-ref admission 12))
+                 (policy-values (vector-copy policy))
+                 (owned-bundle (vector #f))
+                 (committed-barrier (make-bytevector 1 0)))
+            (guard (construction-error
+                     (#t
+                       (if (not (eq? (bytevector-u8-ref committed-barrier 0) 0))
+                           (g3c4-p2g2-terminal-close-fail-stop 134))
+                       (if (vector-ref owned-bundle 0)
+                           (guard (retire-error
+                                    (#t (g3c4-p2g2-terminal-close-fail-stop 134)))
+                             (g3c4-p2g2-terminal-carriers-retire!
+                               (vector-ref owned-bundle 0))
+                             (vector-set! owned-bundle 0 #f)))
+                       (raise construction-error)))
+              (let* ((bundle (g3c4-p2g2-terminal-carriers-create))
+                     (remember-bundle (vector-set! owned-bundle 0 bundle))
+                     (first-raw (vector-ref bundle 0))
+                     (first-staging (vector-ref bundle 1))
+                     (pending-raw (vector-ref bundle 2))
+                     (pending-staging (vector-ref bundle 3))
+                     (second-raw (vector-ref bundle 4))
+                     (second-staging (vector-ref bundle 5))
+                     (text-one (vector-ref bundle 6))
+                     (text-two (vector-ref bundle 7))
+                     (extents (vector-ref bundle 8))
+                     (protected-extents (vector 10 24 9 16))
+                     (previous-registry (vector-ref g3c4-registry 0))
+                     (previous-records
+                       (vector-ref g3c4-p2g2-protected-records 0))
+                     (previous-anchors
+                       (vector-ref g3c4-p2g2-protected-anchors 0))
+                     (previous-terminal-anchors
+                       (vector-ref g3c4-p2g2-terminal-anchors 0))
+                     (previous-proofs
+                       (vector-ref terminal-anchor-proofs 0))
+                     (ledger (vector #f #f #f #f #f))
+                     (call-shell (vector 'g3c4-call-private))
+                     (call (vector call-shell 'call 'pending #f generator-entry
+                                   model-entry tokenizer 2 #f #f ledger
+                                   g3c4-model-profile))
+                     (record (vector call generator-entry model-entry tokenizer
+                                     core native #f #f #f #f #f first-raw
+                                     first-staging 'before-prefix ledger policy
+                                     protected-extents call-shell #f
+                                     model-native))
+                     (anchor (vector-copy record))
+                     (shell (vector 'g3c4-output-private))
+                     (auxiliary (vector pending-raw pending-staging))
+                     (entry (vector shell 'output 'pending #f generator-entry
+                                    model-entry tokenizer #f auxiliary #f #f
+                                    g3c4-model-profile))
+                     (terminal-anchor
+                       (vector call shell entry #f text-one text-two #f #f #f
+                               'pending #f #f #f extents))
+                     (mark-self (vector-set! terminal-anchor 12 terminal-anchor))
+                     (proof-owner-cell (vector #f))
+                     (proof-record
+                       (vector shell entry proof-owner-cell text-one text-two
+                               terminal-anchor extents))
+                     (call-node (cons call previous-registry))
+                     (output-node (cons entry call-node))
+                     (record-node (cons record previous-records))
+                     (anchor-node (cons anchor previous-anchors))
+                     (terminal-anchor-node
+                       (cons terminal-anchor previous-terminal-anchors))
+                     (proof-node (cons proof-record previous-proofs))
+                     (state (vector 'prepared #f))
+                     (tail-capture (make-vector 25 #f)))
+                (define (verify-state)
+                  (let ((phase (vector-ref state 0))
+                        (owner (vector-ref state 1)))
+                    (if (not (and (eq? (bytevector-u8-ref committed-barrier 0) 0)
+                                  (vector-ref g3c4-p2g2-ownership-gate 0)
+                                  (g3c4-call-tuple? 2 2)
+                                  (or (eq? phase 'acquired)
+                                      (eq? phase 'reserved)
+                                      (eq? phase 'prefix-committed))
+                                  (eq? (vector-ref g3c4-registry 0) output-node)
+                                  (eq? (car output-node) entry)
+                                  (eq? (cdr output-node) call-node)
+                                  (eq? (car call-node) call)
+                                  (eq? (cdr call-node) previous-registry)
+                                  (eq? (vector-ref g3c4-p2g2-protected-records 0)
+                                       record-node)
+                                  (eq? (car record-node) record)
+                                  (eq? (cdr record-node) previous-records)
+                                  (eq? (vector-ref g3c4-p2g2-protected-anchors 0)
+                                       anchor-node)
+                                  (eq? (car anchor-node) anchor)
+                                  (eq? (cdr anchor-node) previous-anchors)
+                                  (eq? (vector-ref g3c4-p2g2-terminal-anchors 0)
+                                       terminal-anchor-node)
+                                  (eq? (car terminal-anchor-node)
+                                       terminal-anchor)
+                                  (eq? (cdr terminal-anchor-node)
+                                       previous-terminal-anchors)
+                                  (eq? (vector-ref terminal-anchor-proofs 0)
+                                       proof-node)
+                                  (eq? (car proof-node) proof-record)
+                                  (eq? (cdr proof-node) previous-proofs)
+                                  (eq? (vector-ref terminal-anchor 0) call)
+                                  (eq? (vector-ref terminal-anchor 1) shell)
+                                  (eq? (vector-ref terminal-anchor 2) entry)
+                                  (eq? (vector-ref terminal-anchor 3) owner)
+                                  (eq? (vector-ref terminal-anchor 4) text-one)
+                                  (eq? (vector-ref terminal-anchor 5) text-two)
+                                  (eq? (vector-ref terminal-anchor 9) 'pending)
+                                  (eq? (vector-ref terminal-anchor 11) #f)
+                                  (eq? (vector-ref terminal-anchor 12)
+                                       terminal-anchor)
+                                  (eq? (vector-ref terminal-anchor 13) extents)
+                                  (eq? (vector-ref proof-record 0) shell)
+                                  (eq? (vector-ref proof-record 1) entry)
+                                  (eq? (vector-ref proof-record 2)
+                                       proof-owner-cell)
+                                  (eq? (vector-ref proof-owner-cell 0) owner)
+                                  (eq? (vector-ref proof-record 3) text-one)
+                                  (eq? (vector-ref proof-record 4) text-two)
+                                  (eq? (vector-ref proof-record 5)
+                                       terminal-anchor)
+                                  (eq? (vector-ref proof-record 6) extents)
+                                  (eq? (vector-ref call 0) call-shell)
+                                  (eq? (vector-ref call 10) ledger)
+                                  (eq? (vector-ref entry 0) shell)
+                                  (eq? (vector-ref entry 3) owner)
+                                  (eq? (vector-ref entry 8) auxiliary)
+                                  (eq? (vector-ref auxiliary 0) pending-raw)
+                                  (eq? (vector-ref auxiliary 1) pending-staging)
+                                  (eq? (vector-ref record 1) generator-entry)
+                                  (eq? (vector-ref record 2) model-entry)
+                                  (eq? (vector-ref record 3) tokenizer)
+                                  (eq? (vector-ref record 4) core)
+                                  (eq? (vector-ref record 5) native)
+                                  (eq? (vector-ref record 11) first-raw)
+                                  (eq? (vector-ref record 12) first-staging)
+                                  (eq? (vector-ref record 14) ledger)
+                                  (eq? (vector-ref record 15) policy)
+                                  (equal? policy policy-values)
+                                  (eq? (vector-ref record 16) protected-extents)
+                                  (eq? (vector-ref record 19) model-native)
+                                  (if (eq? phase 'prefix-committed)
+                                      (and (eq? (vector-ref record 13)
+                                                'prefix-committed)
+                                           (eq? (vector-ref anchor 13)
+                                                'prefix-committed)
+                                           (eq? (vector-ref ledger 3)
+                                                'p2g2-prefix-committed))
+                                      (and (eq? (vector-ref record 13)
+                                                'before-prefix)
+                                           (eq? (vector-ref anchor 13)
+                                                'before-prefix)
+                                           (eq? (vector-ref ledger 3)
+                                                'p2g2-protected)))
+                                  (if (eq? phase 'acquired)
+                                      (and (eq? owner #f)
+                                           (eq? (vector-ref record 6) #f)
+                                           (eq? (vector-ref ledger 4) #f))
+                                      (and owner
+                                           (eq? (vector-ref record 6) entry)
+                                           (eq? (vector-ref record 7) owner)
+                                           (eq? (vector-ref record 8) auxiliary)
+                                           (eq? (vector-ref record 9)
+                                                pending-raw)
+                                           (eq? (vector-ref record 10)
+                                                pending-staging)
+                                           (eq? (vector-ref record 18) shell)
+                                           (eq? (vector-ref ledger 4) entry)))
+                                  (eq? (g3c4-input-entry-live input operation)
+                                       input-entry)
+                                  (eq? (vector-ref input-entry 0) input)
+                                  (eq? (vector-ref input-entry 3) input-native)
+                                  (eq? (g3c4-baseline-tokenizer-entry
+                                         tokenizer operation
+                                         'invalid-state 'invalid-state)
+                                       tokenizer-entry)
+                                  (eq? (car (cdr tokenizer-entry)) core)
+                                  (= (g3c4-p2g2-terminal-shell-count call-shell)
+                                     1)
+                                  (= (g3c4-p2g2-terminal-shell-count shell) 1)))
+                        (g3c4-fail 'invalid-state operation
+                                   "P2/G2 terminal close identities changed"))
+                    (g3c4-p2g2-terminal-carriers-check bundle operation)
+                    (if (not (eq? (g3c4-p2g2-protected-check call operation)
+                                  record))
+                        (g3c4-fail 'invalid-state operation
+                                   "P2/G2 protected record changed"))
+                    #t))
+                (define (bind-output! current owner)
+                  (vector-set! current 6 entry)
+                  (vector-set! current 7 owner)
+                  (vector-set! current 8 auxiliary)
+                  (vector-set! current 9 pending-raw)
+                  (vector-set! current 10 pending-staging)
+                  (vector-set! current 18 shell))
+                (define (abort-installed!)
+                  (verify-state)
+                  ;; Held genuine I1/A2 leases reject native abort recoverably
+                  ;; before any Eshkol mutation so the caller can release and
+                  ;; retry in-region.
+                  (g3c4-p2g2-protected-abort! call)
+                  (vector-set! state 0 'drained)
+                  (g3c4-entry-dead! entry)
+                  (vector-set! state 1 #f)
+                  (g3c4-p2g2-terminal-tombstone-anchor! terminal-anchor)
+                  (tombstone-proof! proof-record)
+                  (vector-set! g3c4-registry 0 previous-registry)
+                  (vector-set! g3c4-p2g2-terminal-anchors 0
+                               previous-terminal-anchors)
+                  (vector-set! terminal-anchor-proofs 0 previous-proofs)
+                  (g3c4-p2g2-terminal-carriers-retire! bundle)
+                  (vector-set! owned-bundle 0 #f)
+                  (vector-set! state 0 'closed)
+                  #t)
+                (define (run-probe stage)
+                  (if probe
+                      (begin
+                        (probe stage
+                               (vector call entry bundle terminal-anchor
+                                       abort-installed! verify-state))
+                        (verify-state))))
+                (define (fill-tail-capture!
+                          retirement selected-text logical-count cache-length)
+                  (vector-set! tail-capture 0 committed-barrier)
+                  (vector-set! tail-capture 1 retirement)
+                  (vector-set! tail-capture 2 entry)
+                  (vector-set! tail-capture 3 terminal-anchor)
+                  (vector-set! tail-capture 4 call)
+                  (vector-set! tail-capture 5 ledger)
+                  (vector-set! tail-capture 6 model-entry)
+                  (vector-set! tail-capture 7 generator-entry)
+                  (vector-set! tail-capture 8 record)
+                  (vector-set! tail-capture 9 anchor)
+                  (vector-set! tail-capture 10 g3c4-p2g2-protected-records)
+                  (vector-set! tail-capture 11 previous-records)
+                  (vector-set! tail-capture 12 g3c4-p2g2-protected-anchors)
+                  (vector-set! tail-capture 13 previous-anchors)
+                  (vector-set! tail-capture 14 selected-text)
+                  (vector-set! tail-capture 15 logical-count)
+                  (vector-set! tail-capture 16 cache-length)
+                  (vector-set! tail-capture 17 'p2g2-terminal-output)
+                  (vector-set! tail-capture 18 'live)
+                  (vector-set! tail-capture 19 'dead)
+                  (vector-set! tail-capture 20 'p2g2-terminal-committed)
+                  (vector-set! tail-capture 21 record-node)
+                  (vector-set! tail-capture 22 anchor-node)
+                  (vector-set! tail-capture 23 owned-bundle)
+                  (vector-set! tail-capture 24 state)
+                  #t)
+                ;; Recheck idle admission and original roots after all
+                ;; unpublished allocations, right before native acquire.
+                (idle-verify generator input)
+                (if (not (and (eq? (vector-ref m3-call-state 0) #t)
+                              (eq? (vector-ref g3c4-registry 0)
+                                   previous-registry)
+                              (eq? (vector-ref g3c4-p2g2-protected-records 0)
+                                   previous-records)
+                              (eq? (vector-ref g3c4-p2g2-protected-anchors 0)
+                                   previous-anchors)
+                              (eq? (vector-ref g3c4-p2g2-terminal-anchors 0)
+                                   previous-terminal-anchors)
+                              (eq? (vector-ref terminal-anchor-proofs 0)
+                                   previous-proofs)))
+                    (g3c4-fail 'invalid-state operation
+                               "P2/G2 idle roots changed before acquire"))
+                (g3c4-p2g2-terminal-carriers-check bundle operation)
+                (guard (caught
+                         (#t
+                           (if (not (eq? (bytevector-u8-ref
+                                           committed-barrier 0) 0))
+                               (g3c4-p2g2-terminal-close-fail-stop 134))
+                           (case (vector-ref state 0)
+                             ((acquired reserved prefix-committed)
+                              (guard (cleanup-error
+                                       (#t (g3c4-p2g2-terminal-close-fail-stop
+                                             134)))
+                                (abort-installed!)))
+                             ((drained)
+                              (g3c4-p2g2-terminal-close-fail-stop 134)))
+                           (raise caught)))
+                  (g3c4-native-check
+                    (g3c4-native-call-acquire native 2 2) operation)
+                  (vector-set! ledger 0 #t)
+                  (vector-set! model-entry 10 call)
+                  (vector-set! ledger 1 #t)
+                  (vector-set! generator-entry 9 call)
+                  (vector-set! ledger 2 #t)
+                  (vector-set! call 2 'live)
+                  (vector-set! ledger 3 'p2g2-protected)
+                  (vector-set! m3-call-state 0 call)
+                  (vector-set! g3c4-p2g2-protected-records 0 record-node)
+                  (vector-set! g3c4-p2g2-protected-anchors 0 anchor-node)
+                  (vector-set! g3c4-p2g2-terminal-anchors 0
+                               terminal-anchor-node)
+                  (vector-set! terminal-anchor-proofs 0 proof-node)
+                  (vector-set! g3c4-registry 0 output-node)
+                  (vector-set! state 0 'acquired)
+                  (verify-state)
+                  (let ((owner (g3c4-native-output-reserve native 2)))
+                    (if (null? owner) (g3c4-native-fail operation))
+                    (vector-set! entry 3 owner)
+                    (vector-set! state 1 owner)
+                    (vector-set! terminal-anchor 3 owner)
+                    (vector-set! proof-owner-cell 0 owner)
+                    (vector-set! ledger 4 entry)
+                    (bind-output! record owner)
+                    (bind-output! anchor owner)
+                    (vector-set! state 0 'reserved))
+                  (verify-state)
+                  (run-probe 'after-reserve)
+                  (g3c4-native-check
+                    (g3c4-p2g2-native-eos-first-frame
+                      native input-native first-staging 16)
+                    operation)
+                  (verify-state)
+                  (let ((first-id
+                          (g3c4-p2g2-terminal-staging-id
+                            first-staging operation)))
+                    (run-probe 'after-first-frame)
+                    (if (not (= (g3c4-p2g2-terminal-staging-id
+                                  first-staging operation) first-id))
+                        (g3c4-fail 'invalid-state operation
+                                   "P2/G2 first staging ID changed"))
+                    (t1-private-g3-decode-raw-into!
+                      tokenizer first-staging first-raw)
+                    (verify-state)
+                    (if (not (and (= (bytevector-u8-ref first-raw 0) first-id)
+                                  (= (g3c4-p2g2-terminal-staging-id
+                                       first-staging operation) first-id)))
+                        (g3c4-fail 'invalid-state operation
+                                   "P2/G2 first decoded byte differs from ID"))
+                    (run-probe 'after-first-decode)
+                    (if (not (= (bytevector-u8-ref first-raw 0) first-id))
+                        (g3c4-fail 'invalid-state operation
+                                   "P2/G2 first raw carrier changed"))
+                    (let* ((output-native (vector-ref state 1))
+                           (policy-eos (vector-ref policy 6))
+                           (first-eos?
+                             (and (m3t-exact-i64? policy-eos)
+                                  (= first-id policy-eos)))
+                           (logical-count 1)
+                           (cache-length 3)
+                           (selected-text text-one)
+                           (second-id -1))
+                      (if first-eos?
+                          (begin
+                            (bytevector-u8-set! text-one 0 first-id)
+                            (vector-set! terminal-anchor 6 1)
+                            (vector-set! terminal-anchor 7 'first-eos)
+                            (vector-set! terminal-anchor 8 3)
+                            (vector-set! terminal-anchor 10 text-one)
+                            (vector-set! terminal-anchor 11 #f))
+                          (begin
+                            (g3c4-native-check
+                              (g3c4-p2g2-native-prefix-commit
+                                native output-native first-raw)
+                              operation)
+                            (vector-set! anchor 13 'prefix-committed)
+                            (vector-set! record 13 'prefix-committed)
+                            (vector-set! ledger 3 'p2g2-prefix-committed)
+                            (vector-set! state 0 'prefix-committed)
+                            (verify-state)
+                            (run-probe 'after-prefix-commit)
+                            (g3c4-native-check
+                              (g3c4-p2g2-native-second-frame
+                                native output-native second-staging 16)
+                              operation)
+                            (verify-state)
+                            (set! second-id
+                              (g3c4-p2g2-terminal-staging-id
+                                second-staging operation))
+                            (run-probe 'after-second-frame)
+                            (if (not (= (g3c4-p2g2-terminal-staging-id
+                                          second-staging operation) second-id))
+                                (g3c4-fail 'invalid-state operation
+                                           "P2/G2 second staging ID changed"))
+                            (t1-private-g3-decode-raw-into!
+                              tokenizer second-staging second-raw)
+                            (verify-state)
+                            (if (not (and (= (bytevector-u8-ref second-raw 0)
+                                             second-id)
+                                          (= (bytevector-u8-ref first-raw 0)
+                                             first-id)
+                                          (= (g3c4-p2g2-terminal-staging-id
+                                               second-staging operation)
+                                             second-id)))
+                                (g3c4-fail 'invalid-state operation
+                                           "P2/G2 second decoded byte mismatch"))
+                            (run-probe 'after-second-decode)
+                            (let ((branch
+                                    (if (and (m3t-exact-i64? policy-eos)
+                                             (= second-id policy-eos))
+                                        'second-eos
+                                        'second-non-eos)))
+                              (bytevector-u8-set! text-two 0 first-id)
+                              (bytevector-u8-set! text-two 1 second-id)
+                              (vector-set! terminal-anchor 6 2)
+                              (vector-set! terminal-anchor 7 branch)
+                              (vector-set! terminal-anchor 8 4)
+                              (vector-set! terminal-anchor 10 text-two)
+                              (vector-set! terminal-anchor 11 #f)
+                              (set! logical-count 2)
+                              (set! cache-length 4)
+                              (set! selected-text text-two))))
+                      (run-probe 'before-terminal-commit)
+                      ;; Final pre-commit reauthentication of all identities,
+                      ;; phases, carriers, and selected text bytes.
+                      (verify-state)
+                      (if (not (and (eq? (vector-ref state 1) output-native)
+                                    (= (vector-ref terminal-anchor 6)
+                                       logical-count)
+                                    (= (vector-ref terminal-anchor 8)
+                                       cache-length)
+                                    (eq? (vector-ref terminal-anchor 10)
+                                         selected-text)
+                                    (eq? (vector-ref terminal-anchor 11) #f)
+                                    (= (bytevector-u8-ref first-raw 0) first-id)
+                                    (if (= logical-count 1)
+                                        (and (eq? (vector-ref state 0) 'reserved)
+                                             (eq? selected-text text-one)
+                                             (= (bytevector-u8-ref text-one 0)
+                                                first-id))
+                                        (and (eq? (vector-ref state 0)
+                                                  'prefix-committed)
+                                             (eq? selected-text text-two)
+                                             (= (bytevector-u8-ref second-raw 0)
+                                                second-id)
+                                             (= (bytevector-u8-ref text-two 0)
+                                                first-id)
+                                             (= (bytevector-u8-ref text-two 1)
+                                                second-id)))))
+                          (g3c4-fail 'invalid-state operation
+                                     "P2/G2 pre-commit terminal state changed"))
+                      (let* ((retirement
+                               (g3c4-p2g2-terminal-carriers-capture-retirement
+                                 bundle logical-count operation))
+                             (retirement-phase (vector-ref retirement 15)))
+                        (if (not (and (eq? (vector-ref retirement 12)
+                                           selected-text)
+                                      (eq? (bytevector-u8-ref
+                                             retirement-phase 0) 0)))
+                            (g3c4-fail 'invalid-state operation
+                                       "P2/G2 retirement capture mismatch"))
+                        (fill-tail-capture!
+                          retirement selected-text logical-count cache-length)
+                        (guard (commit-caught
+                                 (#t
+                                   (if (eq? (bytevector-u8-ref
+                                              committed-barrier 0) 0)
+                                       (begin
+                                         (if (eq? (bytevector-u8-ref
+                                                    retirement-phase 0) 0)
+                                             (bytevector-u8-set!
+                                               retirement-phase 0 2))
+                                         (raise commit-caught))
+                                       (g3c4-p2g2-terminal-close-fail-stop
+                                         134))))
+                          (let ((status
+                                  (if (= logical-count 1)
+                                      (g3c4-p2g2-native-terminal-commit
+                                        native output-native first-raw 9 '() 0)
+                                      (g3c4-p2g2-native-terminal-commit
+                                        native output-native first-raw 9
+                                        second-raw 9))))
+                            (if (= status 0)
+                                (begin
+                                  ;; Zero return is the irreversible boundary.
+                                  ;; First write sets the lexical barrier.
+                                  (bytevector-u8-set! committed-barrier 0 1)
+                                  (g3c4-p2g2-terminal-close-commit-tail!
+                                    tail-capture)
+                                  shell)
+                                (begin
+                                  (if (eq? (bytevector-u8-ref
+                                             retirement-phase 0) 0)
+                                      (bytevector-u8-set!
+                                        retirement-phase 0 2))
+                                  (g3c4-native-fail operation))))))))))))))))
+
+  ;;; Single top-level private P2/G2 terminal close coordinator. Exposes no
+  ;;; extensible body and returns only the original live terminal shell.
+  (set! g3c4-p2g2-terminal-close-internal
+    (lambda (generator input)
+      (g3c4-p2g2-terminal-close-probed-internal generator input #f))))

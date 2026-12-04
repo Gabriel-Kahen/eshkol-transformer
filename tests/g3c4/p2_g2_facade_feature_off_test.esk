@@ -1,0 +1,70 @@
+(load "m3_package_root.esk")
+(load "g3c4_i2_construction_extension.esk")
+(load "g3c4_model_extension.esk")
+(load "g3c4_call_entry_extension.esk")
+(load "g3c4_t1_output_decode_extension.esk")
+(load "g3c4_output_envelope_extension.esk")
+(load "g3c4_p2g2_protected_scope_extension.esk")
+(load "g3c4_p2g2_t1_prefix_coordinator_extension.esk")
+(load "g3c4_p2g2_terminal_idle_input_extension.esk")
+(load "g3c4_p2g2_terminal_carriers_extension.esk")
+(load "g3c4_p2g2_terminal_carrier_retirement_extension.esk")
+(load "g3c4_p2g2_terminal_close_extension.esk")
+(load "g3c4_p2g2_terminal_i1_clone_extension.esk")
+(load "g3c4_p2g2_facade_extension.esk")
+
+(define checks 0)
+(define (check label condition)
+  (if condition (set! checks (+ checks 1))
+      (begin (display "G3-C4 P2/G2 facade off FAIL: ")
+             (display label) (newline) (exit 1))))
+(define (rejects-op? category operation thunk)
+  (guard (caught
+           (#t (and (transformer-error? caught)
+                    (eq? (transformer-error-category caught) category)
+                    (eq? (transformer-error-operation caught) operation)
+                    (eq? (transformer-error-cause caught) #f))))
+    (thunk) #f))
+
+(check "private P2/G2 gate remains off"
+       (not (vector-ref g3c4-p2g2-ownership-gate 0)))
+(check "facade rejects feature-off generator-create"
+       (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-create
+         (lambda ()
+           (g3c4-p2g2-facade-generator-create
+             (vector 'fake) (vector 'fake) '()))))
+(check "facade rejects feature-off input-create"
+       (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-input-create
+         (lambda () (g3c4-p2g2-facade-input-create (vector 'fake)))))
+(check "facade rejects feature-off generate!"
+       (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generate!
+         (lambda ()
+           (g3c4-p2g2-facade-generate! (vector 'fake) (vector 'fake)))))
+(check "facade rejects feature-off result accessors"
+       (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-token-count
+              (lambda () (g3c4-p2g2-facade-result-token-count (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-stop-reason
+              (lambda () (g3c4-p2g2-facade-result-stop-reason (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-ids-handle
+              (lambda () (g3c4-p2g2-facade-result-ids-handle (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-ids
+              (lambda () (g3c4-p2g2-facade-result-ids (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-text
+              (lambda () (g3c4-p2g2-facade-result-text (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-cache-length
+              (lambda () (g3c4-p2g2-facade-result-cache-length (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-rng
+              (lambda () (g3c4-p2g2-facade-result-rng (vector 'fake))))))
+(check "facade release rejects unregistered shells"
+       (and (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-result-release!
+              (lambda () (g3c4-p2g2-facade-result-release! (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-generator-close!
+              (lambda () (g3c4-p2g2-facade-generator-close! (vector 'fake))))
+            (rejects-op? 'invalid-argument 'g3c4-p2g2-facade-tensor-release!
+              (lambda () (g3c4-p2g2-facade-tensor-release! (vector 'fake))))))
+(check "feature-off facade enrolls no results and leaves m3-call idle"
+       (and (null? (vector-ref g3c4-p2g2-facade-results 0))
+            (not (vector-ref m3-call-state 0))))
+(display "G3-C4 P2/G2 facade off PASS: checks=")
+(display checks)
+(newline)
