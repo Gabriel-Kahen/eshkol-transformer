@@ -15,7 +15,7 @@ case $# in
   *) die "usage: ${0##*/} [--host|--docker]" ;;
 esac
 
-for command in ar cmp git grep mv nm objcopy python3 readlink rg sha256sum; do
+for command in ar cmp git grep mv nm objcopy python3 readlink sha256sum; do
   require_command "${command}"
 done
 cd "${PROJECT_ROOT}"
@@ -187,7 +187,7 @@ ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE \
   -m tests.tr3_public_installed.check_unequal_reference \
   >"${evidence}/unequal-reference.stdout" \
   2>"${evidence}/unequal-reference.stderr"
-rg -Fx 'TR3-TRAIN-UNEQUAL-REFERENCE-PASS weights=4,3 loss-bits=1085208078' \
+grep -Fx 'TR3-TRAIN-UNEQUAL-REFERENCE-PASS weights=4,3 loss-bits=1085208078' \
   "${evidence}/unequal-reference.stdout" >/dev/null
 
 run_body() {
@@ -602,21 +602,21 @@ PYTHONDONTWRITEBYTECODE=1 python3 \
   -m tests.tr3_public_installed.check_unequal_witness \
   "${evidence}/step.stdout" >"${evidence}/unequal-exact.stdout" \
   2>"${evidence}/unequal-exact.stderr"
-rg -q '^TR3-TRAIN-UNEQUAL-EXACT-PASS loss-bits=' \
+grep -Eq '^TR3-TRAIN-UNEQUAL-EXACT-PASS loss-bits=' \
   "${evidence}/unequal-exact.stdout"
 test ! -s "${evidence}/unequal-exact.stderr"
 PYTHONDONTWRITEBYTECODE=1 python3 \
   -m tests.tr3_public_installed.check_one_batch_overfit \
   "${evidence}/overfit.stdout" >"${evidence}/overfit-check.stdout" \
   2>"${evidence}/overfit-check.stderr"
-rg -q '^TR3-ONE-BATCH-OVERFIT-PASS initial=' \
+grep -Eq '^TR3-ONE-BATCH-OVERFIT-PASS initial=' \
   "${evidence}/overfit-check.stdout"
 test ! -s "${evidence}/overfit-check.stderr"
 PYTHONDONTWRITEBYTECODE=1 python3 \
   -m tests.tr3_public_installed.check_heldout \
   "${evidence}/heldout.stdout" >"${evidence}/heldout-check.stdout" \
   2>"${evidence}/heldout-check.stderr"
-rg -q '^TR3-HELDOUT-CHECK-PASS before-bits=' \
+grep -Eq '^TR3-HELDOUT-CHECK-PASS before-bits=' \
   "${evidence}/heldout-check.stdout"
 test ! -s "${evidence}/heldout-check.stderr"
 
@@ -701,7 +701,7 @@ assert paths == ['tests/tr3_public_installed/runtime.esk',
                  f'{out_dir}/facades/transformer/tokenizer.esk',
                  f'{out_dir}/facades/transformer/trainer.esk'], paths
 PY
-if rg '^et_e1b_private_|^tr3-lease-create-internal$|^tr3-lease-unenroll-internal!$|^trainer-create$|^trainer-release!$|^trainer-step!$|^trainer-train!$|^c2-public-trainer-state-release!$' \
+if grep -E '^et_e1b_private_|^tr3-lease-create-internal$|^tr3-lease-unenroll-internal!$|^trainer-create$|^trainer-release!$|^trainer-step!$|^trainer-train!$|^c2-public-trainer-state-release!$' \
     "${evidence}/global-defined.txt"; then
   die "candidate package leaked private trainer authority"
 fi

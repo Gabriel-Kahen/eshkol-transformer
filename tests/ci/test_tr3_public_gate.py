@@ -171,6 +171,12 @@ class TR3PublicGateTests(unittest.TestCase):
         ):
             self.assertIn(log_name, source)
 
+    def test_gate_does_not_require_rg(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn(" rg ", source)
+        self.assertNotIn("\nrg ", source)
+        self.assertNotIn("if rg ", source)
+
 
 if __name__ == "__main__":
     unittest.main()
