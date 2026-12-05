@@ -1,0 +1,190 @@
+;;; Installed public G3-G P2/G2 multi-token (1..2 + EOS) boundary adapter.
+;;; All private C4 registries, terminal outputs, and detached clones remain
+;;; localized inside this separate package aggregate.
+(extern ptr g3g-p2g2-native-result-rng-create i64 i64 i64 i64
+        :real et_g3c4_private_result_rng_create_v1)
+
+;;; Package-local P2/G2 gate activation only inside this installed package.
+(define g3g-p2g2-gate-init
+  (begin
+    (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+    #t))
+
+(define (g3g-p2g2-public-rethrow caught operation)
+  (let ((unreachable
+          (if (transformer-error? caught)
+              (et-e1b-private-raise
+                (transformer-error-category caught) operation
+                "P2/G2 generation operation rejected the request"
+                (transformer-error-details caught) #f)
+              (et-e1b-private-raise
+                'internal operation
+                "P2/G2 generation dependency failed" '() #f))))
+    unreachable))
+
+(define-syntax g3g-p2g2-public-boundary
+  (syntax-rules ()
+    ((_ operation body ...)
+     (guard (caught (#t (g3g-p2g2-public-rethrow caught operation)))
+       body ...))))
+
+;;; Extract a 5-slot detached Philox RNG snapshot from an exact 8-pair flat
+;;; config when :rng is supplied (and :seed is absent) so public callers can
+;;; pass the snapshot returned by p2g2-generation-result-rng directly as :rng.
+(define (g3g-p2g2-extract-rng-snapshot config)
+  (let ((slots (make-vector 16 #f))
+        (rng-index -1)
+        (rng-count 0)
+        (seed-count 0))
+    (let walk ((tail config) (index 0))
+      (cond
+        ((= index 16)
+         (if (and (null? tail)
+                  (= rng-count 1)
+                  (= seed-count 0)
+                  (g3c4-rng-snapshot? (vector-ref slots (+ rng-index 1))))
+             (vector rng-index (vector-ref slots (+ rng-index 1)) slots)
+             #f))
+        ((not (and (pair? tail) (pair? (cdr tail)))) #f)
+        (else
+          (let ((key (car tail)) (value (car (cdr tail))))
+            (if (eq? key ':rng)
+                (begin (set! rng-index index)
+                       (set! rng-count (+ rng-count 1))))
+            (if (eq? key ':seed)
+                (set! seed-count (+ seed-count 1)))
+            (vector-set! slots index key)
+            (vector-set! slots (+ index 1) value)
+            (walk (cdr (cdr tail)) (+ index 2))))))))
+
+(define (g3g-p2g2-checkpoint-policy)
+  (c1-persistence-policy-internal 1048576 65536 65536 64 'cpu))
+
+(define (g3g-p2g2-public-model-create-seeded seed)
+  (g3g-p2g2-public-boundary 'p2g2-model-create-seeded
+    (g3c4-model-create-seeded-internal seed)))
+
+(define (g3g-p2g2-public-model-save-checkpoint model path overwrite?)
+  (g3g-p2g2-public-boundary 'p2g2-model-save-checkpoint!
+    (m3-call 'p2g2-model-save-checkpoint!
+      (g3c4-model-entry-live model 'p2g2-model-save-checkpoint! #f)
+      (if (not (c1-valid-file-path? path))
+          (c1-fail 'invalid-argument 'p2g2-model-save-checkpoint!
+                   "invalid checkpoint path"))
+      (if (not (boolean? overwrite?))
+          (c1-fail 'invalid-argument 'p2g2-model-save-checkpoint!
+                   "overwrite option must be boolean"))
+      (let ((sd (module-state-dict model))
+            (policy (g3g-p2g2-checkpoint-policy)))
+        (guard (caught
+                 (#t
+                   (guard (cleanup-err
+                            (#t (g3c4-p2g2-facade-fail-stop 134)))
+                     (state-dict-release! sd))
+                   (raise caught)))
+          (c1-checkpoint-save-state-internal!
+            sd path policy i2-checkpoint-codec-internal overwrite?)
+          (guard (cleanup-err
+                   (#t (g3c4-p2g2-facade-fail-stop 134)))
+            (state-dict-release! sd))
+          #t)))))
+
+(define (g3g-p2g2-public-model-load-checkpoint model path)
+  (g3g-p2g2-public-boundary 'p2g2-model-load-checkpoint!
+    (m3-call 'p2g2-model-load-checkpoint!
+      (g3c4-model-entry-live model 'p2g2-model-load-checkpoint! #f)
+      (if (not (c1-valid-file-path? path))
+          (c1-fail 'invalid-argument 'p2g2-model-load-checkpoint!
+                   "invalid checkpoint path"))
+      (let ((policy (g3g-p2g2-checkpoint-policy)))
+        (c1-checkpoint-load-module-internal!
+          model path policy i2-checkpoint-codec-internal i2-provider-name)
+        #t))))
+
+(define (g3g-p2g2-public-generator-create model tokenizer config)
+  (g3g-p2g2-public-boundary 'p2g2-generator-create
+    ;; Package-local P2/G2 gate activation only inside this installed package.
+    (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+    (let ((extracted (g3g-p2g2-extract-rng-snapshot config)))
+      (if extracted
+          (let* ((rng-index (vector-ref extracted 0))
+                 (snap (vector-ref extracted 1))
+                 (slots (vector-ref extracted 2))
+                 (transient-rng
+                   (m3-call 'p2g2-generator-create
+                     (g3c4-rng-publish 'p2g2-generator-create
+                       (lambda ()
+                         (g3g-p2g2-native-result-rng-create
+                           (vector-ref snap 1)
+                           (vector-ref snap 2)
+                           (vector-ref snap 3)
+                           (vector-ref snap 4)))))))
+            (guard (caught
+                     (#t
+                       (guard (cleanup-err
+                                (#t (g3c4-p2g2-facade-fail-stop 134)))
+                         (g3c4-rng-release-internal! transient-rng))
+                       (raise caught)))
+              (vector-set! slots (+ rng-index 1) transient-rng)
+              (let* ((translated
+                       (list (vector-ref slots 0) (vector-ref slots 1)
+                             (vector-ref slots 2) (vector-ref slots 3)
+                             (vector-ref slots 4) (vector-ref slots 5)
+                             (vector-ref slots 6) (vector-ref slots 7)
+                             (vector-ref slots 8) (vector-ref slots 9)
+                             (vector-ref slots 10) (vector-ref slots 11)
+                             (vector-ref slots 12) (vector-ref slots 13)
+                             (vector-ref slots 14) (vector-ref slots 15)))
+                     (generator
+                       (g3c4-p2g2-facade-generator-create
+                         model tokenizer translated)))
+                (guard (cleanup-err
+                         (#t (g3c4-p2g2-facade-fail-stop 134)))
+                  (g3c4-rng-release-internal! transient-rng))
+                generator)))
+          (g3c4-p2g2-facade-generator-create model tokenizer config)))))
+
+(define (g3g-p2g2-public-generator-generate generator input)
+  (g3g-p2g2-public-boundary 'p2g2-generator-generate!
+    (g3c4-p2g2-facade-generate! generator input)))
+
+(define (g3g-p2g2-public-generation-input-create encoded)
+  (g3g-p2g2-public-boundary 'p2g2-generation-input-create
+    (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+    (g3c4-p2g2-facade-input-create encoded)))
+
+(define (g3g-p2g2-public-generation-result-token-count result)
+  (g3g-p2g2-public-boundary 'p2g2-generation-result-token-count
+    (g3c4-p2g2-facade-result-token-count result)))
+
+(define (g3g-p2g2-public-generation-result-stop-reason result)
+  (g3g-p2g2-public-boundary 'p2g2-generation-result-stop-reason
+    (g3c4-p2g2-facade-result-stop-reason result)))
+
+(define (g3g-p2g2-public-generation-result-ids result)
+  (g3g-p2g2-public-boundary 'p2g2-generation-result-ids
+    (g3c4-p2g2-facade-result-ids result)))
+
+(define (g3g-p2g2-public-generation-result-text result)
+  (g3g-p2g2-public-boundary 'p2g2-generation-result-text
+    (g3c4-p2g2-facade-result-text result)))
+
+(define (g3g-p2g2-public-generation-result-cache-length result)
+  (g3g-p2g2-public-boundary 'p2g2-generation-result-cache-length
+    (g3c4-p2g2-facade-result-cache-length result)))
+
+(define (g3g-p2g2-public-generation-result-rng result)
+  (g3g-p2g2-public-boundary 'p2g2-generation-result-rng
+    (g3c4-p2g2-facade-result-rng result)))
+
+(define (g3g-p2g2-public-generation-tensor-release input)
+  (g3g-p2g2-public-boundary 'p2g2-generation-tensor-release!
+    (g3c4-p2g2-facade-tensor-release! input)))
+
+(define (g3g-p2g2-public-generation-result-release result)
+  (g3g-p2g2-public-boundary 'p2g2-generation-result-release!
+    (g3c4-p2g2-facade-result-release! result)))
+
+(define (g3g-p2g2-public-generator-close generator)
+  (g3g-p2g2-public-boundary 'p2g2-generator-close!
+    (g3c4-p2g2-facade-generator-close! generator)))

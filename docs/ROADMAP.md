@@ -4,25 +4,46 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
 
 ## Current integration
 
-- The Wave 3 pinned stack (`codex/wave3-pinned-stack-20261204`) combines three
-  pinned `fe9dfd52` Ubuntu 22.04 / LLVM 21.1.8 qualified candidates with
-  independent source-and-test review (PASS, zero blocking findings):
+- The Wave 3 P2/G2 public rollup (`codex/wave3-p2g2-public-rollup-20261204`)
+  builds on merged PR #304 (`27eab184`, 26/26 required hosted CI jobs green)
+  and composes PR #305 (`599b645e`), PR #306 (`46a95ee9`), PR #307 (`8b4f3b9b`),
+  and PR #309 (`91aa948f`), alongside PR #303
+  (`codex/tr3-public-ci-admission-20261130`, `216d4069`) for required
+  `tr3-public-installed` CI admission:
   1. [C2 handler-order #121](C2_HANDLER_ORDER.md) and
      [E3-P1 final-runtime #108](E3_P1_MODES.md) gates bound to `fe9dfd52` with
-     clean exit-0 pinned receipts and live `nm`/provenance validation.
+     clean exit-0 pinned receipts and live `nm`/provenance validation (merged in PR #304).
   2. `CLI3` cross-command resumed (`1+1`) vs uninterrupted (`2`) parity in
      `scripts/test-cli3-cross-command-chain.sh`, checking byte-identical C2
-     checkpoints and downstream `evaluate`/`generate` outputs.
-  3. The `G3-C4` `P2/G2` multi-token (`1..2` + EOS) stack in
-     [G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md](g3/G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md):
-     call-bound A2 committed-read and staged-view leases, private Eshkol
-     same-call terminal close (`checks=3199` native, `checks=104` AOT),
-     detached logical I1 clone (`checks=2884` + `398` native, `checks=115` AOT),
-     and opt-in `diagnostic-c4-p2g2` multi-token + EOS facade
-     (`checks=2037` native, `checks=109` AOT) with zero extra `g3c4_model_owner.c`
-     symbols and zero installed G1/CLI3 drift. Hosted CI, trained-model P2/G2
-     save/reload, and installed `transformer.generation`/`CLI3` P2/G2 dispatch
-     remain the next Wave 3 gates.
+     checkpoints and downstream `evaluate`/`generate` outputs (merged in PR #304).
+  3. Complete `G3-C4` `P2/G2` multi-token (`1..2` + EOS) stack in
+     [G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md](g3/G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md)
+     and [G3_C4_P2_G2_PUBLIC_PACKAGE.md](g3/G3_C4_P2_G2_PUBLIC_PACKAGE.md):
+     call-bound A2 committed-read/staged-view leases, private Eshkol same-call
+     terminal close (`checks=3199` native, `checks=104` AOT), detached logical
+     I1 clone (`checks=2884` + `398` native, `checks=115` AOT), opt-in facade
+     (`checks=2037` native, `checks=109` AOT), C1 save/reload & trained-weight
+     witness (`in-process checks=207`, `fresh-process parity cases=6` across
+     normal/repeat/ASan+UBSan+LSan), localized installed public `G3-G` `P2/G2`
+     package (`lib/transformer/generation_p2g2.esk` with 15 public wrappers
+     including `p2g2-model-save-checkpoint!` / `p2g2-model-load-checkpoint!`,
+     dedicated `scripts/build-e1b-consumer-g3g-p2g2.sh` preserving M3's
+     predecessor SHA-256 pins, two-build byte-identical
+     `libeshkol_transformer_g3g_p2g2.a` sha256 `db5f4478...`, `checks=173`
+     across normal/repeat/ASan+UBSan+LSan, 0 private symbol leaks), and public
+     Eshkol-native `CLI3` `P2/G2` executable (`src/eshkol_transformer/cli_p2g2.esk`
+     with `checkpoint-save-p2g2` and `generate-p2g2 --checkpoint`,
+     `positive=22 negative=48` across normal/repeat/ASan+UBSan+LSan, 0 private
+     symbol leaks). Every slice passed independent source-and-test review with
+     zero installed P1/G1/CLI3 drift and all 170/170 CI topology unit tests.
+  4. **E3 Stage 3 qualified-host run** (`03a31501` / tree `de658fb9`, sealed at
+     `/home/gabe/.cache/et-e3-admission-20261204-evidence/stage3`): cleared all
+     headroom floors (`18.5 GiB` MemAvailable, `25.9 GiB` SwapFree, `57.0 GiB`
+     scratch, `oom_kill=0`, `1,240s`); `package-normal` and `arena-normal`
+     passed, and `package-sanitized` failed solely at the non-instrumentation
+     import audit with two LLVM libcall simplifications (`bcmp`, `puts`
+     replacing `memcmp`, `printf` in `unexpected-undefined.txt`). E3 Stage 3
+     remains un-admitted pending a reviewed fix for that sanitized-import gate.
 
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree

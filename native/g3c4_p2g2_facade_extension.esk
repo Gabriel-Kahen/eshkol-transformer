@@ -163,6 +163,7 @@
 (define g3c4-p2g2-facade-result-rng #f)
 (define g3c4-p2g2-facade-result-release! #f)
 
+(define g3c4-p2g2-facade-init
 (let ((facade-proofs (vector '())))
   (define (proof-for shell)
     (let loop ((remaining (vector-ref facade-proofs 0)))
@@ -744,4 +745,5 @@
                       (g3c4-entry-dead! live)
                       (g3c4-p2g2-facade-tombstone-record! record)
                       (tombstone-proof! proof)
-                      #t))))))))))
+                      #t)))))))))
+  #t))
