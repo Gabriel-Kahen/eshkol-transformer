@@ -272,7 +272,7 @@ commands).
     - Requires zero `docker`, zero `rg`, and zero Python 3.14.6 / PyTorch oracle.
     - Runs `verify_toolchain` and validates the pinned `fe9dfd52` commit
       (`fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9`) and tree
-      (`66c21f7ec19b1b4a2199fa30ed8e0e9727021bf`).
+      (`66c21f7ec19b1b4a42199fa30ed8e0e9727021bf`).
     - Isolates Eshkol AOT caches strictly under `${PROJECT_ROOT}/.deps/eshkol-g3g-p2g2-ci-cache.XXXXXX`
       (never under `/tmp`), removes the cache directory unconditionally in an `EXIT` trap so `.deps`
       is not polluted before `actions/cache`, and fails closed if any compile log reports

@@ -52,15 +52,19 @@ verify_toolchain
 for command in ar awk cmp env grep mktemp nm python3 readlink sha256sum timeout; do
   require_command "${command}"
 done
-cd "${PROJECT_ROOT}"
 cli_cache_parent="${G3G_P2G2_AOT_CACHE_DIR:-${PROJECT_ROOT}/.deps}"
 mkdir -p -- "${cli_cache_parent}"
+cli_cache_parent="$(readlink -f -- "${cli_cache_parent}")"
 cli_cache_dir="$(mktemp -d "${cli_cache_parent}/eshkol-cli3-p2g2-cache.XXXXXX")"
 cli_cache_dir="$(readlink -f -- "${cli_cache_dir}")"
 trap 'rm -rf -- "${cli_cache_dir}"' EXIT
 
 mkdir -p "${cli_evidence}"
 cli_evidence="$(cd -- "${cli_evidence}" && pwd)"
+if [[ -n "${cli_supplied_artifact}" ]]; then
+  cli_supplied_artifact="$(readlink -f -- "${cli_supplied_artifact}")"
+fi
+cd "${PROJECT_ROOT}"
 cli_artifact="${cli_supplied_artifact:-${cli_evidence}/installed}"
 if [[ -z "${cli_supplied_artifact}" ]]; then
   G3G_P2G2_AOT_CACHE_DIR="${cli_cache_parent}" \

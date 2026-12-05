@@ -52,14 +52,18 @@ verify_toolchain
 for command in ar cmp env grep mktemp nm python3 readlink sha256sum timeout; do
   require_command "${command}"
 done
-cd "${PROJECT_ROOT}"
 g3g_cache_parent="${G3G_P2G2_AOT_CACHE_DIR:-${PROJECT_ROOT}/.deps}"
 mkdir -p -- "${g3g_cache_parent}"
+g3g_cache_parent="$(readlink -f -- "${g3g_cache_parent}")"
 g3g_cache_dir="$(mktemp -d "${g3g_cache_parent}/eshkol-g3g-p2g2-public-cache.XXXXXX")"
 g3g_cache_dir="$(readlink -f -- "${g3g_cache_dir}")"
 trap 'rm -rf -- "${g3g_cache_dir}"' EXIT
 mkdir -p "${g3g_evidence}"
 g3g_evidence="$(cd -- "${g3g_evidence}" && pwd)"
+if [[ -n "${g3g_supplied_artifact}" ]]; then
+  g3g_supplied_artifact="$(readlink -f -- "${g3g_supplied_artifact}")"
+fi
+cd "${PROJECT_ROOT}"
 g3g_artifact="${g3g_supplied_artifact:-${g3g_evidence}/installed}"
 g3g_built_fresh=0
 if [[ -z "${g3g_supplied_artifact}" ]]; then
