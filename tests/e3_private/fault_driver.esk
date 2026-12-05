@@ -65,7 +65,8 @@
         (and (not (= (vector-ref left index) (vector-ref right index)))
              (check (+ index 1))))))
 
-;;; A completed provider call can grow retired borrow controls. Live owners,
+;;; A completed provider call can grow retired borrow controls, while stack-
+;;; scoped guards and frame-embedded pins add zero heap borrows. Live owners,
 ;;; frame state, graph owners and D2 carriers must return to the pre-call image.
 (define (e3-test-fault-probes-restored? before after)
   (and
@@ -84,7 +85,7 @@
          (ends (- (vector-ref after 16) (vector-ref before 16)))
          (retired (- (vector-ref after 9) (vector-ref before 9)))
          (bytes (- (vector-ref after 13) (vector-ref before 13))))
-     (and (> begins 0) (= begins ends) (>= views begins)
+     (and (>= begins 0) (= begins ends) (>= views begins)
           (= retired ends)
           (= bytes (* ends (vector-ref before 28)))))
    (>= (vector-ref after 27) (vector-ref before 27))))

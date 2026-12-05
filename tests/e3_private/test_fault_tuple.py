@@ -641,6 +641,14 @@ e3_reject_unresolved_private fault "$3" "$3"
         def admits(candidate=after, predicate=expression):
             return self.eval_probe(predicate, {"before": before, "after": candidate})
         self.assertTrue(admits())
+        self.assertTrue(admits(before.copy()))
+        negative_begins = before.copy()
+        negative_begins[9] -= 1
+        negative_begins[13] -= 16
+        negative_begins[14] -= 1
+        negative_begins[15] -= 1
+        negative_begins[16] -= 1
+        self.assertFalse(admits(negative_begins))
         for field in (0, 20, 21, 23, 24, 26):
             leaked = after.copy()
             leaked[field] += 1

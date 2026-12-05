@@ -172,5 +172,32 @@ test-harness defects in the previously unexecuted `b4adb72e`/`44b6a93f` source:
    preservation witness.
 
 No production source, P1 variant digest, symbol inventory, numerical predicate,
-or failure/resource assertion is relaxed. Full compiled stage-3 execution on
-the repaired commit remains pending independent review.
+or failure/resource assertion is relaxed.
+
+## Qualified-host attempt 5 diagnosis and zero-heap-borrow probe repair
+
+Attempt 5 executed reviewed commit `1a0a98fb8a9a118270b8ee309eb6b47126851615`
+(tree `dddeb548de61f4ec37a67cdc8c45b9555c51a5f3`) under
+`/home/gabe/.cache/et-e3-admission-20261205-evidence/stage3-r2` (`oom=0`,
+`oom_kill=0`, elapsed 1,243.7s, clean container custody). Every build step
+passed (`corpus`, `package-normal`, `arena-normal`, `package-sanitized`,
+`arena-sanitized`, `compile-normal`, `compile-sanitized`), and runtime
+execution passed `prepare` (twin + primary frame + mixed-17 + sentinels), the
+Stage-3 partial-pin denial at `site=4, role=7`, `first-error`, `one-shot`,
+`cursor`, `output`, `modes`, `model`, and `rng` (with zero ASan/UBSan
+diagnostics in `runtime-sanitized` for both `absent` and `present`), then
+stopped at `E3-FAULT-FAIL: owners` (`e3-test-fault-probes-restored?` in
+`tests/e3_private/fault_driver.esk:87`).
+
+Direct measurement of all 29 probes (`et_e3_test_retention_probe_v1(0..28)`)
+before and after the Stage-3 fault confirmed that every single probe was
+bit-identical (`0=97 1=28 2=0 3=0 4=0 5=0 6=0 7=77 8=0 9=0 10=1 11=0 12=0
+13=6816 14=0 15=0 16=0 17=1 18=1 19=1936 20=0 21=0 22=1 23=0 24=0 25=2 26=0
+27=1 28=96`), because `e3_frame.c` uses zero-allocation stack-scoped guards
+(`et_f32_tensor_scoped_begin_internal`) and frame-embedded pins
+(`et_g3t_model_pins_begin_internal`), never calling
+`et_f32_tensor_borrow_begin_v1`. Changing `(> begins 0)` to `(>= begins 0)` in
+`e3-test-fault-probes-restored?` admits zero heap borrows while preserving all
+29 live/retired/event/byte conservation checks and rejecting negative or
+unbalanced deltas. Full compiled stage-3 execution on the repaired commit
+remains pending independent review.
