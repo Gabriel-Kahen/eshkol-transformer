@@ -1,6 +1,8 @@
 # Bounded E3 stage-3 admission successor
 
-Status: source candidate; compiled result pending. E3 §9 remains HOLD.
+Status: **bounded stage-3 partial-pin gate ACCEPTED** on exact commit
+`ed78bebbae467d2ebfa203a8a99aadf71b8b13a5` (tree
+`c86f30d0b3891c8b3029c3b1b77070a228b0a915`); full E3 §9 remains HOLD.
 
 The baseline is reviewed PR216 `70220bbe0d27a9a8110deeedaf873055f11ca9a6`.
 The selected delta is the stage-3 package/launcher from `188169be`, one-shot
@@ -199,5 +201,41 @@ bit-identical (`0=97 1=28 2=0 3=0 4=0 5=0 6=0 7=77 8=0 9=0 10=1 11=0 12=0
 `et_f32_tensor_borrow_begin_v1`. Changing `(> begins 0)` to `(>= begins 0)` in
 `e3-test-fault-probes-restored?` admits zero heap borrows while preserving all
 29 live/retired/event/byte conservation checks and rejecting negative or
-unbalanced deltas. Full compiled stage-3 execution on the repaired commit
-remains pending independent review.
+unbalanced deltas.
+
+## Accepted qualified-host stage-3 receipt
+
+Independent source+test review passed on `ed78bebbae467d2ebfa203a8a99aadf71b8b13a5`
+(tree `c86f30d0b3891c8b3029c3b1b77070a228b0a915`, 41/41 E3 unit tests OK).
+Qualified-host attempt 6 executed that exact clean commit/tree under
+`/home/gabe/.cache/et-e3-admission-20261205-evidence/stage3-r3` on the pinned
+network-disabled read-only Ubuntu 22.04 / LLVM 21.1.8 image
+(`sha256:f31d1db76958339e6ebd2a2f667052cdb85aeb5229914ffb10ac4fcdc6db22e6`,
+3 CPUs, 6,442,450,944-byte memory / 1,073,741,824-byte swap cgroup v2 cap):
+
+- **Host headroom at launch:** `MemAvailable` 20,862,218,240 bytes, `SwapFree`
+  31,821,918,208 bytes, scratch free 47,144,431,616 bytes.
+- **Host custody & seal:** `create_exit=0`, `start_exit=0`, `elapsed=1265.58s`,
+  `oom=0`, `oom_kill=0`, `owned_absent=true`, `source_post_clean=true`,
+  pre/post tracked digest `01b1cee3627b1e514d56cb3da53ee6572e906152ddfadbe4696174d8a327bb09`,
+  `eligible_for_result_review=true`. `gate/RESULT` is
+  `E3-R1-STAGE3-COMPILED-PASS`; all 173 files verify against `gate/SHA256SUMS`
+  (digest `83010727a91a6ade47354014fde4b2b5abb8d1f7a795cdabdd69902ebba83500`).
+- **Build & packaging (7/7 exit 0):** `corpus` (0:00.06, 19,720 KiB),
+  `package-normal` (7:02.38, 6,350,184 KiB), `arena-normal` (0:00.30,
+  120,932 KiB), `package-sanitized` (13:25.08, 5,492,416 KiB, 2,780
+  `sanitize_address` definitions, 172/59 manifests matched), `arena-sanitized`
+  (0:00.31, 122,472 KiB), `compile-normal` (0:01.66, 429,704 KiB),
+  `compile-sanitized` (0:03.23, 493,628 KiB); zero unresolved `et_`/`eshkol_`
+  private imports in either AOT binary.
+- **Runtime matrix (8/8 exit 0, empty stderr):** `normal`, `normal-repeat`,
+  `poisoned` (`ESHKOL_ARENA_POISON=1`), and `sanitized` (ASan + UBSan + LSan
+  `detect_leaks=1:halt_on_error=1` + `ESHKOL_ARENA_POISON=1`) for both `absent`
+  and `present` gradients (0.24–0.33s, 108–169 MiB RSS), byte-identical
+  `E3-R1-STAGE3-PASS gradient={absent,present}` stdout.
+- **Independent result review:** **ACCEPTED** (0 findings). Scope remains
+  strictly bounded to Stage-3 partial-pin denial at `site=4, ordinal=7,
+  occurrence=1` (`absent` and `present` gradients) with same-authority retry
+  against an independent twin, mixed-17 preservation, and teardown. `site=3`,
+  remaining 13 ordinals, other stage cuts (`site=1,2,5`), 1,024/8,192
+  complete-call retention, and full E3 §9 admission remain open.
