@@ -8,7 +8,8 @@ g3g_p2g2_artifact_dir="${1:-$(project_build_dir)/g3g-p2g2}"
 mkdir -p "$(dirname -- "${g3g_p2g2_artifact_dir}")"
 g3g_p2g2_tmp="$(mktemp -d "$(dirname -- "${g3g_p2g2_artifact_dir}")/.g3g-p2g2-build.XXXXXX")"
 trap 'rm -rf -- "${g3g_p2g2_tmp}"' EXIT
-E1B_COMPILER_TIMEOUT_SECONDS="${G3G_P2G2_COMPILER_TIMEOUT_SECONDS:-1200}" \
+E1B_AOT_CACHE_DIR="${G3G_P2G2_AOT_CACHE_DIR:-${PROJECT_ROOT}/.deps}" \
+  E1B_COMPILER_TIMEOUT_SECONDS="${G3G_P2G2_COMPILER_TIMEOUT_SECONDS:-1200}" \
   /usr/bin/bash "${PROJECT_ROOT}/scripts/build-e1b-consumer-g3g-p2g2.sh" \
   "${PROJECT_ROOT}/native/g3g_p2g2_package_root.esk" \
   "${PROJECT_ROOT}/native/g3g_p2g2_package_bridge.c" \

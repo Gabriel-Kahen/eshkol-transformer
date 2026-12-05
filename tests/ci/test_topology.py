@@ -13,7 +13,88 @@ ENGINE = ".github/workflows/full-coverage.yml"
 
 class TopologyTests(unittest.TestCase):
     def test_current_complete_graph(self):
-        self.assertEqual(check(ROOT), 24)
+        self.assertEqual(check(ROOT), 25)
+
+    def test_g3g_p2g2_public_inventory_and_failure_propagation(self):
+        engine = (ROOT / ENGINE).read_text()
+        make = (ROOT / "Makefile").read_text()
+        ci_script = (ROOT / "scripts/test-g3g-p2g2-ci.sh").read_text()
+        public_script = (ROOT / "scripts/test-g3g-p2g2-public.sh").read_text()
+        cli_script = (ROOT / "scripts/test-cli3-p2g2-generate.sh").read_text()
+        entry = ("          - suite: g3g-p2g2-public\n"
+                 "            test_target: test-ci-g3g-p2g2-after-build\n"
+                 "            timeout: 90\n")
+        command = "/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host"
+        mutations = [
+            (ENGINE, engine, entry, ""),
+            (ENGINE, engine, entry, entry + entry),
+            (ENGINE, engine, entry, entry.replace("timeout: 90", "timeout: 3")),
+            (ENGINE, engine, entry, entry + "            if: false\n"),
+            ("Makefile", make, command, ":"),
+            ("Makefile", make, command, command + " || true"),
+            ("Makefile", make, command, "/usr/bin/bash scripts/test-g3g-p2g2-ci.sh"),
+            ("tests/ci/evidence.py", (ROOT / "tests/ci/evidence.py").read_text(),
+             '    "g3g-p2g2-public",\n', ""),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script, "verify_toolchain", ":"),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script,
+             "G3-G P2/G2 CI --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
+             "G3-G host override allowed"),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script,
+             "${RUNNER_TEMP:-${TMPDIR:-/tmp}}", "/tmp"),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script,
+             'mktemp -d "${workspace_root}/.deps/eshkol-g3g-p2g2-ci-cache.XXXXXX"',
+             'mktemp -d "/tmp/eshkol-g3g-p2g2-ci-cache.XXXXXX"'),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script,
+             'G3G_P2G2_AOT_CACHE_DIR="${host_cache_dir}"',
+             'G3G_P2G2_AOT_CACHE_DIR="/tmp/cache"'),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script,
+             "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
+             "ignored-warning"),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script,
+             "G3G-P2G2-PUBLIC-PASS: checks=173",
+             "G3G-P2G2-PUBLIC-SKIPPED"),
+            ("scripts/test-g3g-p2g2-ci.sh", ci_script,
+             "CLI3-P2G2-GENERATE-PASS: positive=22 negative=48",
+             "CLI3-P2G2-GENERATE-SKIPPED"),
+            ("scripts/test-g3g-p2g2-public.sh", public_script,
+             'XDG_CACHE_HOME="${g3g_cache_dir}"',
+             'XDG_CACHE_HOME="${g3g_evidence}/cache"'),
+            ("scripts/test-g3g-p2g2-public.sh", public_script,
+             "ASAN_OPTIONS=detect_leaks=1:halt_on_error=1",
+             "ASAN_OPTIONS=detect_leaks=0:halt_on_error=1"),
+            ("scripts/test-cli3-p2g2-generate.sh", cli_script,
+             'XDG_CACHE_HOME="${cli_cache_dir}"',
+             'XDG_CACHE_HOME="${cli_evidence}/cache"'),
+            ("scripts/test-cli3-p2g2-generate.sh", cli_script,
+             'env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"',
+             'env["ASAN_OPTIONS"] = "detect_leaks=0:halt_on_error=1"'),
+        ]
+        for path, text, before, after in mutations:
+            with self.subTest(path=path, mutation=before):
+                self.assertIn(before, text)
+                with self.assertRaises((AssertionError, KeyError)):
+                    check(ROOT, {path: text.replace(before, after)})
+
+        failed = "test-g3g-p2g2-ci.sh"
+        for target in ("test-after-build", "test-acceptance-predecessors-after-build",
+                       "test-ci-g3g-p2g2-after-build"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "Makefile").write_text(make)
+                (root / "scripts").mkdir()
+                for name in set(re.findall(r"scripts/([a-zA-Z0-9_.-]+\.sh)", make)):
+                    (root / "scripts" / name).write_text(
+                        "#!/usr/bin/bash\necho " + name + " \"$*\" >> called\n" +
+                        ("exit 73\n" if name == failed else "exit 0\n"))
+                result = subprocess.run(["make", target], cwd=root, capture_output=True,
+                                        text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Error 73", result.stderr)
+                calls = (root / "called").read_text().splitlines()
+                self.assertEqual(calls[-1], f"{failed} --host")
+                self.assertEqual(
+                    sum(1 for line in calls if line.startswith(failed)), 1
+                )
 
     def test_tr3_public_installed_inventory_and_failure_propagation(self):
         engine = (ROOT / ENGINE).read_text()

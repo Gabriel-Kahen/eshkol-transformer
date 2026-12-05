@@ -163,6 +163,47 @@ class ChangedPathSelectorTests(unittest.TestCase):
         self.assertTrue(ci_changed_paths.requires_full_suite(
             base, mixed, repository=self.repository))
 
+    def test_g3g_p2g2_public_code_manifests_and_gate_require_full_suite(self) -> None:
+        self._git("config", "gc.auto", "0")
+        paths = (
+            "scripts/test-g3g-p2g2-ci.sh",
+            "scripts/test-g3g-p2g2-public.sh",
+            "scripts/test-cli3-p2g2-generate.sh",
+            "scripts/build-g3g-p2g2.sh",
+            "scripts/build-e1b-consumer-g3g-p2g2.sh",
+            "scripts/g3g-p2g2-package-policy.sh",
+            "scripts/check-g3g-p2g2-package.py",
+            "lib/transformer/generation_p2g2.esk",
+            "src/eshkol_transformer/cli_p2g2.esk",
+            "native/g3g_p2g2_package_root.esk",
+            "native/g3g_p2g2_package_bridge.c",
+            "native/g3g_p2g2_public_extension.esk",
+            "native/g3g_p2g2_package_public_exports.txt",
+            "native/g3g_p2g2_package_source_closure.txt",
+            "tests/g3g_p2g2/public_runtime.esk",
+            "tests/g3g_p2g2/check_public_closure.py",
+        )
+        env = dict(CI_REF="refs/heads/main", CI_PUSH_FORCED="false",
+                   CI_PUSH_CREATED="false", CI_PUSH_DELETED="false")
+        base = self._git("rev-parse", "HEAD")
+        for path in paths:
+            with self.subTest(path=path):
+                self._write(path, "changed\n")
+                head = self._commit(path)
+                self.assertTrue(ci_changed_paths.requires_full_suite(
+                    base, head, repository=self.repository))
+                self.assertTrue(ci_changed_paths.push_requires_full_suite(
+                    base, head, env, repository=self.repository))
+                base = head
+        self._write("docs/g3/G3_C4_P2_G2_PUBLIC_PACKAGE.md", "prose update\n")
+        docs = self._commit("G3-G P2/G2 prose")
+        self.assertFalse(ci_changed_paths.requires_full_suite(
+            base, docs, repository=self.repository))
+        self._write("tests/g3g_p2g2/check_public_closure.py", "checker update\n")
+        mixed = self._commit("G3-G P2/G2 mixed prose and checker")
+        self.assertTrue(ci_changed_paths.requires_full_suite(
+            base, mixed, repository=self.repository))
+
     def test_mixed_prose_and_code_requires_full_suite(self) -> None:
         self._write("docs/guide.md", "updated\n")
         self._write("src/program.esk", "updated\n")

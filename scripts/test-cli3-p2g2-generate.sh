@@ -45,16 +45,30 @@ if [[ "${mode}" == "container" ]]; then
   exec docker "${docker_args[@]}" "${cli_image}" "${container_cmd[@]}"
 fi
 
+[[ "${ESHKOL_ALLOW_UNSUPPORTED_HOST:-0}" == 0 ]] || \
+  die "CLI3 P2/G2 generate --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST"
+export ESHKOL_ALLOW_UNSUPPORTED_HOST=0
 verify_toolchain
-for command in ar awk cmp env grep nm python3 sha256sum timeout; do
+for command in ar awk cmp env grep mktemp nm python3 readlink sha256sum timeout; do
   require_command "${command}"
 done
+cli_cache_parent="${G3G_P2G2_AOT_CACHE_DIR:-${PROJECT_ROOT}/.deps}"
+mkdir -p -- "${cli_cache_parent}"
+cli_cache_parent="$(readlink -f -- "${cli_cache_parent}")"
+cli_cache_dir="$(mktemp -d "${cli_cache_parent}/eshkol-cli3-p2g2-cache.XXXXXX")"
+cli_cache_dir="$(readlink -f -- "${cli_cache_dir}")"
+trap 'rm -rf -- "${cli_cache_dir}"' EXIT
 
 mkdir -p "${cli_evidence}"
 cli_evidence="$(cd -- "${cli_evidence}" && pwd)"
+if [[ -n "${cli_supplied_artifact}" ]]; then
+  cli_supplied_artifact="$(readlink -f -- "${cli_supplied_artifact}")"
+fi
+cd "${PROJECT_ROOT}"
 cli_artifact="${cli_supplied_artifact:-${cli_evidence}/installed}"
 if [[ -z "${cli_supplied_artifact}" ]]; then
-  /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-p2g2.sh" "${cli_artifact}"
+  G3G_P2G2_AOT_CACHE_DIR="${cli_cache_parent}" \
+    /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-p2g2.sh" "${cli_artifact}"
 fi
 cli_artifact="$(cd -- "${cli_artifact}" && pwd)"
 
@@ -79,8 +93,9 @@ cli_compile() {
     -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES -u GCC_EXEC_PREFIX \
     -u COMPILER_PATH -u LIBRARY_PATH -u CLANG_CONFIG_FILE \
     -u CCC_OVERRIDE_OPTIONS -u CCC_CC -u CCC_CXX \
-    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR ESHKOL_JIT_CACHE=0 \
-    XDG_CACHE_HOME="${cli_evidence}/cache" \
+    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR -u ESHKOL_AOT_MODULE_CACHE_DIR \
+    ESHKOL_JIT_CACHE=0 \
+    XDG_CACHE_HOME="${cli_cache_dir}" \
     ESHKOL_LIB_DIR="${cli_artifact}/facades" \
     ESHKOL_CXX_COMPILER="${cxx_tool}" \
     timeout --foreground --signal=TERM --kill-after=5s 900s \
@@ -852,5 +867,15 @@ summary = f"CLI3-P2G2-GENERATE-PASS: positive={positive_checks} negative={negati
 (evidence / "gate.stdout").write_text(summary, encoding="utf-8")
 print(summary, end="")
 PY
+
+for cli_compile_log in \
+    compile-only.stderr \
+    normal.compile.stderr \
+    sanitize.compile.stderr; do
+  if grep -Fq 'Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root' \
+      "${cli_evidence}/${cli_compile_log}"; then
+    die "CLI3 P2/G2 compile log silently disabled AOT module cache: ${cli_compile_log}"
+  fi
+done
 
 cat "${cli_evidence}/static.stdout"
