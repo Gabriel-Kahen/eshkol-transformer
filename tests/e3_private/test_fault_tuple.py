@@ -146,9 +146,43 @@ class FaultTupleTest(unittest.TestCase):
                       "tests/e3_private/fault_bridge.c")
         self.assertEqual(rows(FAULT, "native_source_closure"), native)
         self.assertEqual(rows(FAULT, "archive_members"), ["e3_fault_package.o"])
-        for suffix in ("sanitized_noninstrumentation_undefined_symbols",
-                       "sanitized_instrumentation_undefined_symbols"):
-            self.assertEqual(rows(FAULT, suffix), rows(RETENTION, suffix))
+        fault_non = rows(FAULT, "sanitized_noninstrumentation_undefined_symbols")
+        fault_inst = rows(FAULT, "sanitized_instrumentation_undefined_symbols")
+        self.assertEqual(len(fault_non), 172)
+        self.assertEqual(len(fault_inst), 59)
+        self.assertEqual(
+            fault_non,
+            [symbol for symbol in rows(RETENTION, "sanitized_noninstrumentation_undefined_symbols")
+             if symbol not in {"memcpy", "memmove", "memset"}],
+        )
+        self.assertEqual(
+            fault_inst,
+            sorted(rows(RETENTION, "sanitized_instrumentation_undefined_symbols") + [
+                "__asan_alloca_poison",
+                "__asan_allocas_unpoison",
+                "__asan_load1",
+                "__asan_load8",
+                "__asan_store1",
+                "__asan_store2",
+                "__asan_store4",
+                "__asan_store8",
+            ]),
+        )
+        normal = set(rows(FAULT, "undefined_symbols"))
+        self.assertEqual(sorted(set(fault_non) - normal), ["bcmp", "puts"])
+        self.assertEqual(
+            sorted(normal - set(fault_non)),
+            [
+                "eshkol_ad_seed_flag",
+                "eshkol_runtime_fatal",
+                "eshkol_taylor_lift_ad_node",
+                "memcmp",
+                "memcpy",
+                "memmove",
+                "memset",
+                "printf",
+            ],
+        )
         root = (TESTS / "fault_driver_root.esk").read_text()
         self.assertEqual(root.count('(load "retention_driver_root.esk")'), 1)
         self.assertEqual(root.count('(load "fault_driver.esk")'), 1)

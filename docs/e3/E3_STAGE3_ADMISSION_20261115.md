@@ -97,3 +97,46 @@ recipe passed `verify_toolchain` and printed distinct project `b4adb72e` and
 dependency `fe9dfd5` identities. Its actual guest cap was 512 MiB/no swap;
 no compiler ran. The `fixed-launcher-auth` logs are prerequisite verification
 only and do not change the full-gate HOLD.
+
+## Qualified-host attempt 3 diagnosis and fault-manifest repair
+
+After host headroom recovered, attempt 3 executed `03a315019254b0f5e4e5d98e339429b0a1dbe92a`
+(tree `de658fb92c697785f86d9b4269f8b22df0f8f78e`) under `/home/gabe/.cache/et-e3-admission-20261204-evidence/stage3`
+(host `MemAvailable` 18,516,238,336 bytes, `SwapFree` 25,923,747,840 bytes,
+scratch free 57,037,029,376 bytes; guest cgroup cap 6,442,450,944 bytes memory /
+1,073,741,824 bytes swap, `oom=0`, `oom_kill=0`, elapsed 1,240.225s, clean
+container custody). `corpus` (exit 0), `package-normal` (7:16.23, max RSS
+6,344,096 KiB, exit 0), and `arena-normal` (0:00.40, exit 0) all passed.
+`package-sanitized` (13:10.73, max RSS 5,495,564 KiB) compiled every object
+including ASan-instrumented `private.o` (`prepare_eshkol_asan_ir.py` /
+`check_asan_ir.py` verified 2,780 `sanitize_address` definitions) and failed
+only at `scripts/e3-retention-sanitizer-import-policy.sh:25`
+(`error: E3 retention sanitized noninstrumentation imports differ`), retaining
+`/home/gabe/.cache/et-e3-admission-20261204-evidence/stage3/tmp/eshkol-transformer-e1b.UmzJC2`.
+
+Object-level inspection of `UmzJC2` confirmed that the fault sanitized manifests
+were stale copies of the pre-ASan-IR `retention` 175/51 inventories (from
+`0edc137c`), whereas full ASan instrumentation of `private.asan.ll` -> `private.o`
+(alongside ASan-compiled `package-bridge.o`, `package-native-*.o`, and
+`providers/*/*.o`) produces exactly 231 undefined symbols:
+
+- **172 non-instrumentation symbols** (0 unintended imports): the 3 raw libc
+  memory intrinsics `memcpy`, `memmove`, and `memset` are absent because
+  `llvm.memcpy`/`llvm.memmove`/`llvm.memset` in `private.asan.ll` and all C
+  objects lower to `__asan_memcpy`/`__asan_memmove`/`__asan_memset`. Relative to
+  the normal 178-symbol `expected-undefined.txt`, exactly 2 symbols are added
+  (`bcmp`, `puts`) and 8 are absent (`eshkol_ad_seed_flag`,
+  `eshkol_runtime_fatal`, `eshkol_taylor_lift_ad_node`, `memcmp`, `memcpy`,
+  `memmove`, `memset`, `printf`).
+- **59 instrumentation symbols**: the 8 additional symbols
+  (`__asan_alloca_poison`, `__asan_allocas_unpoison`, `__asan_load1`,
+  `__asan_load8`, `__asan_store1`, `__asan_store2`, `__asan_store4`,
+  `__asan_store8`) originate exclusively from ASan-instrumented `private.o`.
+
+The repair updates `fault_package_sanitized_noninstrumentation_undefined_symbols.txt`
+(172), `fault_package_sanitized_instrumentation_undefined_symbols.txt` (59), and
+only the `fault)` branch of `scripts/e3-retention-sanitizer-import-policy.sh`
+(172/59/2/8, with `LC_ALL=C comm` matching `LC_ALL=C sort -u`), leaving
+`retention` and `retention-first-eval-mutant` untouched at 175/51/2/5. No
+numerical, import, failure, or resource assertion is relaxed. Full compiled
+stage-3 execution on the repaired commit remains pending independent review.
