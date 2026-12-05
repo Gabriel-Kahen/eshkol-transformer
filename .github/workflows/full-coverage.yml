@@ -63,6 +63,9 @@ jobs:
           - suite: tr3-public-installed
             test_target: test-ci-tr3-public-after-build
             timeout: 120
+          - suite: g3g-p2g2-public
+            test_target: test-ci-g3g-p2g2-after-build
+            timeout: 90
           - suite: c2-format
             test_target: test-ci-c2-format-after-build
             timeout: 240

@@ -15,6 +15,7 @@ SHELL := /usr/bin/bash
 	test-ci-tokenizer-bpe-boundary-after-build test-ci-dataset-after-build \
 	test-ci-dataset-resources-after-build test-ci-data4-after-build \
 	test-ci-tr3-public-after-build test-tr3-public-installed \
+	test-ci-g3g-p2g2-after-build test-g3g-p2g2-public \
 	test-doc5-source test-doc5 \
 	test-ci-topology \
 	test-a0 test-a2 test-b0 test-c1 test-c2 test-c2-codec test-c2-core \
@@ -164,6 +165,7 @@ test-after-build:
 	/usr/bin/bash scripts/test-data4-source.sh
 	/usr/bin/bash scripts/test-data4-native.sh
 	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
+	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
 
 test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test.sh
@@ -204,6 +206,7 @@ test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test-data4-source.sh
 	/usr/bin/bash scripts/test-data4-native.sh
 	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
+	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
 
 test-acceptance-c2-after-build:
 	/usr/bin/bash scripts/test-c2.sh
@@ -293,6 +296,12 @@ test-ci-tr3-public-after-build:
 
 test-tr3-public-installed: configure
 	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
+
+test-ci-g3g-p2g2-after-build:
+	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
+
+test-g3g-p2g2-public: configure
+	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
 
 test-ci-topology:
 	/usr/bin/bash scripts/check-ci-topology.sh

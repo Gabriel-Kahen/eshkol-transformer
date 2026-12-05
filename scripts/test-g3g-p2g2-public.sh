@@ -45,17 +45,27 @@ if [[ "${mode}" == "container" ]]; then
   exec docker "${docker_args[@]}" "${g3g_image}" "${container_cmd[@]}"
 fi
 
+[[ "${ESHKOL_ALLOW_UNSUPPORTED_HOST:-0}" == 0 ]] || \
+  die "G3-G P2/G2 public --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST"
+export ESHKOL_ALLOW_UNSUPPORTED_HOST=0
 verify_toolchain
-for command in ar cmp env grep nm python3 sha256sum timeout; do
+for command in ar cmp env grep mktemp nm python3 readlink sha256sum timeout; do
   require_command "${command}"
 done
+cd "${PROJECT_ROOT}"
+g3g_cache_parent="${G3G_P2G2_AOT_CACHE_DIR:-${PROJECT_ROOT}/.deps}"
+mkdir -p -- "${g3g_cache_parent}"
+g3g_cache_dir="$(mktemp -d "${g3g_cache_parent}/eshkol-g3g-p2g2-public-cache.XXXXXX")"
+g3g_cache_dir="$(readlink -f -- "${g3g_cache_dir}")"
+trap 'rm -rf -- "${g3g_cache_dir}"' EXIT
 mkdir -p "${g3g_evidence}"
 g3g_evidence="$(cd -- "${g3g_evidence}" && pwd)"
 g3g_artifact="${g3g_supplied_artifact:-${g3g_evidence}/installed}"
 g3g_built_fresh=0
 if [[ -z "${g3g_supplied_artifact}" ]]; then
   g3g_built_fresh=1
-  /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-p2g2.sh" "${g3g_artifact}"
+  G3G_P2G2_AOT_CACHE_DIR="${g3g_cache_parent}" \
+    /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-p2g2.sh" "${g3g_artifact}"
 fi
 g3g_artifact="$(cd -- "${g3g_artifact}" && pwd)"
 
@@ -117,7 +127,8 @@ fi
 # Verify deterministic build: second fresh build produces identical archive & manifests.
 if [[ "${g3g_built_fresh}" == 1 && "${G3G_P2G2_SKIP_DETERMINISM_REBUILD:-0}" != 1 ]]; then
   g3g_artifact_b="${g3g_evidence}/installed-determinism"
-  /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-p2g2.sh" "${g3g_artifact_b}"
+  G3G_P2G2_AOT_CACHE_DIR="${g3g_cache_parent}" \
+    /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-p2g2.sh" "${g3g_artifact_b}"
   sha256sum "${g3g_artifact}/libeshkol_transformer_g3g_p2g2.a" \
     "${g3g_artifact_b}/libeshkol_transformer_g3g_p2g2.a" \
     >"${g3g_evidence}/determinism.sha256"
@@ -152,8 +163,9 @@ g3g_compile() {
     -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES -u GCC_EXEC_PREFIX \
     -u COMPILER_PATH -u LIBRARY_PATH -u CLANG_CONFIG_FILE \
     -u CCC_OVERRIDE_OPTIONS -u CCC_CC -u CCC_CXX \
-    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR ESHKOL_JIT_CACHE=0 \
-    XDG_CACHE_HOME="${g3g_evidence}/cache" \
+    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR -u ESHKOL_AOT_MODULE_CACHE_DIR \
+    ESHKOL_JIT_CACHE=0 \
+    XDG_CACHE_HOME="${g3g_cache_dir}" \
     ESHKOL_LIB_DIR="${g3g_artifact}/facades" \
     ESHKOL_CXX_COMPILER="${cxx_tool}" \
     timeout --foreground --signal=TERM --kill-after=5s 900s \
@@ -280,6 +292,17 @@ if [[ -d "${g3g_evidence}/installed-determinism" ]] && \
   cmp "${g3g_evidence}/normal.stdout" "${g3g_evidence}/determinism-run.stdout"
   g3g_verify_ckpt_dir "${g3g_ckpt_dir}"
 fi
+
+for g3g_compile_log in \
+    compile_api.compile-only.stderr \
+    public_runtime.compile-only.stderr \
+    public.compile.stderr \
+    sanitize.compile.stderr; do
+  if grep -Fq 'Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root' \
+      "${g3g_evidence}/${g3g_compile_log}"; then
+    die "G3-G P2/G2 compile log silently disabled AOT module cache: ${g3g_compile_log}"
+  fi
+done
 
 if git -C "${PROJECT_ROOT}" rev-parse --is-inside-work-tree \
     >/dev/null 2>&1; then

@@ -23,6 +23,7 @@ SUITES = [
     ("shard-loader", "test-ci-dataset-after-build", 75),
     ("data4-corpus", "test-ci-data4-after-build", 75),
     ("tr3-public-installed", "test-ci-tr3-public-after-build", 120),
+    ("g3g-p2g2-public", "test-ci-g3g-p2g2-after-build", 90),
 ] + [(f"c2-{g}", f"test-ci-c2-{g}-after-build", 240) for g in GROUPS]
 FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test.sh", "check_a0_api_contract.sh", "test-k1.sh", "test-a2.sh",
@@ -31,7 +32,7 @@ FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test-k2.sh", "test-n2.sh", "test-n3k.sh", "test-g3s.sh", "test-o2.sh", "test-tr3-o.sh",
     "test-x1.sh",
     "test-p1.sh", "test-d1.sh", "test-d2.sh", "test-e3-d2.sh", "test-c1.sh", "test-c2.sh",
-    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host",
+    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host",
 )]
 CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
 
@@ -389,6 +390,45 @@ def check(root, overrides=None):
         "/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host"]
     assert targets["test-tr3-public-installed"] == [
         "/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host"]
+    assert targets["test-ci-g3g-p2g2-after-build"] == [
+        "/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host"]
+    assert targets["test-g3g-p2g2-public"] == [
+        "/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host"]
+    g3g_ci = read("scripts/test-g3g-p2g2-ci.sh")
+    for required in (
+        "set -euo pipefail",
+        "verify_toolchain",
+        "G3-G P2/G2 CI --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
+        "${RUNNER_TEMP:-${TMPDIR:-/tmp}}",
+        'mktemp -d "${workspace_root}/.deps/eshkol-g3g-p2g2-ci-cache.XXXXXX"',
+        'G3G_P2G2_AOT_CACHE_DIR="${host_cache_dir}"',
+        'rm -rf -- "${host_cache_dir}"',
+        "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
+        "scripts/test-g3g-p2g2-public.sh",
+        "scripts/test-cli3-p2g2-generate.sh",
+        '${evidence}/g3g/installed',
+        "G3G-P2G2-PUBLIC-PASS: checks=173",
+        "CLI3-P2G2-GENERATE-PASS: positive=22 negative=48",
+    ):
+        assert required in g3g_ci, required
+    g3g_public = read("scripts/test-g3g-p2g2-public.sh")
+    for required in (
+        "G3-G P2/G2 public --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
+        'XDG_CACHE_HOME="${g3g_cache_dir}"',
+        "ESHKOL_ARENA_POISON=1",
+        "ASAN_OPTIONS=detect_leaks=1:halt_on_error=1",
+        "tests/g3g_p2g2/check_public_closure.py",
+    ):
+        assert required in g3g_public, required
+    cli3_p2g2 = read("scripts/test-cli3-p2g2-generate.sh")
+    for required in (
+        "CLI3 P2/G2 generate --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
+        'XDG_CACHE_HOME="${cli_cache_dir}"',
+        'env["ESHKOL_ARENA_POISON"] = "1"',
+        'env["ASAN_OPTIONS"] = "detect_leaks=1:halt_on_error=1"',
+        "tests/g3g_p2g2/check_public_closure.py",
+    ):
+        assert required in cli3_p2g2, required
     tr3_public = read("scripts/test-tr3-public-installed-linked.sh")
     for required in (
         "set -euo pipefail",

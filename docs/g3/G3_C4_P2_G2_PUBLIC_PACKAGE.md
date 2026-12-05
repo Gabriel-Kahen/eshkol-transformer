@@ -258,4 +258,47 @@ LLVM 21.1.8 strict-AOT container.
       wrong-shape `[2,4]` checkpoint (`shape-mismatch`).
   - Existing `P1/G1` `CLI3` (`src/eshkol_transformer/cli.esk`, `native/cli3_*`),
     `g3c4_model_owner.c`, `lib/transformer/generation.esk`, `native/g3g_package_*`,
-    and CI topology remain untouched with zero drift.
+    and predecessor pins remain untouched with zero drift.
+
+## Required CI Admission (`g3g-p2g2-public`)
+
+Status: admitted to the required full-coverage CI engine (`.github/workflows/full-coverage.yml`)
+and registered across the shared CI topology (25 shared suites, 28 required jobs, 40 full-coverage
+commands).
+
+- **Unified CI gate**: `scripts/test-g3g-p2g2-ci.sh [--host|--container] [EVIDENCE_DIR]`
+  - In `--host` mode (required Ubuntu 22.04 / LLVM 21.1.8 runner mode):
+    - Refuses `ESHKOL_ALLOW_UNSUPPORTED_HOST!=0` fail-closed.
+    - Requires zero `docker`, zero `rg`, and zero Python 3.14.6 / PyTorch oracle.
+    - Runs `verify_toolchain` and validates the pinned `fe9dfd52` commit
+      (`fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9`) and tree
+      (`66c21f7ec19b1b4a2199fa30ed8e0e9727021bf`).
+    - Isolates Eshkol AOT caches strictly under `${PROJECT_ROOT}/.deps/eshkol-g3g-p2g2-ci-cache.XXXXXX`
+      (never under `/tmp`), removes the cache directory unconditionally in an `EXIT` trap so `.deps`
+      is not polluted before `actions/cache`, and fails closed if any compile log reports
+      `Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root`.
+    - Executes `scripts/test-g3g-p2g2-public.sh --host <ev>/g3g` (double-build determinism,
+      9 manifests, depfile closure, 0 private leaks, normal/repeat/ASan+UBSan+LSan ->
+      `G3G-P2G2-PUBLIC-PASS: checks=173`), then reuses `<ev>/g3g/installed` to execute
+      `scripts/test-cli3-p2g2-generate.sh --host <ev>/cli <ev>/g3g/installed` (closure,
+      0 private leaks, normal/repeat/ASan+UBSan+LSan including fresh-process C1 checkpoint
+      save/reload -> `CLI3-P2G2-GENERATE-PASS: positive=22 negative=48`).
+- **Workflow, Makefile, and prerequisite wiring**:
+  - `.github/workflows/full-coverage.yml`: matrix entry `suite: g3g-p2g2-public`,
+    `test_target: test-ci-g3g-p2g2-after-build`, `timeout: 90` (no PyTorch oracle step).
+  - `Makefile`: `test-ci-g3g-p2g2-after-build` and `test-g3g-p2g2-public` targets, plus
+    `/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host` in `test-after-build` and
+    `test-acceptance-predecessors-after-build`.
+  - `scripts/ci-build-prerequisites.sh`: `g3g-p2g2-public` listed as a zero-canonical-prerequisite
+    suite (builds its own test-local installed package).
+  - `tests/ci/`: topology, evidence reuse, changed-path selection, build prerequisites, and
+    `tests/ci/test_g3g_p2g2_gate.py` unit checks enforce the 25-suite / 40-command fail-closed gate.
+- **Simulated Ubuntu 22.04 CI runner qualification receipt** (`eshkol-checked-promotion-llvm21:20260922`,
+  `--network none --memory=6g`, failing `rg` and `docker` shims on `PATH`):
+  - `tests/ci/test_g3g_p2g2_gate.py`: 7/7 PASS.
+  - `bash scripts/test-g3g-p2g2-ci.sh --host /out`: PASS
+    (`G3-G P2/G2 deterministic archive: BYTE-IDENTICAL`,
+    `G3G-P2G2-PUBLIC-PASS: checks=173`,
+    `CLI3-P2G2-GENERATE-PASS: positive=22 negative=48`,
+    `G3G-P2G2-CI-PASS: public=173 cli_positive=22 cli_negative=48 evidence=/out`),
+    zero `.deps` cache leftovers.

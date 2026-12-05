@@ -1369,6 +1369,10 @@ elif [[ "${package_policy}" == e3-private-aggregate &&
 fi
 
 e1b_tmp="$(mktemp -d "${TMPDIR:-/tmp}/eshkol-transformer-e1b.XXXXXX")"
+e1b_cache_parent="${E1B_AOT_CACHE_DIR:-${PROJECT_ROOT}/.deps}"
+mkdir -p -- "${e1b_cache_parent}"
+e1b_cache_dir="$(mktemp -d "${e1b_cache_parent}/eshkol-e1b-p2g2-cache.XXXXXX")"
+e1b_cache_dir="$(readlink -f -- "${e1b_cache_dir}")"
 e3_mode_graph_generated_owned=0
 e3_retention_generated_owned=0
 e3_overflow_generated_owned=0
@@ -1377,6 +1381,9 @@ e3_uniform_generated_owned=0
 e3_zero_generated_owned=0
 e1b_cleanup() {
   local status=$?
+  if [[ -n "${e1b_cache_dir:-}" && -d "${e1b_cache_dir}" ]]; then
+    rm -rf -- "${e1b_cache_dir}"
+  fi
   if [[ "${e3_zero_discovery}" == 1 && "${status}" != 0 ]]; then
     e3_zero_discovery_capture failure "${status}" ||
       printf 'E3 zero discovery partial evidence copy failed\n' >&2
@@ -1578,9 +1585,9 @@ fi
 
 run_compiler() {
   "${e1b_clean_toolchain_env[@]}" \
-    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR \
+    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR -u ESHKOL_AOT_MODULE_CACHE_DIR \
     ESHKOL_JIT_CACHE=0 \
-    XDG_CACHE_HOME="${e1b_tmp}/cache" \
+    XDG_CACHE_HOME="${e1b_cache_dir}" \
     ESHKOL_LIB_DIR="${PROJECT_ROOT}/lib" \
     ESHKOL_CXX_COMPILER="${e1b_cxx}" \
     timeout --foreground --signal=TERM --kill-after=5s \

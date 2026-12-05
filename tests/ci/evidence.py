@@ -57,6 +57,7 @@ SUITES = (
     "shard-loader",
     "data4-corpus",
     "tr3-public-installed",
+    "g3g-p2g2-public",
     "c2-format",
     "c2-state",
     "c2-save",
