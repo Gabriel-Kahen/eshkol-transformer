@@ -146,9 +146,43 @@ class FaultTupleTest(unittest.TestCase):
                       "tests/e3_private/fault_bridge.c")
         self.assertEqual(rows(FAULT, "native_source_closure"), native)
         self.assertEqual(rows(FAULT, "archive_members"), ["e3_fault_package.o"])
-        for suffix in ("sanitized_noninstrumentation_undefined_symbols",
-                       "sanitized_instrumentation_undefined_symbols"):
-            self.assertEqual(rows(FAULT, suffix), rows(RETENTION, suffix))
+        fault_non = rows(FAULT, "sanitized_noninstrumentation_undefined_symbols")
+        fault_inst = rows(FAULT, "sanitized_instrumentation_undefined_symbols")
+        self.assertEqual(len(fault_non), 172)
+        self.assertEqual(len(fault_inst), 59)
+        self.assertEqual(
+            fault_non,
+            [symbol for symbol in rows(RETENTION, "sanitized_noninstrumentation_undefined_symbols")
+             if symbol not in {"memcpy", "memmove", "memset"}],
+        )
+        self.assertEqual(
+            fault_inst,
+            sorted(rows(RETENTION, "sanitized_instrumentation_undefined_symbols") + [
+                "__asan_alloca_poison",
+                "__asan_allocas_unpoison",
+                "__asan_load1",
+                "__asan_load8",
+                "__asan_store1",
+                "__asan_store2",
+                "__asan_store4",
+                "__asan_store8",
+            ]),
+        )
+        normal = set(rows(FAULT, "undefined_symbols"))
+        self.assertEqual(sorted(set(fault_non) - normal), ["bcmp", "puts"])
+        self.assertEqual(
+            sorted(normal - set(fault_non)),
+            [
+                "eshkol_ad_seed_flag",
+                "eshkol_runtime_fatal",
+                "eshkol_taylor_lift_ad_node",
+                "memcmp",
+                "memcpy",
+                "memmove",
+                "memset",
+                "printf",
+            ],
+        )
         root = (TESTS / "fault_driver_root.esk").read_text()
         self.assertEqual(root.count('(load "retention_driver_root.esk")'), 1)
         self.assertEqual(root.count('(load "fault_driver.esk")'), 1)
@@ -499,6 +533,15 @@ e3_reject_unresolved_private fault "$3" "$3"
         self.assertLess(source.index("(e3-test-fault-make-twin present? corpus-path)",
                                      source.index("(define (e3-test-fault-dispatch")),
                         source.index("(e3-test-retention-prepare 1024 present? corpus-path)"))
+        twin = source.split("(define (e3-test-fault-make-twin ", 1)[1]
+        twin = twin.split("(define (e3-test-fault-execute ", 1)[0]
+        self.assertIn("(e3-evaluate-into! model dataset frame)", twin)
+        self.assertIn("(e3-test-fault-check 'twin-cursor", twin)
+        self.assertIn("(e3-test-fault-check 'twin-metrics", twin)
+        self.assertIn("(e3-test-fault-check 'twin-model-image", twin)
+        self.assertNotIn("e3-test-retention-set-mixed!", twin)
+        self.assertNotIn("e3-test-retention-modes", twin)
+        self.assertNotIn("e3-test-retention-call!", twin)
         for clause in contract:
             mutant = execute.replace(clause, "#f", 1)
             self.assertFalse(all(item in mutant for item in contract), clause)
@@ -598,6 +641,14 @@ e3_reject_unresolved_private fault "$3" "$3"
         def admits(candidate=after, predicate=expression):
             return self.eval_probe(predicate, {"before": before, "after": candidate})
         self.assertTrue(admits())
+        self.assertTrue(admits(before.copy()))
+        negative_begins = before.copy()
+        negative_begins[9] -= 1
+        negative_begins[13] -= 16
+        negative_begins[14] -= 1
+        negative_begins[15] -= 1
+        negative_begins[16] -= 1
+        self.assertFalse(admits(negative_begins))
         for field in (0, 20, 21, 23, 24, 26):
             leaked = after.copy()
             leaked[field] += 1
