@@ -533,6 +533,15 @@ e3_reject_unresolved_private fault "$3" "$3"
         self.assertLess(source.index("(e3-test-fault-make-twin present? corpus-path)",
                                      source.index("(define (e3-test-fault-dispatch")),
                         source.index("(e3-test-retention-prepare 1024 present? corpus-path)"))
+        twin = source.split("(define (e3-test-fault-make-twin ", 1)[1]
+        twin = twin.split("(define (e3-test-fault-execute ", 1)[0]
+        self.assertIn("(e3-evaluate-into! model dataset frame)", twin)
+        self.assertIn("(e3-test-fault-check 'twin-cursor", twin)
+        self.assertIn("(e3-test-fault-check 'twin-metrics", twin)
+        self.assertIn("(e3-test-fault-check 'twin-model-image", twin)
+        self.assertNotIn("e3-test-retention-set-mixed!", twin)
+        self.assertNotIn("e3-test-retention-modes", twin)
+        self.assertNotIn("e3-test-retention-call!", twin)
         for clause in contract:
             mutant = execute.replace(clause, "#f", 1)
             self.assertFalse(all(item in mutant for item in contract), clause)

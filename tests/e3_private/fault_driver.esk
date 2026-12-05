@@ -91,6 +91,9 @@
 
 ;;; A separate fixed-seed owner/frame/dataset provides the fault-free result.
 ;;; Keep it rooted through the stage-3 retry and retention report.
+;;; Do not claim the single-frame P1 test mode seam here: e3-evaluate-into!
+;;; enters eval mode across all 17 nodes regardless of initial modes, leaving
+;;; p1-e3-test-seam free for the primary fault frame's mixed-17 witness.
 (define (e3-test-fault-make-twin present? corpus-path)
   (let* ((config (e3-test-fixed-config))
          (tokenizer (t1-private-tokenizer-byte config))
@@ -100,16 +103,22 @@
          (frame (e3-frame-bind! model destinations))
          (dataset (d2-token-dataset-open
                     (e3-test-dataset-config corpus-path #t) tokenizer)))
-    (e3-test-retention-set-mixed! frame)
     (if present?
         (e3-test-fault-check 'twin-gradient
           (= (e3-test-seed-gradient
                (vector-ref (m3t-entry model 'model 'e3-test-fault-make-twin #t)
                            3)) 0)))
     (let* ((cursor (d2-token-dataset-cursor dataset))
-           (modes (e3-test-retention-modes frame))
            (image (e3-test-retention-model-snapshot model)))
-      (e3-test-retention-call! model dataset frame destinations cursor modes image)
+      (with-region ('e3-fault-twin-call 262144)
+        (e3-evaluate-into! model dataset frame)
+        (e3-test-fault-check 'twin-cursor
+          (d2-core-bytes=? cursor (d2-token-dataset-cursor dataset)))
+        (e3-test-fault-check 'twin-metrics
+          (e3-test-retention-output=? frame destinations)))
+      (with-region ('e3-fault-twin-model-check 262144)
+        (e3-test-fault-check 'twin-model-image
+          (e3-test-retention-model=? model image)))
       (let ((end-cursor (d2-token-dataset-cursor dataset))
             (output (e3-test-fault-publication frame destinations)))
         (d2-token-dataset-close! dataset)

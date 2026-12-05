@@ -138,5 +138,39 @@ The repair updates `fault_package_sanitized_noninstrumentation_undefined_symbols
 only the `fault)` branch of `scripts/e3-retention-sanitizer-import-policy.sh`
 (172/59/2/8, with `LC_ALL=C comm` matching `LC_ALL=C sort -u`), leaving
 `retention` and `retention-first-eval-mutant` untouched at 175/51/2/5. No
-numerical, import, failure, or resource assertion is relaxed. Full compiled
-stage-3 execution on the repaired commit remains pending independent review.
+numerical, import, failure, or resource assertion is relaxed.
+
+## Qualified-host attempt 4 diagnosis and runtime-harness repair
+
+Attempt 4 executed reviewed commit `c0378c08552a1b948d225a76044d9774fc9598bb`
+(tree `3f6385498a706356a1f1fe6e8008456d8f1f39da`) under
+`/home/gabe/.cache/et-e3-admission-20261205-evidence/stage3` (`oom=0`,
+`oom_kill=0`, elapsed 1,238s, clean container custody). Every build and
+packaging step (`corpus`, `package-normal`, `arena-normal`,
+`package-sanitized`, `arena-sanitized`, `compile-normal`, `compile-sanitized`)
+exited `0`. Runtime execution (`runtime-normal-absent`) then uncovered two
+test-harness defects in the previously unexecuted `b4adb72e`/`44b6a93f` source:
+
+1. **Unboxed C-ABI scenario handle in `tests/e3_private/r1_stage3_runtime.esk`**:
+   `et_e3_fault_run_v1` unboxes argument 0 with `et_e1b_box_value_v1` (expecting
+   a 1-element vector box, matching `teardown` on line 44), whereas lines
+   21–31 passed the 6-element `scenario` vector directly, trapping with
+   `SIGILL` (exit 132). Wrapping `(define scenario-box (vector scenario))`
+   matches the exact E1B boxing ABI.
+2. **Single-frame P1 test seam collision in `e3-test-fault-make-twin`
+   (`tests/e3_private/fault_driver.esk`)**: `p1-e3-test-seam`
+   (`scripts/generate-e3-p1-mode-test-variant.py`, pinned digest
+   `4dfed837...`) intentionally binds to exactly one P1 mode token per process.
+   Because `e3-test-fault-make-twin` runs before `e3-test-retention-prepare`,
+   calling `e3-test-retention-set-mixed!` on the twin's frame consumed the
+   singleton seam, causing `e3-test-retention-prepare`'s primary frame to fail
+   with `E3-RETENTION-FAIL: fixed-mixed17` (exit 134). `e3-test-fault-make-twin`
+   now evaluates the twin directly via `e3-evaluate-into!` (which enters eval
+   mode across all 17 nodes regardless of initial modes) and verifies
+   `twin-cursor`, `twin-metrics`, and `twin-model-image`, leaving
+   `p1-e3-test-seam` exclusively for the primary fault frame's mixed-17
+   preservation witness.
+
+No production source, P1 variant digest, symbol inventory, numerical predicate,
+or failure/resource assertion is relaxed. Full compiled stage-3 execution on
+the repaired commit remains pending independent review.
