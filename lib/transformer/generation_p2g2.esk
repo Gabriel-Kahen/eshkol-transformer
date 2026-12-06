@@ -6,7 +6,12 @@
          p2g2-model-load-checkpoint!
          p2g2-generator-create
          p2g2-generator-generate!
+         p2g2-generator-prefill!
+         p2g2-generator-decode-step!
+         p2g2-generator-cache-length
          p2g2-generation-input-create
+         p2g2-generation-token-input-create
+         p2g2-generation-logits-f32-bits
          p2g2-generation-result-token-count
          p2g2-generation-result-stop-reason
          p2g2-generation-result-ids
@@ -185,3 +190,60 @@
         (vector-ref output 0)))))
 (define (p2g2-generator-close! generator)
   (g3g-p2g2-safe-generator-close generator))
+
+(define g3g-p2g2-safe-generation-token-input-create
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-token-input-create ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_token_input_create_v1)
+    (lambda (token)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-token-input-create (vector token) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-token-input-create token)
+  (g3g-p2g2-safe-generation-token-input-create token))
+
+(define g3g-p2g2-safe-generator-prefill
+  (let ()
+    (extern void g3g-p2g2-boxed-generator-prefill ptr ptr ptr
+            :real et_e1b_public_g3_p2g2_generator_prefill_v1)
+    (lambda (generator input)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generator-prefill
+          (vector generator) (vector input) output)
+        (vector-ref output 0)))))
+(define (p2g2-generator-prefill! generator input)
+  (g3g-p2g2-safe-generator-prefill generator input))
+
+(define g3g-p2g2-safe-generator-decode-step
+  (let ()
+    (extern void g3g-p2g2-boxed-generator-decode-step ptr ptr ptr
+            :real et_e1b_public_g3_p2g2_generator_decode_step_v1)
+    (lambda (generator token-input)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generator-decode-step
+          (vector generator) (vector token-input) output)
+        (vector-ref output 0)))))
+(define (p2g2-generator-decode-step! generator token-input)
+  (g3g-p2g2-safe-generator-decode-step generator token-input))
+
+(define g3g-p2g2-safe-generation-logits-f32-bits
+  (let ()
+    (extern void g3g-p2g2-boxed-generation-logits-f32-bits ptr ptr
+            :real et_e1b_public_g3_p2g2_generation_logits_f32_bits_v1)
+    (lambda (logits)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generation-logits-f32-bits (vector logits) output)
+        (vector-ref output 0)))))
+(define (p2g2-generation-logits-f32-bits logits)
+  (g3g-p2g2-safe-generation-logits-f32-bits logits))
+
+(define g3g-p2g2-safe-generator-cache-length
+  (let ()
+    (extern void g3g-p2g2-boxed-generator-cache-length ptr ptr
+            :real et_e1b_public_g3_p2g2_generator_cache_length_v1)
+    (lambda (generator)
+      (let ((output (vector #f)))
+        (g3g-p2g2-boxed-generator-cache-length (vector generator) output)
+        (vector-ref output 0)))))
+(define (p2g2-generator-cache-length generator)
+  (g3g-p2g2-safe-generator-cache-length generator))

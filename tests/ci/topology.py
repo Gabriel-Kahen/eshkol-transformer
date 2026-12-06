@@ -408,7 +408,7 @@ def check(root, overrides=None):
         "scripts/test-g3g-p2g2-public.sh",
         "scripts/test-cli3-p2g2-generate.sh",
         '${evidence}/g3g/installed',
-        "G3G-P2G2-PUBLIC-PASS: checks=173",
+        "G3G-P2G2-PUBLIC-PASS: checks=243",
         "CLI3-P2G2-GENERATE-PASS: positive=22 negative=48",
     ):
         assert required in g3g_ci, required

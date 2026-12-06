@@ -3,6 +3,16 @@
 ;;; localized inside this separate package aggregate.
 (extern ptr g3g-p2g2-native-result-rng-create i64 i64 i64 i64
         :real et_g3c4_private_result_rng_create_v1)
+(extern ptr g3g-p2g2-native-token-input-create i64
+        :real et_g3c4_private_p2g2_token_input_create_v1)
+(extern ptr g3g-p2g2-native-manual-prefill ptr ptr
+        :real et_g3c4_private_p2g2_manual_prefill_v1)
+(extern ptr g3g-p2g2-native-manual-decode-step ptr ptr
+        :real et_g3c4_private_p2g2_manual_decode_step_v1)
+(extern i64 g3g-p2g2-native-logits-word ptr i64
+        :real et_g3c4_private_p2g2_logits_word_v1)
+(extern i64 g3g-p2g2-native-generator-cache-length ptr
+        :real et_g3c4_private_p2g2_generator_cache_length_v1)
 
 ;;; Package-local P2/G2 gate activation only inside this installed package.
 (define g3g-p2g2-gate-init
@@ -177,9 +187,175 @@
   (g3g-p2g2-public-boundary 'p2g2-generation-result-rng
     (g3c4-p2g2-facade-result-rng result)))
 
-(define (g3g-p2g2-public-generation-tensor-release input)
+(define (g3g-p2g2-logits-entry-live logits operation)
+  (let ((entry (g3c4-registry-find logits operation)))
+    (if (not (and (vector? entry) (= (vector-length entry) 12)
+                  (eq? (vector-ref entry 1) 'p2g2-logits)))
+        (g3c4-fail 'invalid-argument operation
+                   "identity is not a P2/G2 logits tensor"))
+    (if (not (and (eq? (vector-ref entry 2) 'live)
+                  (vector-ref entry 3)
+                  (eq? (vector-ref entry 4) #f)
+                  (eq? (vector-ref entry 5) #f)
+                  (eq? (vector-ref entry 6) #f)
+                  (eq? (vector-ref entry 7) #f)
+                  (eq? (vector-ref entry 8) #f)
+                  (eq? (vector-ref entry 9) #f)
+                  (eq? (vector-ref entry 10) #f)
+                  (eq? (vector-ref entry 11) g3c4-model-profile)))
+        (g3c4-fail 'invalid-state operation
+                   "P2/G2 logits tensor is not live"))
+    entry))
+
+(define (g3g-p2g2-manual-step-internal operation generator input call-kind)
+  (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+  (let ((gen-raw (g3c4-registry-find generator operation)))
+    (if (not (and (vector? gen-raw) (= (vector-length gen-raw) 12)
+                  (eq? (vector-ref gen-raw 1) 'generator)))
+        (g3c4-fail 'invalid-argument operation
+                   "identity is not a P2/G2 generator")))
+  (let ((in-raw (g3c4-registry-find input operation)))
+    (if (not (and (vector? in-raw) (= (vector-length in-raw) 12)
+                  (eq? (vector-ref in-raw 1) 'input)))
+        (g3c4-fail 'invalid-argument operation
+                   "identity is not a P2/G2 input")))
+  (let* ((shell (vector 'g3c4-p2g2-logits-private))
+         (ledger (vector #f))
+         (entry (vector shell 'p2g2-logits 'pending #f #f #f #f #f #f #f
+                        ledger g3c4-model-profile))
+         (next (cons entry (vector-ref g3c4-registry 0)))
+         (native '())
+         (committed #f))
+    (guard (caught
+             (#t
+               (if (not committed)
+                   (begin
+                     (if (not (null? native))
+                         (if (not (= (g3c4-native-tensor-release native) 0))
+                             (g3c4-p2g2-facade-fail-stop 134)))
+                     (g3c4-entry-dead! entry)))
+               (raise caught)))
+      (vector-set! g3c4-registry 0 next)
+      (let* ((canonical (car (vector-ref g3c4-registry 0)))
+             (canonical-ledger (vector-ref canonical 10)))
+        (g3c4-with-call-internal operation generator call-kind 0
+          (let* ((gen-entry (g3c4-registry-find generator operation))
+                 (in-entry (g3c4-input-entry-live input operation))
+                 (created
+                   (if (= call-kind 0)
+                       (g3g-p2g2-native-manual-prefill
+                         (vector-ref gen-entry 3) (vector-ref in-entry 3))
+                       (g3g-p2g2-native-manual-decode-step
+                         (vector-ref gen-entry 3) (vector-ref in-entry 3)))))
+            (set! native created)
+            (if (null? created) (g3c4-native-fail operation))
+            #t))
+        (vector-set! canonical-ledger 0 native)
+        (vector-set! canonical 3 native)
+        (vector-set! canonical 2 'live)
+        (vector-set! canonical 10 #f)
+        (set! committed #t)
+        (vector-ref canonical 0)))))
+
+(define (g3g-p2g2-public-generation-token-input-create token)
+  (g3g-p2g2-public-boundary 'p2g2-generation-token-input-create
+    (vector-set! g3c4-p2g2-ownership-gate 0 #t)
+    (let ((operation 'p2g2-generation-token-input-create))
+      (m3-call operation
+        (if (not (and (m3t-exact-i64? token) (>= token 0) (<= token 255)))
+            (g3c4-fail 'invalid-argument operation
+                       "P2/G2 token ID must be an exact integer in 0..255"))
+        (let* ((shell (vector 'g3c4-input-private))
+               (ledger (vector #f))
+               (entry (vector shell 'input 'pending #f #f #f #f #f #f #f
+                              ledger g3c4-model-profile))
+               (next (cons entry (vector-ref g3c4-registry 0)))
+               (native '()))
+          (guard (caught
+                   (#t
+                     (if (not (null? native))
+                         (if (not (= (g3c4-native-tensor-release native) 0))
+                             (g3c4-p2g2-facade-fail-stop 134)))
+                     (g3c4-entry-dead! entry)
+                     (raise caught)))
+            (vector-set! g3c4-registry 0 next)
+            (let* ((canonical (car (vector-ref g3c4-registry 0)))
+                   (canonical-ledger (vector-ref canonical 10))
+                   (created (g3g-p2g2-native-token-input-create token)))
+              (set! native created)
+              (if (null? created) (g3c4-native-fail operation))
+              (vector-set! canonical-ledger 0 created)
+              (vector-set! canonical 3 created)
+              (vector-set! canonical 2 'live)
+              (vector-set! canonical 10 #f)
+              (vector-ref canonical 0))))))))
+
+(define (g3g-p2g2-public-generator-prefill generator input)
+  (g3g-p2g2-public-boundary 'p2g2-generator-prefill!
+    (g3g-p2g2-manual-step-internal
+      'p2g2-generator-prefill! generator input 0)))
+
+(define (g3g-p2g2-public-generator-decode-step generator token-input)
+  (g3g-p2g2-public-boundary 'p2g2-generator-decode-step!
+    (g3g-p2g2-manual-step-internal
+      'p2g2-generator-decode-step! generator token-input 1)))
+
+(define (g3g-p2g2-public-generation-logits-f32-bits logits)
+  (g3g-p2g2-public-boundary 'p2g2-generation-logits-f32-bits
+    (let ((operation 'p2g2-generation-logits-f32-bits))
+      (m3-call operation
+        (let* ((live (g3g-p2g2-logits-entry-live logits operation))
+               (native (vector-ref live 3))
+               (out (make-vector 256 0)))
+          (let loop ((index 0))
+            (if (= index 256)
+                out
+                (let ((word (g3g-p2g2-native-logits-word native index)))
+                  (if (not (= (g3c4-native-last-error-category) 0))
+                      (g3c4-native-fail operation))
+                  (vector-set! out index word)
+                  (loop (+ index 1))))))))))
+
+(define (g3g-p2g2-public-generator-cache-length generator)
+  (g3g-p2g2-public-boundary 'p2g2-generator-cache-length
+    (let ((operation 'p2g2-generator-cache-length))
+      (m3-call operation
+        (let ((gen-raw (g3c4-registry-find generator operation)))
+          (if (not (and (vector? gen-raw) (= (vector-length gen-raw) 12)
+                        (eq? (vector-ref gen-raw 1) 'generator)))
+              (g3c4-fail 'invalid-argument operation
+                         "identity is not a P2/G2 generator")))
+        (let* ((live (g3c4-generator-entry-live generator operation))
+               (len (g3g-p2g2-native-generator-cache-length
+                      (vector-ref live 3))))
+          (if (not (= (g3c4-native-last-error-category) 0))
+              (g3c4-native-fail operation))
+          len)))))
+
+(define (g3g-p2g2-public-generation-tensor-release tensor)
   (g3g-p2g2-public-boundary 'p2g2-generation-tensor-release!
-    (g3c4-p2g2-facade-tensor-release! input)))
+    (let ((operation 'p2g2-generation-tensor-release!))
+      (let ((status
+              (m3-call operation
+                (let ((entry (g3c4-registry-find tensor operation)))
+                  (if (not (and (vector? entry) (= (vector-length entry) 12)))
+                      (g3c4-fail 'invalid-argument operation
+                                 "identity is not a releasable P2/G2 tensor"))
+                  (if (eq? (vector-ref entry 1) 'p2g2-logits)
+                      (if (g3c4-dead-entry? entry 'p2g2-logits)
+                          'done
+                          (let ((live (g3g-p2g2-logits-entry-live
+                                        tensor operation)))
+                            (g3c4-native-check
+                              (g3c4-native-tensor-release
+                                (vector-ref live 3))
+                              operation)
+                            (g3c4-entry-dead! live)
+                            'done))
+                      'delegate)))))
+        (if (eq? status 'done)
+            #t
+            (g3c4-p2g2-facade-tensor-release! tensor))))))
 
 (define (g3g-p2g2-public-generation-result-release result)
   (g3g-p2g2-public-boundary 'p2g2-generation-result-release!

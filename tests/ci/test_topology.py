@@ -125,7 +125,7 @@ class TopologyTests(unittest.TestCase):
              "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
              "ignored-warning"),
             ("scripts/test-g3g-p2g2-ci.sh", ci_script,
-             "G3G-P2G2-PUBLIC-PASS: checks=173",
+             "G3G-P2G2-PUBLIC-PASS: checks=243",
              "G3G-P2G2-PUBLIC-SKIPPED"),
             ("scripts/test-g3g-p2g2-ci.sh", ci_script,
              "CLI3-P2G2-GENERATE-PASS: positive=22 negative=48",

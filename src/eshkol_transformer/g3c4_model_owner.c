@@ -964,6 +964,17 @@ int64_t et_g3c4_private_model_owner_abort_v1(void *candidate) {
     !defined(ET_G3C4_OUTPUT_DECODE_IDS_PRIVATE)
 #error "ET_G3C4_OUTPUT_TEXT_PRIVATE requires Step 21A output ID staging"
 #endif
+#if defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE) && \
+    (!defined(ET_G3C4_GENERATOR_PRIVATE) || \
+     !defined(ET_G3C4_ACTIVE_CALL_PRIVATE) || \
+     !defined(ET_G3C4_PROMPT_T1_BORROW_PRIVATE) || \
+     !defined(ET_G3C4_PROMPT_PREFILL_PRIVATE) || \
+     !defined(ET_G3C4_PREFILL1_PRIVATE) || \
+     !defined(ET_G3C4_PREFILL2_PRIVATE) || \
+     !defined(ET_G3C4_TOKEN_FORWARD_PRIVATE) || \
+     !defined(ET_G3C4_PROVIDER_ROUTES_PRIVATE))
+#error "ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE requires active generator, prompt borrow/prefill, prefill1/2, token forward, and provider routes"
+#endif
 
 #ifdef ET_G3C4_PROVIDER_ROUTES_PRIVATE
 #include "eshkol_transformer/g3c4_primitives_abi.h"
@@ -1006,7 +1017,8 @@ int64_t et_g3c4_private_model_owner_abort_v1(void *candidate) {
 #define ET_G3C4_RESULT_MAGIC UINT64_C(0x4733433452455331)
 #endif
 #endif
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
 #define ET_G3C4_LOGITS_MAGIC UINT64_C(0x473343344c4f4731)
 #ifdef ET_G3C4_MANUAL_FRAME_COMMIT_PRIVATE
 #define ET_G3C4_LOGITS_PUBLISHED 3u
@@ -1032,7 +1044,8 @@ enum {
 #ifdef ET_G3C4_OUTPUT_RESERVATION_PRIVATE
   ET_G3C4_OUTPUT_KIND = 4,
 #endif
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
   ET_G3C4_LOGITS_KIND = 3,
 #endif
   ET_G3C4_RNG_KIND = 8
@@ -1310,7 +1323,8 @@ typedef struct et_g3c4_output_internal {
 } et_g3c4_output_internal;
 #endif
 
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
 typedef struct et_g3c4_logits_internal {
   et_g3c4_transport_header_internal transport;
   et_g3c4_context_internal *parent_ctx;
@@ -1818,7 +1832,8 @@ static int et_g3c4_transport_record_valid(
     return 0;
   }
 #endif
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
   if (header->kind == ET_G3C4_LOGITS_KIND) {
     const et_g3c4_logits_internal *logits =
         (const et_g3c4_logits_internal *)header;
@@ -1827,12 +1842,19 @@ static int et_g3c4_transport_record_valid(
 #ifdef ET_G3C4_MANUAL_FRAME_COMMIT_PRIVATE
          && header->state != ET_G3C4_LOGITS_PUBLISHED
 #endif
+#ifdef ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE
+         && header->state != ET_G3C4_CONTEXT_LIVE
+#endif
          ))
       return 0;
     return header->state == 0u
                ? logits->parent_ctx != NULL && logits->tensor != NULL
 #ifdef ET_G3C4_MANUAL_FRAME_COMMIT_PRIVATE
                : header->state == ET_G3C4_LOGITS_PUBLISHED
+                   ? logits->parent_ctx == NULL && logits->tensor != NULL
+#endif
+#ifdef ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE
+               : header->state == ET_G3C4_CONTEXT_LIVE
                    ? logits->parent_ctx == NULL && logits->tensor != NULL
 #endif
                    : logits->parent_ctx == NULL && logits->tensor == NULL;
@@ -2012,7 +2034,8 @@ static et_g3c4_output_internal *et_g3c4_output_allocate(void) {
 }
 #endif
 
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
 static et_g3c4_logits_internal *et_g3c4_logits_allocate(void) {
 #ifdef ET_G3C4_CONTEXT_TESTING
   if (et_g3c4_context_successful_allocations >=
@@ -2268,7 +2291,8 @@ static int et_g3c4_p2g2_second_frame_preflight(
 #endif
 #endif
 
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
 static et_g3c4_logits_internal *et_g3c4_admit_logits(
     const void *candidate, int allow_dead) {
   et_g3c4_transport_header_internal *header;
@@ -2293,7 +2317,9 @@ static et_g3c4_logits_internal *et_g3c4_admit_logits(
   }
   return (et_g3c4_logits_internal *)header;
 }
+#endif
 
+#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
 static int et_g3c4_pending_logits_lookup(
     et_g3c4_context_internal *context,
     et_g3c4_logits_internal **result) {
@@ -2341,7 +2367,8 @@ static void et_g3c4_enroll_output(et_g3c4_output_internal *output) {
 }
 #endif
 
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
 static void et_g3c4_enroll_logits(et_g3c4_logits_internal *logits) {
   logits->transport.registry_next = et_g3c4_transport_registry;
   et_g3c4_transport_registry = &logits->transport;
@@ -2473,7 +2500,8 @@ _Static_assert(sizeof(et_g3c4_output_internal) == 128u,
 _Static_assert(offsetof(et_g3c4_output_internal, transport) == 0u,
                "G3-C4 output header must be first");
 #endif
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
 _Static_assert(sizeof(et_g3c4_logits_internal) == 48u,
                "G3-C4 logits record must be 48 bytes");
 _Static_assert(offsetof(et_g3c4_logits_internal, transport) == 0u,
@@ -2807,7 +2835,8 @@ int64_t et_g3c4_private_tensor_release_v1(void *candidate) {
   et_g3c4_input_internal *input;
   et_i64_tensor_error error;
   et_g3c4_error_reset_internal();
-#ifdef ET_G3C4_LOGITS_RESERVATION_PRIVATE
+#if defined(ET_G3C4_LOGITS_RESERVATION_PRIVATE) || \
+    defined(ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE)
   {
     et_g3c4_transport_header_internal *header;
     for (header = et_g3c4_transport_registry;
@@ -9796,4 +9825,623 @@ fail:
   et_g3c4_error_restore_internal(first);
   return -1;
 }
+#endif
+
+#ifdef ET_G3C4_GENERATOR_PRIVATE
+#ifdef ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE
+static void et_g3c4_p2g2_logits_cleanup_unpublished(
+    et_g3c4_logits_internal *logits) {
+  if (logits == NULL) return;
+  if (logits->tensor != NULL) {
+    et_f32_tensor_error error;
+    if (et_f32_tensor_destroy_v1(&logits->tensor, &error) != 0) abort();
+  }
+  free(logits);
+}
+
+static et_g3c4_logits_internal *et_g3c4_p2g2_logits_prepare_unpublished(void) {
+  static const uint64_t shape[2] = {1u, 256u};
+  et_g3c4_logits_internal *logits;
+  et_f32_tensor_error error;
+  logits = et_g3c4_logits_allocate();
+  if (logits == NULL) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_ALLOCATION);
+    return NULL;
+  }
+  if (et_g3c4_capture_f32(
+          et_f32_tensor_create_v1(2u, shape, &logits->tensor, &error),
+          &error) != 0) {
+    et_g3c4_error_state_internal first =
+        et_g3c4_error_snapshot_internal();
+    et_g3c4_p2g2_logits_cleanup_unpublished(logits);
+    et_g3c4_error_restore_internal(first);
+    return NULL;
+  }
+  return logits;
+}
+
+static int et_g3c4_p2g2_logits_all_finite(const uint32_t bits[256]) {
+  size_t index;
+  for (index = 0u; index < 256u; index++) {
+    if ((bits[index] & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000))
+      return 0;
+  }
+  return 1;
+}
+
+static int et_g3c4_p2g2_read_committed_cache_length(
+    et_g3c4_context_internal *context, int64_t *length_output) {
+  et_a2_kv_cache_read_borrow *borrow = NULL;
+  const et_kernel_tensor_view_v1 *borrowed_keys = NULL;
+  const et_kernel_tensor_view_v1 *borrowed_values = NULL;
+  const et_kernel_tensor_view_v1 *committed_lengths = NULL;
+  const et_kernel_tensor_view_v1 *committed_keep = NULL;
+  et_kernel_error error;
+  et_g3c4_error_state_internal first;
+  int64_t committed_length;
+
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_read_borrow_begin_v1(
+              context->cache, &borrow, &error), &error) != 0)
+    return -1;
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_read_borrow_layer_v1(
+              borrow, 0u, &borrowed_keys, &borrowed_values,
+              &committed_lengths, &committed_keep, &error),
+          &error) != 0) {
+    first = et_g3c4_error_snapshot_internal();
+    if (et_a2_kv_cache_read_borrow_end_v1(&borrow, &error) != 0) abort();
+    et_g3c4_error_restore_internal(first);
+    return -1;
+  }
+  if (borrowed_keys == NULL || borrowed_values == NULL ||
+      committed_lengths == NULL || committed_keep == NULL ||
+      committed_lengths->data == NULL) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+    first = et_g3c4_error_snapshot_internal();
+    if (et_a2_kv_cache_read_borrow_end_v1(&borrow, &error) != 0) abort();
+    et_g3c4_error_restore_internal(first);
+    return -1;
+  }
+  committed_length = *(const int64_t *)committed_lengths->data;
+  if (et_a2_kv_cache_read_borrow_end_v1(&borrow, &error) != 0) abort();
+  if (committed_length < 0 || committed_length > 4) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+    return -1;
+  }
+  *length_output = committed_length;
+  return 0;
+}
+
+void *et_g3c4_private_p2g2_token_input_create_v1(int64_t token) {
+  static const uint64_t shape[2] = {1u, 1u};
+  et_g3c4_input_internal *input;
+  et_i64_tensor_error error;
+  et_g3c4_error_reset_internal();
+  if (token < 0 || token > 255) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_SELECTOR);
+    return NULL;
+  }
+  input = et_g3c4_input_allocate();
+  if (input == NULL) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_ALLOCATION);
+    return NULL;
+  }
+  if (et_g3c4_capture_i64(
+          et_i64_tensor_create_v1(2u, shape, &input->tensor, &error),
+          &error) != 0) {
+    et_g3c4_error_state_internal first =
+        et_g3c4_error_snapshot_internal();
+    et_g3c4_input_cleanup_unpublished(input);
+    et_g3c4_error_restore_internal(first);
+    return NULL;
+  }
+  if (et_g3c4_capture_i64(
+          et_i64_tensor_copy_from_v1(input->tensor, &token, 1u, &error),
+          &error) != 0) {
+    et_g3c4_error_state_internal first =
+        et_g3c4_error_snapshot_internal();
+    et_g3c4_input_cleanup_unpublished(input);
+    et_g3c4_error_restore_internal(first);
+    return NULL;
+  }
+  input->transport.magic = ET_G3C4_INPUT_MAGIC;
+  input->transport.kind = ET_G3C4_INPUT_KIND;
+  input->transport.state = ET_G3C4_CONTEXT_LIVE;
+  input->length = 1;
+  et_g3c4_enroll_input(input);
+  return input;
+}
+
+void *et_g3c4_private_p2g2_manual_prefill_v1(
+    void *context_candidate, void *input_candidate) {
+  et_g3c4_context_internal *context;
+  et_g3c4_input_internal *input;
+  et_g3c4_logits_internal *logits = NULL;
+  et_i64_tensor_borrow *borrow = NULL;
+  const et_kernel_tensor_view_v1 *view = NULL;
+  et_i64_tensor_error i64_error;
+  et_f32_tensor_error f32_error;
+  et_g3c4_error_state_internal first;
+  float last_logits[256];
+  uint32_t bits[256];
+  int64_t status;
+
+  et_g3c4_error_reset_internal();
+  context = et_g3c4_admit_active_call(context_candidate);
+  if (context == NULL) return NULL;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return NULL;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
+  if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
+    return NULL;
+#endif
+  if (context->call_kind != 0 || context->budget != 0 ||
+      !et_g3c4_token_frame_idle(context)
+#ifdef ET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE
+      || context->p2g2_prefix_committed != 0u
+#endif
+      ) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+    return NULL;
+  }
+  input = et_g3c4_admit_input(input_candidate, 0);
+  if (input == NULL) return NULL;
+  if (input->tensor == NULL || (input->length != 1 && input->length != 2)) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+    return NULL;
+  }
+  logits = et_g3c4_p2g2_logits_prepare_unpublished();
+  if (logits == NULL) return NULL;
+  if (et_g3c4_prompt_prefill_borrow(input, &borrow, &view) != 0)
+    goto fail;
+#define ET_G3C4_MANUAL_PREFILL_CAT_INNER(a, b) a##b
+#define ET_G3C4_MANUAL_PREFILL_CAT(a, b) ET_G3C4_MANUAL_PREFILL_CAT_INNER(a, b)
+  if (input->length == 1)
+    status = ET_G3C4_MANUAL_PREFILL_CAT(et_g3c4_private_pre, fill1_v1)(
+        context, *(const int64_t *)view->data, last_logits);
+  else
+    status = ET_G3C4_MANUAL_PREFILL_CAT(et_g3c4_private_pre, fill2_v1)(
+        context, (const int64_t *)view->data, last_logits);
+#undef ET_G3C4_MANUAL_PREFILL_CAT
+#undef ET_G3C4_MANUAL_PREFILL_CAT_INNER
+  if (status != 0) goto fail;
+  if (et_i64_tensor_borrow_end_v1(&borrow, &i64_error) != 0) abort();
+  memcpy(bits, last_logits, sizeof(bits));
+  if (!et_g3c4_p2g2_logits_all_finite(bits)) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+    goto fail;
+  }
+  if (et_g3c4_capture_f32(
+          et_f32_tensor_copy_bits_from_v1(
+              logits->tensor, bits, 256u, &f32_error),
+          &f32_error) != 0)
+    goto fail;
+  logits->transport.magic = ET_G3C4_LOGITS_MAGIC;
+  logits->transport.kind = ET_G3C4_LOGITS_KIND;
+  logits->transport.state = ET_G3C4_CONTEXT_LIVE;
+  logits->parent_ctx = NULL;
+  et_g3c4_enroll_logits(logits);
+  return logits;
+
+fail:
+  first = et_g3c4_error_snapshot_internal();
+  if (borrow != NULL &&
+      et_i64_tensor_borrow_end_v1(&borrow, &i64_error) != 0)
+    abort();
+  et_g3c4_p2g2_logits_cleanup_unpublished(logits);
+  et_g3c4_error_restore_internal(first);
+  return NULL;
+}
+
+void *et_g3c4_private_p2g2_manual_decode_step_v1(
+    void *context_candidate, void *input_candidate) {
+  static const uint64_t ids_shape[2] = {1u, 1u};
+  static const uint64_t token_embedding_row[4] = {1u, 1u, 256u, 4u};
+  static const uint64_t position_embedding_row[4] = {1u, 1u, 4u, 4u};
+  static const uint64_t d4_shape[3] = {1u, 1u, 4u};
+  static const uint64_t d8_shape[3] = {1u, 1u, 8u};
+  static const uint64_t heads_shape[4] = {1u, 2u, 1u, 2u};
+  static const uint64_t head_layout_row[4] = {1u, 1u, 2u, 2u};
+  static const uint64_t linear_d4_d4[4] = {1u, 1u, 4u, 4u};
+  static const uint64_t linear_d4_d8[4] = {1u, 1u, 4u, 8u};
+  static const uint64_t linear_d8_d4[4] = {1u, 1u, 8u, 4u};
+  static const uint64_t linear_d4_v256[4] = {1u, 1u, 4u, 256u};
+  static const uint64_t attention_row[6] = {1u, 2u, 2u, 1u, 4u, 2u};
+  static const uint64_t attention_query_shape[2] = {1u, 1u};
+  static const uint64_t attention_key_shape[2] = {1u, 4u};
+  static const uint64_t attention_mask_shape[3] = {1u, 1u, 4u};
+  static const uint64_t append_shape[1] = {1u};
+  et_g3c4_context_internal *context;
+  et_g3c4_input_internal *input;
+  et_g3c4_logits_internal *logits = NULL;
+  et_i64_tensor_borrow *input_borrow = NULL;
+  const et_kernel_tensor_view_v1 *input_view = NULL;
+  et_g3c4_token_forward_scratch scratch;
+  et_kernel_runtime *g3n_runtime = NULL;
+  et_kernel_runtime *n2_runtime = NULL;
+  et_a2_kv_cache_transaction *transaction = NULL;
+  et_a2_kv_cache_transaction_view *transaction_view = NULL;
+  const et_kernel_tensor_view_v1 *cached_keys = NULL;
+  const et_kernel_tensor_view_v1 *cached_values = NULL;
+  const et_kernel_tensor_view_v1 *effective_lengths = NULL;
+  const et_kernel_tensor_view_v1 *key_keep = NULL;
+  et_kernel_tensor_view_v1 inputs[6];
+  et_kernel_tensor_view_v1 output;
+  et_kernel_tensor_view_v1 append_counts;
+  et_kernel_tensor_view_v1 staged_keys;
+  et_kernel_tensor_view_v1 staged_values;
+  et_kernel_error error;
+  et_i64_tensor_error i64_error;
+  et_f32_tensor_error f32_error;
+  et_g3c4_error_state_internal first;
+  int64_t token_id = 0;
+  int64_t query_position = 0;
+  int64_t append_count = 1;
+  int64_t key_positions[4] = {0, 1, 2, 3};
+  uint8_t causal_keep[4];
+  uint32_t epsilon_bits = UINT32_C(0x3727c5ac);
+  uint32_t bits[256];
+  float epsilon;
+  size_t key;
+
+  et_g3c4_error_reset_internal();
+  context = et_g3c4_admit_active_call(context_candidate);
+  if (context == NULL) return NULL;
+#ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
+  if (et_g3c4_p2g2_a2_staged_transition_preflight(context) != 0)
+    return NULL;
+#endif
+#ifdef ET_G3C4_P2_G2_CALL_A2_READ_PRIVATE
+  if (et_g3c4_p2g2_a2_read_transition_preflight(context) != 0)
+    return NULL;
+#endif
+  if (context->call_kind != 1 || context->budget != 0 ||
+      !et_g3c4_token_frame_idle(context)
+#ifdef ET_G3C4_P2_G2_PREFIX_COMMIT_PRIVATE
+      || context->p2g2_prefix_committed != 0u
+#endif
+      ) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+    return NULL;
+  }
+  input = et_g3c4_admit_input(input_candidate, 0);
+  if (input == NULL) return NULL;
+  if (input->tensor == NULL) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+    return NULL;
+  }
+  if (input->length != 1) {
+    (void)et_g3c4_fail(ET_G3C4_SHAPE_MISMATCH, ET_G3C4_CODE_SHAPE);
+    return NULL;
+  }
+  if (et_g3c4_cache_idle_preflight(context) != 0) return NULL;
+  if (!et_g3c4_prefill_binding_matches_pins(context)) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_STALE_BINDING);
+    return NULL;
+  }
+  if (et_g3c4_p2g2_read_committed_cache_length(context, &query_position) != 0)
+    return NULL;
+  if (query_position < 1 || query_position > 3) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+    return NULL;
+  }
+
+  logits = et_g3c4_p2g2_logits_prepare_unpublished();
+  if (logits == NULL) return NULL;
+
+  if (et_g3c4_prompt_prefill_borrow(input, &input_borrow, &input_view) != 0)
+    goto fail;
+  token_id = *(const int64_t *)input_view->data;
+  if (et_i64_tensor_borrow_end_v1(&input_borrow, &i64_error) != 0) abort();
+
+  memset(&scratch, 0, sizeof(scratch));
+  memcpy(&epsilon, &epsilon_bits, sizeof(epsilon));
+  if (et_g3c4_token_runtime_discover(
+          et_g3n_kernel_provider_v1(), &g3n_runtime) != 0)
+    goto fail;
+  if (et_g3c4_token_runtime_discover(
+          et_n2_kernel_provider_v1(), &n2_runtime) != 0)
+    goto fail;
+
+  append_counts = et_g3c4_view(
+      &append_count, sizeof(append_count), "i64", 1u, append_shape);
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_transaction_begin_v1(
+              context->cache, 1u, &append_counts, &transaction, &error),
+          &error) != 0)
+    goto fail;
+
+  inputs[0] = et_g3c4_view(
+      &token_id, sizeof(token_id), "i64", 2u, ids_shape);
+  inputs[1] = context->pins.views[10];
+  output = et_g3c4_view(
+      scratch.et, sizeof(scratch.et), "f32", 3u, d4_shape);
+  if (et_g3c4_token_dispatch(
+          g3n_runtime, "g3n.embedding-forward", "g3n.embedding.forward",
+          4u, token_embedding_row, inputs, 2u, output) != 0)
+    goto fail;
+  if (et_g3c4_token_dispatch(
+          et_g3c4_forward_runtime, "g3c4.embedding-forward",
+          "g3c4.embedding.forward", 4u, position_embedding_row,
+          (et_kernel_tensor_view_v1[2]){
+            et_g3c4_view(&query_position, sizeof(query_position),
+                          "i64", 2u, ids_shape),
+            context->pins.views[13]}, 2u,
+          et_g3c4_view(scratch.ep, sizeof(scratch.ep),
+                       "f32", 3u, d4_shape)) != 0)
+    goto fail;
+  if (et_g3c4_token_dispatch(
+          g3n_runtime, "g3n.residual-forward", "g3n.residual.forward",
+          3u, d4_shape,
+          (et_kernel_tensor_view_v1[2]){
+            et_g3c4_view(scratch.et, sizeof(scratch.et),
+                          "f32", 3u, d4_shape),
+            et_g3c4_view(scratch.ep, sizeof(scratch.ep),
+                          "f32", 3u, d4_shape)}, 2u,
+          et_g3c4_view(scratch.x, sizeof(scratch.x),
+                       "f32", 3u, d4_shape)) != 0)
+    goto fail;
+  inputs[0] = et_g3c4_view(
+      scratch.x, sizeof(scratch.x), "f32", 3u, d4_shape);
+  inputs[1] = context->pins.views[7];
+  inputs[2] = context->pins.views[6];
+  inputs[3] = et_g3c4_view(&epsilon, sizeof(epsilon), "f32", 0u, NULL);
+  if (et_g3c4_token_dispatch(
+          g3n_runtime, "g3n.layer-norm-forward",
+          "g3n.layer-norm.forward", 3u, d4_shape, inputs, 4u,
+          et_g3c4_view(scratch.n1, sizeof(scratch.n1),
+                       "f32", 3u, d4_shape)) != 0)
+    goto fail;
+
+#define ET_G3C4_P2G2_STEP_LINEAR(weight_index, source, target, row) do { \
+  inputs[0] = et_g3c4_view( \
+      (source), sizeof(source), "f32", 3u, \
+      sizeof(source) == sizeof(scratch.fu) ? d8_shape : d4_shape); \
+  inputs[1] = context->pins.views[(weight_index)]; \
+  output = et_g3c4_view( \
+      (target), sizeof(target), "f32", 3u, \
+      sizeof(target) == sizeof(scratch.fu) ? d8_shape : \
+      (sizeof(target) == sizeof(scratch.z) ? \
+          (const uint64_t[3]){1u, 1u, 256u} : d4_shape)); \
+  if (et_g3c4_token_dispatch( \
+          g3n_runtime, "g3n.linear-forward", \
+          "g3n.linear.forward-no-bias", 4u, (row), \
+          inputs, 2u, output) != 0) \
+    goto fail; \
+} while (0)
+
+#define ET_G3C4_P2G2_STEP_LAYOUT(operation, source, source_rank, source_shape, \
+                                 target, target_rank, target_shape) do { \
+  inputs[0] = et_g3c4_view( \
+      (source), sizeof(source), "f32", (source_rank), (source_shape)); \
+  output = et_g3c4_view( \
+      (target), sizeof(target), "f32", (target_rank), (target_shape)); \
+  if (et_g3c4_token_dispatch( \
+          g3n_runtime, "g3n.head-layout-forward", (operation), \
+          4u, head_layout_row, inputs, 1u, output) != 0) \
+    goto fail; \
+} while (0)
+
+  ET_G3C4_P2G2_STEP_LINEAR(2u, scratch.n1, scratch.qt, linear_d4_d4);
+  ET_G3C4_P2G2_STEP_LINEAR(0u, scratch.n1, scratch.kt, linear_d4_d4);
+  ET_G3C4_P2G2_STEP_LINEAR(3u, scratch.n1, scratch.vt, linear_d4_d4);
+  ET_G3C4_P2G2_STEP_LAYOUT(
+      "g3n.heads.split.forward", scratch.qt, 3u, d4_shape,
+      scratch.qh, 4u, heads_shape);
+  ET_G3C4_P2G2_STEP_LAYOUT(
+      "g3n.heads.split.forward", scratch.kt, 3u, d4_shape,
+      scratch.kh, 4u, heads_shape);
+  ET_G3C4_P2G2_STEP_LAYOUT(
+      "g3n.heads.split.forward", scratch.vt, 3u, d4_shape,
+      scratch.vh, 4u, heads_shape);
+
+  staged_keys = et_g3c4_view(
+      scratch.kh, sizeof(scratch.kh), "f32", 4u, heads_shape);
+  staged_values = et_g3c4_view(
+      scratch.vh, sizeof(scratch.vh), "f32", 4u, heads_shape);
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_transaction_stage_layer_v1(
+              transaction, 0u, &staged_keys, &staged_values, &error),
+          &error) != 0)
+    goto fail;
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_transaction_view_begin_v1(
+              transaction, 0u, &transaction_view, &error), &error) != 0)
+    goto fail;
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_transaction_view_tensors_v1(
+              transaction_view, &cached_keys, &cached_values,
+              &effective_lengths, &key_keep, &error), &error) != 0)
+    goto fail;
+  if (cached_keys == NULL || cached_values == NULL ||
+      effective_lengths == NULL || key_keep == NULL ||
+      effective_lengths->data == NULL || key_keep->data == NULL ||
+      *(const int64_t *)effective_lengths->data < 1 ||
+      *(const int64_t *)effective_lengths->data > 4 ||
+      *(const int64_t *)effective_lengths->data != query_position + 1) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+    goto fail;
+  }
+  for (key = 0u; key < 4u; key++)
+    causal_keep[key] =
+        ((const uint8_t *)key_keep->data)[key] != 0u &&
+        key_positions[key] <= query_position ? 1u : 0u;
+  inputs[0] = et_g3c4_view(
+      scratch.qh, sizeof(scratch.qh), "f32", 4u, heads_shape);
+  inputs[1] = *cached_keys;
+  inputs[2] = *cached_values;
+  inputs[3] = et_g3c4_view(
+      &query_position, sizeof(query_position), "i64", 2u,
+      attention_query_shape);
+  inputs[4] = et_g3c4_view(
+      key_positions, sizeof(key_positions), "i64", 2u,
+      attention_key_shape);
+  inputs[5] = et_g3c4_view(
+      causal_keep, sizeof(causal_keep), "bool", 3u,
+      attention_mask_shape);
+  if (et_g3c4_token_dispatch(
+          et_g3c4_forward_runtime, "g3c4.causal-attention",
+          "g3c4.causal-attention.forward", 6u, attention_row,
+          inputs, 6u,
+          et_g3c4_view(scratch.ah, sizeof(scratch.ah),
+                       "f32", 4u, heads_shape)) != 0)
+    goto fail;
+  if (et_a2_kv_cache_transaction_view_end_v1(
+          &transaction_view, &error) != 0)
+    abort();
+
+  ET_G3C4_P2G2_STEP_LAYOUT(
+      "g3n.heads.merge.forward", scratch.ah, 4u, heads_shape,
+      scratch.at, 3u, d4_shape);
+  ET_G3C4_P2G2_STEP_LINEAR(1u, scratch.at, scratch.ao, linear_d4_d4);
+  inputs[0] = et_g3c4_view(
+      scratch.x, sizeof(scratch.x), "f32", 3u, d4_shape);
+  inputs[1] = et_g3c4_view(
+      scratch.ao, sizeof(scratch.ao), "f32", 3u, d4_shape);
+  if (et_g3c4_token_dispatch(
+          g3n_runtime, "g3n.residual-forward", "g3n.residual.forward",
+          3u, d4_shape, inputs, 2u,
+          et_g3c4_view(scratch.r, sizeof(scratch.r),
+                       "f32", 3u, d4_shape)) != 0)
+    goto fail;
+  inputs[0] = et_g3c4_view(
+      scratch.r, sizeof(scratch.r), "f32", 3u, d4_shape);
+  inputs[1] = context->pins.views[9];
+  inputs[2] = context->pins.views[8];
+  inputs[3] = et_g3c4_view(&epsilon, sizeof(epsilon), "f32", 0u, NULL);
+  if (et_g3c4_token_dispatch(
+          g3n_runtime, "g3n.layer-norm-forward",
+          "g3n.layer-norm.forward", 3u, d4_shape, inputs, 4u,
+          et_g3c4_view(scratch.n2, sizeof(scratch.n2),
+                       "f32", 3u, d4_shape)) != 0)
+    goto fail;
+  ET_G3C4_P2G2_STEP_LINEAR(5u, scratch.n2, scratch.fu, linear_d4_d8);
+  inputs[0] = et_g3c4_view(
+      scratch.fu, sizeof(scratch.fu), "f32", 3u, d8_shape);
+  if (et_g3c4_token_dispatch(
+          n2_runtime, "kernel.activation", "gelu.forward",
+          3u, d8_shape, inputs, 1u,
+          et_g3c4_view(scratch.fg, sizeof(scratch.fg),
+                       "f32", 3u, d8_shape)) != 0)
+    goto fail;
+  ET_G3C4_P2G2_STEP_LINEAR(4u, scratch.fg, scratch.fd, linear_d8_d4);
+  inputs[0] = et_g3c4_view(
+      scratch.r, sizeof(scratch.r), "f32", 3u, d4_shape);
+  inputs[1] = et_g3c4_view(
+      scratch.fd, sizeof(scratch.fd), "f32", 3u, d4_shape);
+  if (et_g3c4_token_dispatch(
+          g3n_runtime, "g3n.residual-forward", "g3n.residual.forward",
+          3u, d4_shape, inputs, 2u,
+          et_g3c4_view(scratch.y, sizeof(scratch.y),
+                       "f32", 3u, d4_shape)) != 0)
+    goto fail;
+  inputs[0] = et_g3c4_view(
+      scratch.y, sizeof(scratch.y), "f32", 3u, d4_shape);
+  inputs[1] = context->pins.views[12];
+  inputs[2] = context->pins.views[11];
+  inputs[3] = et_g3c4_view(&epsilon, sizeof(epsilon), "f32", 0u, NULL);
+  if (et_g3c4_token_dispatch(
+          g3n_runtime, "g3n.layer-norm-forward",
+          "g3n.layer-norm.forward", 3u, d4_shape, inputs, 4u,
+          et_g3c4_view(scratch.nf, sizeof(scratch.nf),
+                       "f32", 3u, d4_shape)) != 0)
+    goto fail;
+  ET_G3C4_P2G2_STEP_LINEAR(10u, scratch.nf, scratch.z, linear_d4_v256);
+
+#undef ET_G3C4_P2G2_STEP_LAYOUT
+#undef ET_G3C4_P2G2_STEP_LINEAR
+
+  if (et_g3c4_capture_f32(
+          et_g3c4_model_pins_check_internal(&context->pins, &f32_error),
+          &f32_error) != 0)
+    goto fail;
+  if (!et_g3c4_prefill_binding_matches_pins(context)) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_STALE_BINDING);
+    goto fail;
+  }
+  memcpy(bits, scratch.z, sizeof(bits));
+  if (!et_g3c4_p2g2_logits_all_finite(bits)) {
+    (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_INVARIANT);
+    goto fail;
+  }
+  if (et_g3c4_capture_f32(
+          et_f32_tensor_copy_bits_from_v1(
+              logits->tensor, bits, 256u, &f32_error),
+          &f32_error) != 0)
+    goto fail;
+  et_kernel_runtime_destroy(n2_runtime);
+  n2_runtime = NULL;
+  et_kernel_runtime_destroy(g3n_runtime);
+  g3n_runtime = NULL;
+  if (et_g3c4_capture_kernel(
+          et_a2_kv_cache_transaction_commit_v1(&transaction, &error),
+          &error) != 0)
+    goto fail;
+  logits->transport.magic = ET_G3C4_LOGITS_MAGIC;
+  logits->transport.kind = ET_G3C4_LOGITS_KIND;
+  logits->transport.state = ET_G3C4_CONTEXT_LIVE;
+  logits->parent_ctx = NULL;
+  et_g3c4_enroll_logits(logits);
+  return logits;
+
+fail:
+  first = et_g3c4_error_snapshot_internal();
+  if (transaction_view != NULL &&
+      et_a2_kv_cache_transaction_view_end_v1(
+          &transaction_view, &error) != 0)
+    abort();
+  if (transaction != NULL &&
+      et_a2_kv_cache_transaction_abort_v1(&transaction, &error) != 0)
+    abort();
+  if (input_borrow != NULL &&
+      et_i64_tensor_borrow_end_v1(&input_borrow, &i64_error) != 0)
+    abort();
+  if (n2_runtime != NULL) et_kernel_runtime_destroy(n2_runtime);
+  if (g3n_runtime != NULL) et_kernel_runtime_destroy(g3n_runtime);
+  et_g3c4_p2g2_logits_cleanup_unpublished(logits);
+  et_g3c4_error_restore_internal(first);
+  return NULL;
+}
+
+int64_t et_g3c4_private_p2g2_logits_word_v1(
+    void *logits_candidate, int64_t index) {
+  et_g3c4_logits_internal *logits;
+  et_f32_tensor_error error;
+  uint32_t words[256];
+  et_g3c4_error_reset_internal();
+  logits = et_g3c4_admit_logits(logits_candidate, 0);
+  if (logits == NULL) return -1;
+  if (logits->transport.state != ET_G3C4_CONTEXT_LIVE ||
+      logits->parent_ctx != NULL || logits->tensor == NULL) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+    return -1;
+  }
+  if (index < 0 || index >= 256) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_SELECTOR);
+    return -1;
+  }
+  if (et_g3c4_capture_f32(
+          et_f32_tensor_copy_bits_to_v1(
+              logits->tensor, words, 256u, &error),
+          &error) != 0)
+    return -1;
+  return (int64_t)words[(size_t)index];
+}
+
+int64_t et_g3c4_private_p2g2_generator_cache_length_v1(
+    void *context_candidate) {
+  et_g3c4_context_internal *context;
+  int64_t committed_length = 0;
+  et_g3c4_error_reset_internal();
+  context = et_g3c4_admit_idle_call(context_candidate);
+  if (context == NULL) return -1;
+  if (et_g3c4_p2g2_read_committed_cache_length(
+          context, &committed_length) != 0)
+    return -1;
+  return committed_length;
+}
+#endif
 #endif
