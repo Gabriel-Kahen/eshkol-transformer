@@ -59,7 +59,7 @@ e3_reject_unresolved_private "$2" "$3" "$4"
 
     def test_exact_declared_retention_supplement_only(self) -> None:
         runtime = ["eshkol_builtin_arena_used", "fputc"]
-        for kind in ("retention", "retention-overflow"):
+        for kind in ("retention", "fault", "retention-overflow"):
             self.check_policy(kind, runtime + [OBSERVER],
                               runtime + [OBSERVER], True)
             self.check_policy(kind, runtime + [OBSERVER], runtime, False)
@@ -72,7 +72,7 @@ e3_reject_unresolved_private "$2" "$3" "$4"
         for forbidden in ("et_e3_private_acquire_v1",
                           "et_d2_private_cursor_v1",
                           "et_m3_private_graph_capture_v1"):
-            for kind in ("retention", "retention-overflow"):
+            for kind in ("retention", "fault", "retention-overflow"):
                 self.check_policy(kind, [OBSERVER, forbidden],
                                   [OBSERVER, forbidden], False)
 
