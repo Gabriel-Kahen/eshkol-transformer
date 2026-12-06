@@ -13,7 +13,81 @@ ENGINE = ".github/workflows/full-coverage.yml"
 
 class TopologyTests(unittest.TestCase):
     def test_current_complete_graph(self):
-        self.assertEqual(check(ROOT), 25)
+        self.assertEqual(check(ROOT), 26)
+
+    def test_g3g_manual_public_inventory_and_failure_propagation(self):
+        engine = (ROOT / ENGINE).read_text()
+        make = (ROOT / "Makefile").read_text()
+        ci_script = (ROOT / "scripts/test-g3g-manual-ci.sh").read_text()
+        public_script = (ROOT / "scripts/test-g3g-manual-public.sh").read_text()
+        entry = ("          - suite: g3g-manual-public\n"
+                 "            test_target: test-ci-g3g-manual-after-build\n"
+                 "            timeout: 120\n")
+        command = "/usr/bin/bash scripts/test-g3g-manual-ci.sh --host"
+        mutations = [
+            (ENGINE, engine, entry, ""),
+            (ENGINE, engine, entry, entry + entry),
+            (ENGINE, engine, entry, entry.replace("timeout: 120", "timeout: 3")),
+            (ENGINE, engine, entry, entry + "            if: false\n"),
+            ("Makefile", make, command, ":"),
+            ("Makefile", make, command, command + " || true"),
+            ("Makefile", make, command, "/usr/bin/bash scripts/test-g3g-manual-ci.sh"),
+            ("tests/ci/evidence.py", (ROOT / "tests/ci/evidence.py").read_text(),
+             '    "g3g-manual-public",\n', ""),
+            ("scripts/test-g3g-manual-ci.sh", ci_script, "verify_toolchain", ":"),
+            ("scripts/test-g3g-manual-ci.sh", ci_script,
+             "G3-G manual CI --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
+             "G3-G manual host override allowed"),
+            ("scripts/test-g3g-manual-ci.sh", ci_script,
+             "${RUNNER_TEMP:-${TMPDIR:-/tmp}}", "/tmp"),
+            ("scripts/test-g3g-manual-ci.sh", ci_script,
+             'mktemp -d "${workspace_root}/.deps/eshkol-g3g-manual-ci-cache.XXXXXX"',
+             'mktemp -d "/tmp/eshkol-g3g-manual-ci-cache.XXXXXX"'),
+            ("scripts/test-g3g-manual-ci.sh", ci_script,
+             'G3G_MANUAL_AOT_CACHE_DIR="${host_cache_dir}"',
+             'G3G_MANUAL_AOT_CACHE_DIR="/tmp/cache"'),
+            ("scripts/test-g3g-manual-ci.sh", ci_script,
+             "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
+             "ignored-warning"),
+            ("scripts/test-g3g-manual-ci.sh", ci_script,
+             "G3G-MANUAL-PUBLIC-PASS",
+             "G3G-MANUAL-PUBLIC-SKIPPED"),
+            ("scripts/test-g3g-manual-public.sh", public_script,
+             'XDG_CACHE_HOME="${g3g_cache_dir}"',
+             'XDG_CACHE_HOME="${g3g_evidence}/cache"'),
+            ("scripts/test-g3g-manual-public.sh", public_script,
+             "ESHKOL_ARENA_POISON=1",
+             "ESHKOL_ARENA_POISON=0"),
+            ("scripts/test-g3g-manual-public.sh", public_script,
+             "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
+             "ignored-warning"),
+        ]
+        for path, text, before, after in mutations:
+            with self.subTest(path=path, mutation=before):
+                self.assertIn(before, text)
+                with self.assertRaises((AssertionError, KeyError)):
+                    check(ROOT, {path: text.replace(before, after)})
+
+        failed = "test-g3g-manual-ci.sh"
+        for target in ("test-after-build", "test-acceptance-predecessors-after-build",
+                       "test-ci-g3g-manual-after-build"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "Makefile").write_text(make)
+                (root / "scripts").mkdir()
+                for name in set(re.findall(r"scripts/([a-zA-Z0-9_.-]+\.sh)", make)):
+                    (root / "scripts" / name).write_text(
+                        "#!/usr/bin/bash\necho " + name + " \"$*\" >> called\n" +
+                        ("exit 73\n" if name == failed else "exit 0\n"))
+                result = subprocess.run(["make", target], cwd=root, capture_output=True,
+                                        text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Error 73", result.stderr)
+                calls = (root / "called").read_text().splitlines()
+                self.assertEqual(calls[-1], f"{failed} --host")
+                self.assertEqual(
+                    sum(1 for line in calls if line.startswith(failed)), 1
+                )
 
     def test_g3g_p2g2_public_inventory_and_failure_propagation(self):
         engine = (ROOT / ENGINE).read_text()

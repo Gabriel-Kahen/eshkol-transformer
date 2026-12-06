@@ -2,14 +2,39 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 verify_toolchain
-for command in ar cmp env nm python3 timeout; do require_command "${command}"; done
+for command in ar awk cmp env grep mktemp nm python3 readlink timeout; do
+  require_command "${command}"
+done
 [[ $# -ge 1 && $# -le 2 ]] || die "usage: $0 EVIDENCE_DIR [BUILT_ARTIFACT]"
 g3g_evidence="$1"
-g3g_artifact="${2:-${g3g_evidence}/installed}"
-mkdir -p "${g3g_evidence}"
-if [[ $# == 1 ]]; then
-  /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-manual.sh" "${g3g_artifact}"
+g3g_supplied_artifact="${2:-}"
+g3g_cache_parent="${G3G_MANUAL_AOT_CACHE_DIR:-${PROJECT_ROOT}/.deps}"
+mkdir -p -- "${g3g_cache_parent}"
+g3g_cache_parent="$(readlink -f -- "${g3g_cache_parent}")"
+g3g_cache_dir="$(mktemp -d "${g3g_cache_parent}/eshkol-g3g-manual-public-cache.XXXXXX")"
+g3g_cache_dir="$(readlink -f -- "${g3g_cache_dir}")"
+trap 'rm -rf -- "${g3g_cache_dir}"' EXIT
+mkdir -p -- "${g3g_cache_dir}/tmp"
+mkdir -p -- "${g3g_evidence}"
+g3g_evidence="$(cd -- "${g3g_evidence}" && pwd)"
+if [[ -n "${g3g_supplied_artifact}" ]]; then
+  g3g_supplied_artifact="$(readlink -f -- "${g3g_supplied_artifact}")"
 fi
+cd "${PROJECT_ROOT}"
+g3g_artifact="${g3g_supplied_artifact:-${g3g_evidence}/installed}"
+g3g_built_fresh=0
+if [[ -z "${g3g_supplied_artifact}" ]]; then
+  g3g_built_fresh=1
+  if ! env -u ESHKOL_AOT_MODULE_CACHE_DIR \
+      TMPDIR="${g3g_cache_dir}/tmp" \
+      /usr/bin/bash "${PROJECT_ROOT}/scripts/build-g3g-manual.sh" "${g3g_artifact}" \
+      >"${g3g_evidence}/build.stdout" \
+      2>"${g3g_evidence}/build.stderr"; then
+    cat "${g3g_evidence}/build.stderr" >&2
+    exit 1
+  fi
+fi
+g3g_artifact="$(cd -- "${g3g_artifact}" && pwd)"
 python3 "${PROJECT_ROOT}/scripts/check-g3g-manual-package.py" >"${g3g_evidence}/static.stdout"
 if git -C "${PROJECT_ROOT}" ls-files --error-unmatch \
     tests/q0/test_python_isolation.py >/dev/null 2>&1; then
@@ -88,8 +113,9 @@ g3g_compile() {
     -u DEPENDENCIES_OUTPUT -u SUNPRO_DEPENDENCIES -u GCC_EXEC_PREFIX \
     -u COMPILER_PATH -u LIBRARY_PATH -u CLANG_CONFIG_FILE \
     -u CCC_OVERRIDE_OPTIONS -u CCC_CC -u CCC_CXX \
-    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR ESHKOL_JIT_CACHE=0 \
-    XDG_CACHE_HOME="${g3g_evidence}/cache" \
+    -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR -u ESHKOL_AOT_MODULE_CACHE_DIR \
+    ESHKOL_JIT_CACHE=0 \
+    XDG_CACHE_HOME="${g3g_cache_dir}" \
     ESHKOL_LIB_DIR="${g3g_artifact}/facades" \
     ESHKOL_CXX_COMPILER="${g3g_cxx}" \
     timeout --foreground --signal=TERM --kill-after=5s 900s \
@@ -131,6 +157,20 @@ for g3g_mode in normal repeat; do
   grep -Fx 'G3G-MANUAL-PUBLIC-PASS' "${g3g_evidence}/${g3g_mode}.stdout" >/dev/null
 done
 cmp "${g3g_evidence}/normal.stdout" "${g3g_evidence}/repeat.stdout"
+g3g_compile_logs=(
+  compile_api.compile-only.stderr
+  public_runtime.compile-only.stderr
+  public.compile.stderr
+)
+if [[ "${g3g_built_fresh}" == 1 ]]; then
+  g3g_compile_logs=(build.stderr "${g3g_compile_logs[@]}")
+fi
+for g3g_compile_log in "${g3g_compile_logs[@]}"; do
+  if grep -Fq 'Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root' \
+      "${g3g_evidence}/${g3g_compile_log}"; then
+    die "G3-G manual compile log silently disabled AOT module cache: ${g3g_compile_log}"
+  fi
+done
 if git -C "${PROJECT_ROOT}" rev-parse --is-inside-work-tree \
     >/dev/null 2>&1; then
   git -C "${PROJECT_ROOT}" diff --check

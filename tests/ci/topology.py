@@ -24,6 +24,7 @@ SUITES = [
     ("data4-corpus", "test-ci-data4-after-build", 75),
     ("tr3-public-installed", "test-ci-tr3-public-after-build", 120),
     ("g3g-p2g2-public", "test-ci-g3g-p2g2-after-build", 90),
+    ("g3g-manual-public", "test-ci-g3g-manual-after-build", 120),
 ] + [(f"c2-{g}", f"test-ci-c2-{g}-after-build", 240) for g in GROUPS]
 FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test.sh", "check_a0_api_contract.sh", "test-k1.sh", "test-a2.sh",
@@ -32,7 +33,7 @@ FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test-k2.sh", "test-n2.sh", "test-n3k.sh", "test-g3s.sh", "test-o2.sh", "test-tr3-o.sh",
     "test-x1.sh",
     "test-p1.sh", "test-d1.sh", "test-d2.sh", "test-e3-d2.sh", "test-c1.sh", "test-c2.sh",
-    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host",
+    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host", "test-g3g-manual-ci.sh --host",
 )]
 CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
 
@@ -429,6 +430,35 @@ def check(root, overrides=None):
         "tests/g3g_p2g2/check_public_closure.py",
     ):
         assert required in cli3_p2g2, required
+    assert targets["test-ci-g3g-manual-after-build"] == [
+        "/usr/bin/bash scripts/test-g3g-manual-ci.sh --host"]
+    assert targets["test-g3g-manual-public"] == [
+        "/usr/bin/bash scripts/test-g3g-manual-ci.sh --host"]
+    g3g_manual_ci = read("scripts/test-g3g-manual-ci.sh")
+    for required in (
+        "set -euo pipefail",
+        "verify_toolchain",
+        "G3-G manual CI --host mode refuses ESHKOL_ALLOW_UNSUPPORTED_HOST",
+        "${RUNNER_TEMP:-${TMPDIR:-/tmp}}",
+        'mktemp -d "${workspace_root}/.deps/eshkol-g3g-manual-ci-cache.XXXXXX"',
+        'TMPDIR="${host_cache_dir}/tmp"',
+        'XDG_CACHE_HOME="${host_cache_dir}"',
+        'G3G_MANUAL_AOT_CACHE_DIR="${host_cache_dir}"',
+        'rm -rf -- "${host_cache_dir}"',
+        "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
+        "scripts/test-g3g-manual-public.sh",
+        "G3G-MANUAL-PUBLIC-PASS",
+    ):
+        assert required in g3g_manual_ci, required
+    g3g_manual_public = read("scripts/test-g3g-manual-public.sh")
+    for required in (
+        'XDG_CACHE_HOME="${g3g_cache_dir}"',
+        "-u ESHKOL_AOT_MODULE_CACHE_DIR",
+        "ESHKOL_ARENA_POISON=1",
+        "tests/g3g_manual/check_public_closure.py",
+        "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
+    ):
+        assert required in g3g_manual_public, required
     tr3_public = read("scripts/test-tr3-public-installed-linked.sh")
     for required in (
         "set -euo pipefail",
