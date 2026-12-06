@@ -66,6 +66,9 @@ jobs:
           - suite: g3g-p2g2-public
             test_target: test-ci-g3g-p2g2-after-build
             timeout: 90
+          - suite: g3g-manual-public
+            test_target: test-ci-g3g-manual-after-build
+            timeout: 120
           - suite: c2-format
             test_target: test-ci-c2-format-after-build
             timeout: 240
