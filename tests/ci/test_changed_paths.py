@@ -244,6 +244,63 @@ class ChangedPathSelectorTests(unittest.TestCase):
         self.assertTrue(ci_changed_paths.requires_full_suite(
             base, mixed, repository=self.repository))
 
+    def test_wave4_foundations_code_headers_tests_and_gates_require_full_suite(self) -> None:
+        self._git("config", "gc.auto", "0")
+        paths = (
+            "native/mp4_mixed_precision_provider.c",
+            "native/ac4_checkpointing.c",
+            "native/pa4_wider_attention_provider.c",
+            "native/amd4_hip_observability.c",
+            "native/mod5_primitives_provider.c",
+            "native/a2_attention_provider.c",
+            "include/eshkol_transformer/mp4_mixed_precision_abi.h",
+            "include/eshkol_transformer/mp4_loss_scaler_record.h",
+            "include/eshkol_transformer/ac4_checkpointing_abi.h",
+            "include/eshkol_transformer/pa4_attention_candidate.h",
+            "include/eshkol_transformer/pa4_wider_attention_abi.h",
+            "include/eshkol_transformer/amd4_hip_abi.h",
+            "include/eshkol_transformer/mod5_primitives_abi.h",
+            "tests/mp4/test_mp4_provider.c",
+            "tests/mp4/test_mp4_mod5_o2.c",
+            "tests/ac4/test_ac4_checkpointing.c",
+            "tests/ac4/test_ac4_o2_replay.c",
+            "tests/pa4/test_candidate_parity.c",
+            "tests/pa4_wider/test_pa4_wider_provider.c",
+            "tests/amd4/test_amd4_observability.c",
+            "tests/amd4/test_amd4_loader.c",
+            "scripts/test-wave4-foundations-ci.sh",
+            "scripts/test-mp4.sh",
+            "scripts/test-mp4-mod5.sh",
+            "scripts/test-mp4-mod5-o2.sh",
+            "scripts/test-ac4.sh",
+            "scripts/test-ac4-o2-replay.sh",
+            "scripts/test-pa4.sh",
+            "scripts/test-pa4-wider.sh",
+            "scripts/test-pa4-wider-joint.sh",
+            "scripts/test-pa4-wider-m3t.sh",
+            "scripts/test-amd4.sh",
+        )
+        env = dict(CI_REF="refs/heads/main", CI_PUSH_FORCED="false",
+                   CI_PUSH_CREATED="false", CI_PUSH_DELETED="false")
+        base = self._git("rev-parse", "HEAD")
+        for path in paths:
+            with self.subTest(path=path):
+                self._write(path, "changed\n")
+                head = self._commit(path)
+                self.assertTrue(ci_changed_paths.requires_full_suite(
+                    base, head, repository=self.repository))
+                self.assertTrue(ci_changed_paths.push_requires_full_suite(
+                    base, head, env, repository=self.repository))
+                base = head
+        self._write("docs/wave4_notes.md", "prose update\n")
+        docs = self._commit("Wave 4 prose")
+        self.assertFalse(ci_changed_paths.requires_full_suite(
+            base, docs, repository=self.repository))
+        self._write("tests/mp4/test_mp4_provider.c", "test update\n")
+        mixed = self._commit("Wave 4 mixed prose and test")
+        self.assertTrue(ci_changed_paths.requires_full_suite(
+            base, mixed, repository=self.repository))
+
     def test_mixed_prose_and_code_requires_full_suite(self) -> None:
         self._write("docs/guide.md", "updated\n")
         self._write("src/program.esk", "updated\n")

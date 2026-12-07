@@ -69,6 +69,9 @@ jobs:
           - suite: g3g-manual-public
             test_target: test-ci-g3g-manual-after-build
             timeout: 120
+          - suite: wave4-foundations
+            test_target: test-ci-wave4-after-build
+            timeout: 75
           - suite: c2-format
             test_target: test-ci-c2-format-after-build
             timeout: 240
@@ -115,8 +118,14 @@ jobs:
       M3_ASAN_DETECT_LEAKS: '1'
       G3N_ASAN_DETECT_LEAKS: '1'
       G3C4_ASAN_DETECT_LEAKS: '1'
+      MP4_ASAN_DETECT_LEAKS: '1'
+      AC4_ASAN_DETECT_LEAKS: '1'
+      AMD4_ASAN_DETECT_LEAKS: '1'
+      AMD4_TEST_LOADER_FIXTURES: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: ${{ matrix.suite == 'wave4-foundations' && '0' || '1' }}
 
       - name: Install host dependencies
         shell: /usr/bin/bash -euo pipefail {0}
