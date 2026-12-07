@@ -26,6 +26,7 @@ SUITES = [
     ("g3g-p2g2-public", "test-ci-g3g-p2g2-after-build", 90),
     ("g3g-manual-public", "test-ci-g3g-manual-after-build", 120),
     ("wave4-foundations", "test-ci-wave4-after-build", 75),
+    ("wave5-native", "test-ci-wave5-after-build", 75),
 ] + [(f"c2-{g}", f"test-ci-c2-{g}-after-build", 240) for g in GROUPS]
 FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test.sh", "check_a0_api_contract.sh", "test-k1.sh", "test-a2.sh",
@@ -34,7 +35,7 @@ FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test-k2.sh", "test-n2.sh", "test-n3k.sh", "test-g3s.sh", "test-o2.sh", "test-tr3-o.sh",
     "test-x1.sh",
     "test-p1.sh", "test-d1.sh", "test-d2.sh", "test-e3-d2.sh", "test-c1.sh", "test-c2.sh",
-    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host", "test-g3g-manual-ci.sh --host", "test-wave4-foundations-ci.sh",
+    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host", "test-g3g-manual-ci.sh --host", "test-wave4-foundations-ci.sh", "test-wave5-native-ci.sh",
 )]
 CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
 
@@ -206,7 +207,9 @@ def check(root, overrides=None):
            "G3S_ASAN_DETECT_LEAKS", "M3T_ASAN_DETECT_LEAKS", "M3_ASAN_DETECT_LEAKS",
            "G3N_ASAN_DETECT_LEAKS", "G3C4_ASAN_DETECT_LEAKS",
            "MP4_ASAN_DETECT_LEAKS", "AC4_ASAN_DETECT_LEAKS",
-           "AMD4_ASAN_DETECT_LEAKS", "AMD4_TEST_LOADER_FIXTURES")}
+           "AMD4_ASAN_DETECT_LEAKS", "AMD4_TEST_LOADER_FIXTURES",
+           "MOD5_ASAN_DETECT_LEAKS", "DIST5_ASAN_DETECT_LEAKS",
+           "EVAL5_ASAN_DETECT_LEAKS")}
     }.items():
         assert field(suite, 6, name) == value
     assert (
@@ -500,6 +503,45 @@ def check(root, overrides=None):
         "WAVE4-FOUNDATIONS-CI-PASS: gates=%d",
     ):
         assert required in wave4_ci, required
+    assert targets["test-ci-wave5-after-build"] == [
+        "/usr/bin/bash scripts/test-wave5-native-ci.sh"]
+    assert targets["test-wave5-native"] == [
+        "/usr/bin/bash scripts/test-wave5-native-ci.sh"]
+    assert re.search(r"^test-wave5-native:\s*$", make, re.M)
+    wave5_individual_targets = (
+        ("test-mod5", "scripts/test-mod5.sh"),
+        ("test-mod5-o2-continuation", "scripts/test-mod5-o2-continuation.sh"),
+        ("test-mod5-width16-storage-copy", "scripts/test-mod5-width16-storage-copy.sh"),
+        ("test-dist5", "scripts/test-dist5.sh"),
+        ("test-dist5-mod5", "scripts/test-dist5-mod5.sh"),
+        ("test-dist5-weighted-sgd", "scripts/test-dist5-weighted-sgd.sh"),
+        ("test-eval5", "scripts/test-eval5.sh"),
+        ("test-eval5-g3c4-live-mc", "scripts/test-eval5-g3c4-live-mc.sh"),
+        ("test-io5-quant", "scripts/test-io5-quant.sh"),
+        ("test-beam-cd-composition", "scripts/test-beam-cd-composition.sh"),
+        ("test-constrained-beam", "scripts/test-constrained-beam.sh"),
+        ("test-beam-cd-live-cpu", "scripts/test-beam-cd-live-cpu.sh"),
+        ("test-spec-paged-witness", "scripts/test-spec-paged-witness.sh"),
+        ("test-spec-paged-round", "scripts/test-spec-paged-round.sh"),
+        ("test-spec-live-model", "scripts/test-spec-live-model.sh"),
+        ("test-paged-kv-model-attention", "scripts/test-paged-kv-model-attention.sh"),
+        ("test-paged-kv-mod5-gqa", "scripts/test-paged-kv-mod5-gqa.sh"),
+    )
+    for target_name, script_path in wave5_individual_targets:
+        assert targets[target_name] == [f"/usr/bin/bash {script_path}"], target_name
+    wave5_ci = read("scripts/test-wave5-native-ci.sh")
+    assert "|| true" not in wave5_ci
+    for required in (
+        "set -euo pipefail",
+        "CC=clang-21",
+        "CXX=clang++-21",
+        'MOD5_ASAN_DETECT_LEAKS="${MOD5_ASAN_DETECT_LEAKS:-1}"',
+        'DIST5_ASAN_DETECT_LEAKS="${DIST5_ASAN_DETECT_LEAKS:-1}"',
+        'EVAL5_ASAN_DETECT_LEAKS="${EVAL5_ASAN_DETECT_LEAKS:-1}"',
+        *(script_path for _, script_path in wave5_individual_targets),
+        "WAVE5-NATIVE-CI-PASS: gates=%d",
+    ):
+        assert required in wave5_ci, required
     tr3_public = read("scripts/test-tr3-public-installed-linked.sh")
     for required in (
         "set -euo pipefail",
