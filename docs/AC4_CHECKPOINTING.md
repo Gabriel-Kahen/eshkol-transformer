@@ -170,6 +170,14 @@ bash scripts/test-ac4-o2-replay.sh
 Normal, repeat, and native ASan/UBSan/LSan runs match the full binary trace.
 The witness covers this CPU F32 fixture and in-process optimizer trajectory.
 
+For the composed AC4 gradient-replay + MP4 F16/BF16 dynamic loss scaling + O2
+linear-schedule AdamW witness (including pre- and post-enrollment activation-cap
+rejection, calibrated finite-gradient narrow overflow backoff/retry, corrupt
+44-byte scaler-record rejection, and bit-exact fresh-process continuation on the
+same three-layer GQA fixture with 11,712 vs 5,056 workspace bytes and 8 replay
+forwards per call), see `docs/MP4_MIXED_PRECISION.md` and run
+`bash scripts/test-ac4-mp4-o2.sh`.
+
 ## Measured results
 
 The composed AC4/MOD5-B benchmark used Ubuntu 22.04.5 LTS and Clang 21.1.8 in

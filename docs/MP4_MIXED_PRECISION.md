@@ -251,3 +251,68 @@ scaled peaks at rejection were 70,400 for F16 and approximately
 `3.3995008e38` for BF16. The model computation, master weights and optimizer
 state use CPU F32. This witness covers gradient storage and scaler behavior
 during an in-process optimizer trajectory.
+
+## AC4 gradient-replay, MP4 loss-scaling, and O2 AdamW fresh-process witness
+
+The opt-in native witness `tests/mp4/test_ac4_mp4_o2.c` composes the admitted
+three-layer CPU-F32 MOD5 GQA model through AC4 (`(N,T,Hq,Hkv,Dh) = (2,3,4,2,2)`,
+27 distinct native F32 parameter tensors totaling 1,200 weights, `dropout = 0.2`,
+fixed seed `0x570efdb000311fb0`), MP4 F16 and BF16 K1 gradient narrowing/unscaling
+(decomposing each tensor over accepted K1 1D shapes `[256]`, `[64]`, `[16]`,
+`[8]`, `[1]`), dynamic loss scaling with the 44-byte checksummed v1 scaler
+record, and O2 AdamW with a linear learning-rate schedule (`warmup_updates = 3`,
+`total_updates = 6`, `minimum_ratio = 0.25`, giving strictly distinct schedule
+factors `1/3`, `2/3`, `1.0`, `0.75`, `0.50`, and post-step `0.25`).
+
+Across every accepted update and rejected attempt, the witness runs AC4
+`ET_AC4_POLICY_NONE` alongside ABI 1.1 `ET_AC4_POLICY_EVERY_K_REPLAY_GRADIENTS`
+(`checkpoint_every = 2`) and asserts bit-for-bit equality on predictions, loss,
+input and parameter gradients, scaled/narrow/unscaled gradients, encoded 44-byte
+scaler records, all 27 updated weights, and all 54 nonzero finite AdamW moments.
+On the three-layer GQA fixture, gradient replay reduces total AC4 workspace from
+11,712 bytes to 5,056 bytes (56.83% saved; activation peak 6,912 to 3,456 bytes
+and gradient staging 4,800 to 1,600 bytes) with 8 replay forwards per call versus
+0 for retained activations.
+
+Link-time `--wrap` counters on `et_mp4_loss_scaler_update`,
+`et_f32_gradient_plan_prepare_v1`, and `et_o2_optimizer_step_v1` verify active
+interception on accepted updates and exact zero counts on rejected paths:
+
+- **AC4 activation-cap rejection**: tested both before O2 enrollment (confirming
+  `optimizer == NULL` and unchanged O2 live counts) and after enrollment with
+  live nonzero moments; setting `activation_limit_bytes` one byte below the plan
+  returns `ET_AC4_ACTIVATION_LIMIT` with untouched sentinel buffers, zero MP4/O2
+  wrapped calls, and byte-identical weights, moments, schedule, and scaler state,
+  followed by exact retry upon restoring the cap.
+- **Calibrated finite-gradient overflow rejection**: target offsets are calibrated
+  against the live three-layer AC4 gradient maximum so all 1,200 raw gradients
+  and all 1,200 scaled F32 values remain finite while the scaled peak exceeds the
+  narrow limit (`70,400` and `70,400.0078` for F16 `> 65,504`; `3.3995008e+38`
+  for BF16 `> 0x1.ffp127f`). MP4 rejects the cast, backs off scale by half,
+  triggers zero O2 plan/step calls, preserves all 27 weights, 54 moments, options,
+  schedule factor, and completed-update counter byte for byte, and succeeds on
+  same-target retry with bit-identical raw gradients and loss.
+- **Fresh-process continuation (`producer` -> `corrupt-scaler-reject` ->
+  `receiver` vs `uninterrupted`)**: `producer` runs accepted updates 1..2 (with
+  calibrated overflow #1 and retry) and saves the 44-byte `scaler_record_v1.bin`
+  with pending `clean_steps = 1` toward growth (`growth_interval = 2`) alongside
+  a CRC-32 checksummed snapshot of the 27 weights, 54 moments, O2 linear-schedule
+  state, and step metadata. `corrupt-scaler-reject` verifies five single-byte
+  flips in the saved 44-byte scaler record and a snapshot CRC flip are rejected
+  with zero mutation of pre-populated live scaler/weights/moments/O2 state.
+  `receiver` reloads the valid artifacts in a brand-new OS process and runs
+  three post-resume accepted updates (pending scale growth, calibrated overflow
+  #2 backoff + same-target retry, and final regrowth; five accepted updates total
+  because `growth_interval = 2` requires two clean post-backoff updates for
+  regrowth). The post-split binary traces from `uninterrupted` and `receiver`
+  match byte for byte across normal, repeat, and ASan/UBSan/LSan builds.
+
+```bash
+bash scripts/test-ac4-mp4-o2.sh
+```
+
+Model compute, master weights, and optimizer moments remain CPU binary32. This
+witness uses a standalone checksummed test snapshot alongside the accepted
+44-byte MP4 v1 scaler record; TR3/C2 production checkpoint schema integration,
+mixed compute, GPU execution, distributed synchronization, and Eshkol AOT wiring
+remain open.
