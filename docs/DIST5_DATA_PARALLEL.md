@@ -205,3 +205,48 @@ range regressions preserve `FLT_MAX` under unequal counts and
 allreduce rejects the private dtype. The standalone
 collective and equal-rank MOD5 gates remain available. Hosted validation and
 TR3 integration for the ABI 1.1 step are pending.
+
+### Weighted data-parallel MOD5 GQA + O2 AdamW witness
+
+`CC=clang-21 bash scripts/test-dist5-weighted-o2.sh` builds and runs
+`tests/dist5/test_dist5_weighted_o2.c` against the native MOD5 GQA provider
+(`9` F32 parameter tensors), DIST5 ABI 1.1 Unix-socket collectives, native F32
+gradient plan, and O2 AdamW optimizer (`ET_O2_SCHEDULE_LINEAR`, warmup `4`,
+total `6`, minimum ratio `0.25`) in both optimized (`-O2 -ffp-contract=off
+-fno-lto`) and ASan+UBSan+LSan (`detect_leaks=1:abort_on_error=1:halt_on_error=1`)
+builds with `--wrap` interposition on `et_f32_gradient_plan_prepare_v1`,
+`et_f32_gradient_plan_commit_v1`, and `et_o2_optimizer_step_v1`.
+
+- **Multi-rank schedule and parity**: `W = 3` forked worker ranks run `4`
+  accepted AdamW updates with unequal per-rank effective token counts
+  `(2, 5, 1)` (total `8`), `(3, 0, 4)` (total `7`, exercising the ABI 1.1
+  zero-effective-token / `NULL`-input contract on rank 1), `(1, 2, 3)` (total
+  `6`), and `(4, 1, 2)` (total `7`), under non-default caller rounding modes
+  (`FE_UPWARD` on rank 1, `FE_DOWNWARD` on rank 2). Each rank's reduced
+  objective/gradients, all `9` parameter tensors, all `18` finite nonzero AdamW
+  moments, per-parameter options, O2 linear schedule factor (`0.25 -> 0.50 ->
+  0.75 -> 1.00 -> 0.625`), and completed-update counter match bit-for-bit across
+  all `3` ranks and against an independent single-process binary64-numerator
+  reference oracle. Step-0 central finite differences confirm gradient accuracy,
+  and both per-step masked loss and full combined-batch loss decrease strictly
+  on every update.
+- **Pre-enrollment collective failure atomicity**: Before update 3, the witness
+  injects four recoverable collective failures on the live communicator:
+  nonfinite local gradients (`NaN`/`Inf` on rank 1 -> `ET_DIST5_ERR_NONFINITE`),
+  zero total effective tokens (`(0, 0, 0)` -> `ET_DIST5_ERR_INVALID_ARG`),
+  negative local effective count (`-1` on rank 2 -> `ET_DIST5_ERR_INVALID_ARG`),
+  and zero parameter count (`0` on rank 2 -> `ET_DIST5_ERR_INVALID_ARG`). Every
+  rejection aborts cleanly on all `3` ranks with `--wrap` counters proving `0`
+  O2 gradient-plan prepares, `0` commits, and `0` optimizer steps, while
+  preserving all `9` weights, all `18` moments, options, schedule factor, and
+  completed-update counter (`2`) byte-for-byte. Immediately retrying valid
+  update 3 and running update 4 on the same live ranks matches the uninterrupted
+  oracle bit-for-bit.
+- **Repeat and sanitizer parity**: The runner verifies empty stderr and
+  byte-identical stdout traces across normal, repeat, and ASan+UBSan+LSan runs
+  before emitting `DIST5-WEIGHTED-O2-PASS`.
+- **Remaining open items**: This witness exercises the native C composition on
+  single-host `AF_UNIX` sockets using `et_dist5_weighted_sgd_f32` with a shadow
+  parameter buffer for the ABI 1.1 weighted gradient reduction; dedicated
+  AOT/TR3 integration, checkpointed distributed resume, and cross-host or
+  device-buffer transports remain outside the current ABI 1.1 scope.
