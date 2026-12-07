@@ -1262,13 +1262,22 @@ static void verify_wire_and_codec_fail_closed(const mod5_gqa_model *baseline,
 
   /* 4. Corrupted format headers (recomputed SHA-256 -> parser rejects). */
   {
-    /* Safetensors dtype tamper ("F16" -> "F32"). */
+    /* Safetensors dtype tamper ("F16" -> "F32") via bounded header byte scan. */
     uint8_t *bad_st = (uint8_t *)malloc(f16_wire->size);
     CHECK(bad_st != NULL);
     memcpy(bad_st, f16_wire->bytes, f16_wire->size);
-    char *pos = strstr((char *)(bad_st + 8u), "F16");
-    CHECK(pos != NULL);
-    memcpy(pos, "F32", 3u);
+    CHECK(f16_wire->payload_offset > 8u &&
+          f16_wire->payload_offset <= f16_wire->size);
+    const size_t hdr_len = f16_wire->payload_offset - 8u;
+    size_t match_off = hdr_len;
+    for (size_t off = 0u; off + 3u <= hdr_len; ++off) {
+      if (memcmp(bad_st + 8u + off, "F16", 3u) == 0) {
+        match_off = off;
+        break;
+      }
+    }
+    CHECK(match_off < hdr_len);
+    memcpy(bad_st + 8u + match_off, "F32", 3u);
     uint8_t bad_sha[32];
     sha256_bytes(bad_st, f16_wire->size, bad_sha);
     CHECK(deserialize_safetensors(bad_st, f16_wire->size, bad_sha,
@@ -1395,7 +1404,8 @@ static void verify_eval5_fail_closed(
     CHECK(memcmp(&res, res_before, sizeof(res)) == 0);
   }
 
-  /* 2. N-gram-only contamination (eval[1] shares 8 tokens with train[0], not exact). */
+  /* 2. N-gram-only contamination (eval[1] shares "RAIN-DOC-00": 11 tokens /
+   *    8 matching 4-grams with train[0], not an exact doc match). */
   {
     static const char ngram_text[MOD5_SEQ + 1] = "zz_RAIN-DOC-00_w";
     uint32_t ngram_tokens[MOD5_SEQ];
@@ -1416,7 +1426,8 @@ static void verify_eval5_fail_closed(
               req.eval.document_count, &req.contamination, bad_idx,
               COUNT(bad_idx), &sum) == ET_EVAL5_ERR_CONTAMINATED);
     CHECK(sum.exact_doc_matches == 0u && sum.ngram_contaminated_docs == 1u &&
-          sum.contaminated_documents == 1u && bad_idx[0] == 1u);
+          sum.matched_eval_ngrams == 8u && sum.contaminated_documents == 1u &&
+          bad_idx[0] == 1u);
 
     int n = snprintf(path, sizeof(path), "%s/blocked_ngram.manifest", out_dir);
     CHECK(n > 0 && (size_t)n < sizeof(path));
@@ -1537,7 +1548,9 @@ static void verify_manifest_tamper_rejected(const char *manifest_path,
   CHECK(src != NULL);
   char buf[ET_EVAL5_MANIFEST_MAX_BYTES + 1u];
   const size_t n = fread(buf, 1u, sizeof(buf), src);
-  CHECK(n > 64u && n < sizeof(buf) && feof(src) && !ferror(src));
+  CHECK(n > 64u && n <= ET_EVAL5_MANIFEST_MAX_BYTES && feof(src) &&
+        !ferror(src));
+  buf[n] = '\0';
   CHECK(fclose(src) == 0);
 
   /* Flip a character in the suite name while leaving checksum untouched. */
