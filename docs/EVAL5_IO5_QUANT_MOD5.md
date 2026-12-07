@@ -58,7 +58,7 @@ Every negative wire/codec case verifies via `memcmp` that the live `mod5_gqa_mod
 ### Contamination, Identity, and Manifest Tampering Rejection
 
 - **Exact-document contamination** (`eval[2] == train[1]`): rejected with `ET_EVAL5_ERR_CONTAMINATED` before scoring (`scoring_calls == 0`), `et_eval5_benchmark_result` untouched, no manifest file published on disk.
-- **N-gram-only contamination** (`exact_doc_matches == 0`, 8-token overlap with `train[0]`, 4-gram threshold `0.25`): rejected with `ET_EVAL5_ERR_CONTAMINATED` before scoring (`scoring_calls == 0`), output untouched, nothing published.
+- **N-gram-only contamination** (`exact_doc_matches == 0`, 11-token overlap / 8 matching 4-grams with `train[0]`, 4-gram threshold `0.25`): rejected with `ET_EVAL5_ERR_CONTAMINATED` before scoring (`scoring_calls == 0`), output untouched, nothing published.
 - **Combined exact-doc + n-gram contamination** (`eval[0]` exact, `eval[3]` n-gram): rejected with `ET_EVAL5_ERR_CONTAMINATED` before scoring (`scoring_calls == 0`), output untouched, nothing published.
 - **Tokenizer identity mismatch** (eval fingerprint digest mismatch and train `vocab_size` mismatch): rejected with `ET_EVAL5_ERR_IDENTITY` before scoring (`scoring_calls == 0`), output untouched, nothing published.
 - **Direct runner pre-scoring gate**: each negative case also calls `et_eval5_run_benchmark` with `NULL` metric pointers and verifies it still returns `ET_EVAL5_ERR_CONTAMINATED` or `ET_EVAL5_ERR_IDENTITY` before inspecting metrics.
