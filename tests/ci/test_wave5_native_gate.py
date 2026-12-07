@@ -28,15 +28,20 @@ WAVE5_GATES = (
     ("test-dist5-mod5", "scripts/test-dist5-mod5.sh"),
     ("test-dist5-weighted-sgd", "scripts/test-dist5-weighted-sgd.sh"),
     ("test-dist5-weighted-o2", "scripts/test-dist5-weighted-o2.sh"),
+    ("test-dist5-ac4-mp4-o2", "scripts/test-dist5-ac4-mp4-o2.sh"),
     ("test-eval5", "scripts/test-eval5.sh"),
     ("test-eval5-g3c4-live-mc", "scripts/test-eval5-g3c4-live-mc.sh"),
+    ("test-eval5-io5-quant-mod5", "scripts/test-eval5-io5-quant-mod5.sh"),
     ("test-io5-quant", "scripts/test-io5-quant.sh"),
+    ("test-io5-quant-mod5-o2-continue", "scripts/test-io5-quant-mod5-o2-continue.sh"),
+    ("test-data4-quality-t2-native", "scripts/test-data4-quality-t2-native.sh"),
     ("test-beam-cd-composition", "scripts/test-beam-cd-composition.sh"),
     ("test-constrained-beam", "scripts/test-constrained-beam.sh"),
     ("test-beam-cd-live-cpu", "scripts/test-beam-cd-live-cpu.sh"),
     ("test-spec-paged-witness", "scripts/test-spec-paged-witness.sh"),
     ("test-spec-paged-round", "scripts/test-spec-paged-round.sh"),
     ("test-spec-live-model", "scripts/test-spec-live-model.sh"),
+    ("test-spec-mod5-gqa-paged", "scripts/test-spec-mod5-gqa-paged.sh"),
     ("test-paged-kv-model-attention", "scripts/test-paged-kv-model-attention.sh"),
     ("test-paged-kv-mod5-gqa", "scripts/test-paged-kv-mod5-gqa.sh"),
     ("test-paged-kv-constrained-beam", "scripts/test-paged-kv-constrained-beam.sh"),
@@ -115,7 +120,7 @@ class Wave5NativeGateTests(unittest.TestCase):
                     [f"/usr/bin/bash {script_path}"],
                 )
 
-    def test_runner_invokes_all_nineteen_gates_in_order_and_emits_pass_banner(self) -> None:
+    def test_runner_invokes_all_twenty_four_gates_in_order_and_emits_pass_banner(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts_dir = root / "scripts"
@@ -161,7 +166,7 @@ class Wave5NativeGateTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("WAVE5-NATIVE-CI-PASS: gates=19", result.stdout)
+            self.assertIn("WAVE5-NATIVE-CI-PASS: gates=24", result.stdout)
             self.assertNotIn("RG-MUST-NOT-RUN", result.stderr)
             self.assertNotIn("DOCKER-MUST-NOT-RUN", result.stderr)
 
@@ -259,9 +264,13 @@ class Wave5NativeGateTests(unittest.TestCase):
             "tests/dist5/test_dist5_mod5_gradients.c",
             "tests/dist5/test_dist5_weighted_sgd.c",
             "tests/dist5/test_dist5_weighted_o2.c",
+            "tests/dist5/test_dist5_ac4_mp4_o2.c",
             "tests/eval5/test_eval5_benchmark.c",
             "tests/eval5/test_g3c4_live_mc.c",
+            "tests/eval5/test_eval5_io5_quant_mod5.c",
             "tests/io5/test_io5_quant_native.c",
+            "tests/io5/test_io5_quant_mod5_o2_continue.c",
+            "tests/data4/test_data4_quality_t2_native.c",
             "tests/beam_cd/test_beam_cd_composition.c",
             "tests/constrained_beam/test_constrained_beam_native.c",
             "tests/beam_cd/test_beam_cd_live_cpu.c",
@@ -269,6 +278,7 @@ class Wave5NativeGateTests(unittest.TestCase):
             "tests/spec_paged/test_spec_paged_witness.c",
             "tests/spec_paged/test_spec_paged_round.c",
             "tests/spec_live/test_spec_live_model.c",
+            "tests/spec_live/test_spec_mod5_gqa_paged.c",
             "tests/paged_kv/test_model_attention.c",
             "tests/paged_kv/test_mod5_gqa.c",
             "scripts/test-wave5-native-ci.sh",

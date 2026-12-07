@@ -34,21 +34,21 @@ SHELL := /usr/bin/bash
 	test-mod5 test-mod5-aot test-mod5-c2 test-mod5-o2-continuation \
 	test-mod5-width16-storage-copy \
 	test-mp4 test-mp4-mod5 test-mp4-mod5-o2 test-ac4 test-ac4-o2-replay test-ac4-mp4-o2 \
-	test-pa4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-pa4-wider-m3t-o2 test-n2 test-n3k \
+	test-pa4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-pa4-wider-m3t-o2 test-pa4-wider-mod5-o2 test-n2 test-n3k \
 	test-g3s test-o2 test-tr3-o test-p1 test-p1-native test-python-isolation test-q0 \
 	test-reference-formats test-t1 test-t2 test-t2-trainer test-t2-native-corpus test-data4-pipeline \
 	test-beam-search test-constrained-decode test-paged-kv test-spec-decode \
 	test-paged-kv-model-attention test-paged-kv-mod5-gqa test-paged-kv-constrained-beam \
-	test-beam-cd-composition test-beam-cd-live-cpu test-constrained-beam test-spec-paged-witness test-spec-live-model \
-	test-data4-quality-t2-d1 \
+	test-beam-cd-composition test-beam-cd-live-cpu test-constrained-beam test-spec-paged-witness test-spec-live-model test-spec-mod5-gqa-paged \
+	test-data4-quality-t2-d1 test-data4-quality-t2-native \
 	build-spec-paged-round test-spec-paged-round \
 	test-tr3b test-tr3-c-d2-restore \
 	test-tr3-c-i2-restore test-tr3-c-o2-restore test-x1 \
 	test-tr3-c-i2-restore-current-main test-tr3-c-o2-restore-current-main \
 	smoke smoke-after-build benchmark benchmark-after-build benchmark-attention \
 	benchmark-attention-supported test-amd4 test-dist5 test-dist5-mod5 \
-	test-dist5-weighted-sgd test-dist5-weighted-o2 test-eval5 test-eval5-g3c4-live-mc \
-	test-io5-quant clean
+	test-dist5-weighted-sgd test-dist5-weighted-o2 test-dist5-ac4-mp4-o2 test-eval5 test-eval5-g3c4-live-mc test-eval5-io5-quant-mod5 \
+	test-io5-quant test-io5-quant-mod5-o2-continue clean
 
 toolchain:
 	/usr/bin/bash scripts/bootstrap-eshkol.sh
@@ -393,6 +393,9 @@ test-pa4-wider-m3t:
 test-pa4-wider-m3t-o2:
 	/usr/bin/bash scripts/test-pa4-wider-m3t-o2.sh
 
+test-pa4-wider-mod5-o2:
+	/usr/bin/bash scripts/test-pa4-wider-mod5-o2.sh
+
 test-k1: build
 	/usr/bin/bash scripts/test-k1.sh
 
@@ -489,14 +492,23 @@ test-dist5-weighted-sgd:
 test-dist5-weighted-o2:
 	/usr/bin/bash scripts/test-dist5-weighted-o2.sh
 
+test-dist5-ac4-mp4-o2:
+	/usr/bin/bash scripts/test-dist5-ac4-mp4-o2.sh
+
 test-eval5:
 	/usr/bin/bash scripts/test-eval5.sh
 
 test-eval5-g3c4-live-mc:
 	/usr/bin/bash scripts/test-eval5-g3c4-live-mc.sh
 
+test-eval5-io5-quant-mod5:
+	/usr/bin/bash scripts/test-eval5-io5-quant-mod5.sh
+
 test-io5-quant:
 	/usr/bin/bash scripts/test-io5-quant.sh
+
+test-io5-quant-mod5-o2-continue:
+	/usr/bin/bash scripts/test-io5-quant-mod5-o2-continue.sh
 
 .PHONY: test-io5-gguf test-io5-live-quantized
 test-io5-gguf:
@@ -541,6 +553,9 @@ test-spec-paged-witness:
 test-spec-live-model:
 	/usr/bin/bash scripts/test-spec-live-model.sh
 
+test-spec-mod5-gqa-paged:
+	/usr/bin/bash scripts/test-spec-mod5-gqa-paged.sh
+
 build-spec-paged-round:
 	/usr/bin/bash scripts/build-spec-paged-round.sh
 
@@ -549,6 +564,9 @@ test-spec-paged-round:
 
 test-data4-quality-t2-d1:
 	/usr/bin/bash scripts/test-data4-quality-t2-d1.sh
+
+test-data4-quality-t2-native:
+	/usr/bin/bash scripts/test-data4-quality-t2-native.sh
 
 .PHONY: test-io5-gguf-native
 test-io5-gguf-native:

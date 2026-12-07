@@ -51,15 +51,20 @@ gates=(
   scripts/test-dist5-mod5.sh
   scripts/test-dist5-weighted-sgd.sh
   scripts/test-dist5-weighted-o2.sh
+  scripts/test-dist5-ac4-mp4-o2.sh
   scripts/test-eval5.sh
   scripts/test-eval5-g3c4-live-mc.sh
+  scripts/test-eval5-io5-quant-mod5.sh
   scripts/test-io5-quant.sh
+  scripts/test-io5-quant-mod5-o2-continue.sh
+  scripts/test-data4-quality-t2-native.sh
   scripts/test-beam-cd-composition.sh
   scripts/test-constrained-beam.sh
   scripts/test-beam-cd-live-cpu.sh
   scripts/test-spec-paged-witness.sh
   scripts/test-spec-paged-round.sh
   scripts/test-spec-live-model.sh
+  scripts/test-spec-mod5-gqa-paged.sh
   scripts/test-paged-kv-model-attention.sh
   scripts/test-paged-kv-mod5-gqa.sh
   scripts/test-paged-kv-constrained-beam.sh

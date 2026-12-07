@@ -56,6 +56,7 @@ gates=(
   scripts/test-pa4-wider-joint.sh
   scripts/test-pa4-wider-m3t.sh
   scripts/test-pa4-wider-m3t-o2.sh
+  scripts/test-pa4-wider-mod5-o2.sh
   scripts/test-amd4.sh
 )
 
