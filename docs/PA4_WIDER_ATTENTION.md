@@ -342,3 +342,75 @@ the different provider preflights. A2 evaluates arithmetic during
 preflight, while the bounded values in this fixture take the Wider
 finite-scan path. These results characterize joint K1 dispatch on this
 host and shape mix.
+
+## Multi-step M3T + O2 AdamW parity and boundary-fault witness
+
+`scripts/test-pa4-wider-m3t-o2.sh` builds and runs the standalone native C
+witness `tests/pa4/test_pa4_wider_m3t_o2.c` (zero Python, `rg`, or `docker`
+runtime dependencies). It couples the fixed-profile M3T native owner, workspace,
+and role transport source (`14` seed-1729 initialized parameters, `1,184` total
+binary32 elements, attention shape `[1,2,2,2,2,2]`) to native I2 gradient plans
+and O2 AdamW (`28` nonzero finite moment tensors, linear LR schedule with
+`warmup=2`, `total=4`, `min_ratio=0.25` yielding factors `0.5`, `1.0`, `0.625`,
+`0.25`; `lr=0.0625`, `beta1=0.875`, `beta2=0.96875`, `epsilon=2^-20`,
+`weight_decay=0.015625`).
+
+Each process uses an isolated test-only linker override
+(`-Wl,--wrap=et_a2_kernel_provider_v1`) to select one attention provider (`a2`
+-> `a2.cpu-f32.serial`, `pa4-wider-ref` -> `pa4-wider.cpu-f32.reference`, or
+`pa4-wider-online` -> `pa4-wider.cpu-f32.online`), verifies the discovered K1
+implementation name for both `causal-attention.forward` and
+`causal-attention.backward`, and instruments `et_f32_gradient_plan_prepare_v1`
+and `et_o2_optimizer_step_v1` via `-Wl,--wrap`.
+
+Each provider runs a 4-update trajectory of 2 deterministic micro-batches per
+update (`{65, 66} -> {66, 67}` and `{255, 0} -> {0, 1}`) under exact binary32
+mean cross-entropy loss and softmax gradient (`8` gradient plans, `4` O2 steps).
+Mean batch loss decreases strictly across updates in all three providers:
+`5.5541625 -> 5.39974308 -> 4.95059681 -> 4.65119362`.
+
+### Boundary-fault atomicity
+
+In every provider mode (`a2`, `pa4-wider-ref`, `pa4-wider-online`), the witness
+injects a malformed mask byte (`keep[0] = 2`) at two boundaries:
+
+- Before update 2 at `causal-attention.forward`.
+- Before update 3 at `causal-attention.backward` (after forward completes).
+
+In both faults, the witness verifies the explicit K1 error
+(`ET_KERNEL_ERROR_INVALID_ARGUMENT` / `ET_KERNEL_CODE_INVALID_BUFFER`), intact
+workspace slot bytes and readiness, `0` new gradient-plan and O2-step calls via
+`--wrap` counters, absent O2 gradients, byte-identical 14 parameters, 28 AdamW
+moments, schedule factor, and completed-update counter, clean release of all
+`f32` and `i64` tensor borrows and workspace reset, and a successful same-batch
+retry (including bitwise-identical forward logits on the post-backward retry).
+
+### Verified parity results (`eshkol-checked-promotion-llvm21:20260922`, Clang 21.1.8)
+
+Both `-O2 -ffp-contract=off -fno-lto` (initial and repeat runs) and
+`-O1 -g -fsanitize=address,undefined` (`ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:halt_on_error=1`)
+produced byte-identical traces and stdout per provider, with zero leaks.
+
+- **`pa4-wider-ref` vs `a2`**: `23,376 / 23,376` update words matched
+  bit-for-bit (`4` updates x `1,024` logits + `3` losses + `80` attention
+  `O/dO/dQ/dK/dV` + `1,184` accumulated gradients + `1,184` updated weights +
+  `2,368` AdamW moments + `1` schedule factor), plus `1,184 / 1,184` step-1
+  pair-0 gradients and `70 / 70` O2 option words.
+- **`pa4-wider-online` backward on `a2` step-1 `O` / `dO`**: matched `24 / 24`
+  attention gradient words (`dQ`, `dK`, `dV`) and `1,184 / 1,184` parameter
+  gradient words bit-for-bit.
+- **`pa4-wider-online` vs `a2` across 4 live AdamW updates**: every word met
+  the PA4-Wider tolerance `3e-7 + 3e-6 * max(|a2|, |online|)` with identical
+  schedule factors and `0 / 4,096` logit and `0 / 12` loss differences:
+
+| Update | Schedule | Attn diff (`max abs` / `max rel`) | Grad diff (`max abs` / `max rel`) | Weight diff (`max abs` / `max rel`) | Moment diff (`max abs` / `max rel`) |
+|---:|---:|---|---|---|---|
+| 1 | `0.5` | `2/80` (`9.313226e-10` / `1.814369e-07`) | `4/1184` (`9.313226e-10` / `1.434165e-06`) | `0/1184` (`0` / `0`) | `8/2368` (`5.820766e-11` / `2.898120e-06`) |
+| 2 | `1.0` | `4/80` (`7.450581e-09` / `1.139606e-07`) | `4/1184` (`7.450581e-09` / `1.895167e-07`) | `2/1184` (`7.450581e-09` / `1.678701e-07`) | `8/2368` (`4.656613e-10` / `3.749134e-07`) |
+| 3 | `0.625` | `18/80` (`7.450581e-09` / `1.168242e-06`) | `25/1184` (`7.450581e-09` / `2.779314e-04`) | `18/1184` (`1.490116e-08` / `2.227516e-06`) | `39/2368` (`4.656613e-10` / `5.735527e-06`) |
+| 4 | `0.25` | `33/80` (`1.490116e-08` / `2.583240e-04`) | `61/1184` (`3.725290e-09` / `2.884057e-04`) | `26/1184` (`2.980232e-08` / `1.308305e-05`) | `76/2368` (`4.656613e-10` / `1.602909e-05`) |
+
+This witness covers the native C role-transport + O2 AdamW path at M3T
+attention shape `[1,2,2,2,2,2]`. Eshkol AOT schedule integration, wider model
+shapes beyond M3T, and default attention provider admission remain separate
+qualification gates.

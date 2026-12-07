@@ -18,6 +18,7 @@ SHELL := /usr/bin/bash
 	test-ci-g3g-p2g2-after-build test-g3g-p2g2-public \
 	test-ci-g3g-manual-after-build test-g3g-manual-public \
 	test-ci-wave4-after-build test-wave4-foundations \
+	test-ci-wave5-after-build test-wave5-native \
 	test-doc5-source test-doc5 \
 	test-ci-topology \
 	test-a0 test-a2 test-b0 test-c1 test-c2 test-c2-codec test-c2-core \
@@ -31,21 +32,23 @@ SHELL := /usr/bin/bash
 	test-e1 test-e1b \
 	test-i1 test-i2 test-i2-native test-k1 test-k2 test-l2 test-l3s test-e3-metrics \
 	test-mod5 test-mod5-aot test-mod5-c2 test-mod5-o2-continuation \
-	test-mp4 test-mp4-mod5 test-mp4-mod5-o2 test-ac4 test-ac4-o2-replay \
-	test-pa4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-n2 test-n3k \
+	test-mod5-width16-storage-copy \
+	test-mp4 test-mp4-mod5 test-mp4-mod5-o2 test-ac4 test-ac4-o2-replay test-ac4-mp4-o2 \
+	test-pa4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-pa4-wider-m3t-o2 test-pa4-wider-mod5-o2 test-n2 test-n3k \
 	test-g3s test-o2 test-tr3-o test-p1 test-p1-native test-python-isolation test-q0 \
 	test-reference-formats test-t1 test-t2 test-t2-trainer test-t2-native-corpus test-data4-pipeline \
 	test-beam-search test-constrained-decode test-paged-kv test-spec-decode \
-	test-paged-kv-model-attention \
-	test-beam-cd-composition test-beam-cd-live-cpu test-constrained-beam test-spec-paged-witness test-spec-live-model \
-	test-data4-quality-t2-d1 \
+	test-paged-kv-model-attention test-paged-kv-mod5-gqa test-paged-kv-constrained-beam \
+	test-beam-cd-composition test-beam-cd-live-cpu test-constrained-beam test-spec-paged-witness test-spec-live-model test-spec-mod5-gqa-paged \
+	test-data4-quality-t2-d1 test-data4-quality-t2-native \
 	build-spec-paged-round test-spec-paged-round \
 	test-tr3b test-tr3-c-d2-restore \
 	test-tr3-c-i2-restore test-tr3-c-o2-restore test-x1 \
 	test-tr3-c-i2-restore-current-main test-tr3-c-o2-restore-current-main \
 	smoke smoke-after-build benchmark benchmark-after-build benchmark-attention \
 	benchmark-attention-supported test-amd4 test-dist5 test-dist5-mod5 \
-	test-dist5-weighted-sgd test-eval5 clean
+	test-dist5-weighted-sgd test-dist5-weighted-o2 test-dist5-ac4-mp4-o2 test-eval5 test-eval5-g3c4-live-mc test-eval5-io5-quant-mod5 \
+	test-io5-quant test-io5-quant-mod5-o2-continue clean
 
 toolchain:
 	/usr/bin/bash scripts/bootstrap-eshkol.sh
@@ -171,6 +174,7 @@ test-after-build:
 	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
 	/usr/bin/bash scripts/test-g3g-manual-ci.sh --host
 	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
+	/usr/bin/bash scripts/test-wave5-native-ci.sh
 
 test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test.sh
@@ -214,6 +218,7 @@ test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
 	/usr/bin/bash scripts/test-g3g-manual-ci.sh --host
 	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
+	/usr/bin/bash scripts/test-wave5-native-ci.sh
 
 test-acceptance-c2-after-build:
 	/usr/bin/bash scripts/test-c2.sh
@@ -322,6 +327,12 @@ test-ci-wave4-after-build:
 test-wave4-foundations:
 	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
 
+test-ci-wave5-after-build:
+	/usr/bin/bash scripts/test-wave5-native-ci.sh
+
+test-wave5-native:
+	/usr/bin/bash scripts/test-wave5-native-ci.sh
+
 test-ci-topology:
 	/usr/bin/bash scripts/check-ci-topology.sh
 
@@ -346,6 +357,9 @@ test-mod5-aot:
 test-mod5-o2-continuation:
 	/usr/bin/bash scripts/test-mod5-o2-continuation.sh
 
+test-mod5-width16-storage-copy:
+	/usr/bin/bash scripts/test-mod5-width16-storage-copy.sh
+
 test-mod5-c2:
 	/usr/bin/bash scripts/test-mod5-c2.sh
 
@@ -361,6 +375,9 @@ test-ac4:
 test-ac4-o2-replay:
 	/usr/bin/bash scripts/test-ac4-o2-replay.sh
 
+test-ac4-mp4-o2:
+	/usr/bin/bash scripts/test-ac4-mp4-o2.sh
+
 test-pa4:
 	/usr/bin/bash scripts/test-pa4.sh
 
@@ -372,6 +389,12 @@ test-pa4-wider-joint:
 
 test-pa4-wider-m3t:
 	/usr/bin/bash scripts/test-pa4-wider-m3t.sh
+
+test-pa4-wider-m3t-o2:
+	/usr/bin/bash scripts/test-pa4-wider-m3t-o2.sh
+
+test-pa4-wider-mod5-o2:
+	/usr/bin/bash scripts/test-pa4-wider-mod5-o2.sh
 
 test-k1: build
 	/usr/bin/bash scripts/test-k1.sh
@@ -466,8 +489,26 @@ test-dist5-mod5:
 test-dist5-weighted-sgd:
 	/usr/bin/bash scripts/test-dist5-weighted-sgd.sh
 
+test-dist5-weighted-o2:
+	/usr/bin/bash scripts/test-dist5-weighted-o2.sh
+
+test-dist5-ac4-mp4-o2:
+	/usr/bin/bash scripts/test-dist5-ac4-mp4-o2.sh
+
 test-eval5:
 	/usr/bin/bash scripts/test-eval5.sh
+
+test-eval5-g3c4-live-mc:
+	/usr/bin/bash scripts/test-eval5-g3c4-live-mc.sh
+
+test-eval5-io5-quant-mod5:
+	/usr/bin/bash scripts/test-eval5-io5-quant-mod5.sh
+
+test-io5-quant:
+	/usr/bin/bash scripts/test-io5-quant.sh
+
+test-io5-quant-mod5-o2-continue:
+	/usr/bin/bash scripts/test-io5-quant-mod5-o2-continue.sh
 
 .PHONY: test-io5-gguf test-io5-live-quantized
 test-io5-gguf:
@@ -476,7 +517,7 @@ test-io5-gguf:
 test-io5-live-quantized:
 	/usr/bin/bash scripts/test-io5-live-quantized.sh
 
-# Optional Wave 5 leaf gates; no default build or CI suite consumes them.
+# Wave 5 leaf gates (pure-native gates run in wave5-native; Eshkol-dependent gates remain optional).
 test-beam-search:
 	/usr/bin/bash scripts/test-beam-search.sh
 
@@ -488,6 +529,12 @@ test-paged-kv:
 
 test-paged-kv-model-attention:
 	/usr/bin/bash scripts/test-paged-kv-model-attention.sh
+
+test-paged-kv-mod5-gqa:
+	/usr/bin/bash scripts/test-paged-kv-mod5-gqa.sh
+
+test-paged-kv-constrained-beam:
+	/usr/bin/bash scripts/test-paged-kv-constrained-beam.sh
 
 test-spec-decode:
 	/usr/bin/bash scripts/test-spec-decode.sh
@@ -506,6 +553,9 @@ test-spec-paged-witness:
 test-spec-live-model:
 	/usr/bin/bash scripts/test-spec-live-model.sh
 
+test-spec-mod5-gqa-paged:
+	/usr/bin/bash scripts/test-spec-mod5-gqa-paged.sh
+
 build-spec-paged-round:
 	/usr/bin/bash scripts/build-spec-paged-round.sh
 
@@ -514,6 +564,9 @@ test-spec-paged-round:
 
 test-data4-quality-t2-d1:
 	/usr/bin/bash scripts/test-data4-quality-t2-d1.sh
+
+test-data4-quality-t2-native:
+	/usr/bin/bash scripts/test-data4-quality-t2-native.sh
 
 .PHONY: test-io5-gguf-native
 test-io5-gguf-native:

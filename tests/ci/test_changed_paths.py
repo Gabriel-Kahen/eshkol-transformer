@@ -262,9 +262,12 @@ class ChangedPathSelectorTests(unittest.TestCase):
             "include/eshkol_transformer/mod5_primitives_abi.h",
             "tests/mp4/test_mp4_provider.c",
             "tests/mp4/test_mp4_mod5_o2.c",
+            "tests/mp4/test_ac4_mp4_o2.c",
             "tests/ac4/test_ac4_checkpointing.c",
             "tests/ac4/test_ac4_o2_replay.c",
             "tests/pa4/test_candidate_parity.c",
+            "tests/pa4/test_pa4_wider_m3t_o2.c",
+            "tests/pa4/test_pa4_wider_mod5_o2.c",
             "tests/pa4_wider/test_pa4_wider_provider.c",
             "tests/amd4/test_amd4_observability.c",
             "tests/amd4/test_amd4_loader.c",
@@ -274,10 +277,13 @@ class ChangedPathSelectorTests(unittest.TestCase):
             "scripts/test-mp4-mod5-o2.sh",
             "scripts/test-ac4.sh",
             "scripts/test-ac4-o2-replay.sh",
+            "scripts/test-ac4-mp4-o2.sh",
             "scripts/test-pa4.sh",
             "scripts/test-pa4-wider.sh",
             "scripts/test-pa4-wider-joint.sh",
             "scripts/test-pa4-wider-m3t.sh",
+            "scripts/test-pa4-wider-m3t-o2.sh",
+            "scripts/test-pa4-wider-mod5-o2.sh",
             "scripts/test-amd4.sh",
         )
         env = dict(CI_REF="refs/heads/main", CI_PUSH_FORCED="false",
@@ -298,6 +304,100 @@ class ChangedPathSelectorTests(unittest.TestCase):
             base, docs, repository=self.repository))
         self._write("tests/mp4/test_mp4_provider.c", "test update\n")
         mixed = self._commit("Wave 4 mixed prose and test")
+        self.assertTrue(ci_changed_paths.requires_full_suite(
+            base, mixed, repository=self.repository))
+
+    def test_wave5_native_code_headers_tests_and_gates_require_full_suite(self) -> None:
+        self._git("config", "gc.auto", "0")
+        paths = (
+            "native/mod5_primitives_provider.c",
+            "native/dist5_collectives.c",
+            "native/eval5_benchmark.c",
+            "native/io5_quant_codec.c",
+            "native/beam_search.c",
+            "native/constrained_decode.c",
+            "native/constrained_beam.c",
+            "native/spec_decode.c",
+            "native/paged_kv.c",
+            "native/spec_paged_round.c",
+            "include/eshkol_transformer/mod5_primitives_abi.h",
+            "include/eshkol_transformer/dist5_collectives_abi.h",
+            "include/eshkol_transformer/eval5_benchmark_abi.h",
+            "include/eshkol_transformer/io5_quant_abi.h",
+            "include/eshkol_transformer/beam_search_abi.h",
+            "include/eshkol_transformer/constrained_decode_abi.h",
+            "include/eshkol_transformer/constrained_beam_abi.h",
+            "include/eshkol_transformer/spec_decode_abi.h",
+            "include/eshkol_transformer/paged_kv_abi.h",
+            "include/eshkol_transformer/spec_paged_round_abi.h",
+            "tests/mod5/test_mod5_provider.c",
+            "tests/mod5/test_mod5_o2_continuation.c",
+            "tests/i2/test_mod5_width16_storage_copy.c",
+            "tests/dist5/test_dist5_collectives.c",
+            "tests/dist5/test_dist5_mod5_gradients.c",
+            "tests/dist5/test_dist5_weighted_sgd.c",
+            "tests/dist5/test_dist5_weighted_o2.c",
+            "tests/dist5/test_dist5_ac4_mp4_o2.c",
+            "tests/eval5/test_eval5_benchmark.c",
+            "tests/eval5/test_g3c4_live_mc.c",
+            "tests/eval5/test_eval5_io5_quant_mod5.c",
+            "tests/io5/test_io5_quant_native.c",
+            "tests/io5/test_io5_quant_mod5_o2_continue.c",
+            "tests/data4/test_data4_quality_t2_native.c",
+            "tests/beam_cd/test_beam_cd_composition.c",
+            "tests/constrained_beam/test_constrained_beam_native.c",
+            "tests/beam_cd/test_beam_cd_live_cpu.c",
+            "tests/beam_cd/test_paged_kv_constrained_beam.c",
+            "tests/spec_paged/test_spec_paged_witness.c",
+            "tests/spec_paged/test_spec_paged_round.c",
+            "tests/spec_live/test_spec_live_model.c",
+            "tests/spec_live/test_spec_mod5_gqa_paged.c",
+            "tests/paged_kv/test_model_attention.c",
+            "tests/paged_kv/test_mod5_gqa.c",
+            "scripts/test-wave5-native-ci.sh",
+            "scripts/test-mod5.sh",
+            "scripts/test-mod5-o2-continuation.sh",
+            "scripts/test-mod5-width16-storage-copy.sh",
+            "scripts/test-dist5.sh",
+            "scripts/test-dist5-mod5.sh",
+            "scripts/test-dist5-weighted-sgd.sh",
+            "scripts/test-dist5-weighted-o2.sh",
+            "scripts/test-dist5-ac4-mp4-o2.sh",
+            "scripts/test-eval5.sh",
+            "scripts/test-eval5-g3c4-live-mc.sh",
+            "scripts/test-eval5-io5-quant-mod5.sh",
+            "scripts/test-io5-quant.sh",
+            "scripts/test-io5-quant-mod5-o2-continue.sh",
+            "scripts/test-data4-quality-t2-native.sh",
+            "scripts/test-beam-cd-composition.sh",
+            "scripts/test-constrained-beam.sh",
+            "scripts/test-beam-cd-live-cpu.sh",
+            "scripts/test-spec-paged-witness.sh",
+            "scripts/test-spec-paged-round.sh",
+            "scripts/test-spec-live-model.sh",
+            "scripts/test-spec-mod5-gqa-paged.sh",
+            "scripts/test-paged-kv-model-attention.sh",
+            "scripts/test-paged-kv-mod5-gqa.sh",
+            "scripts/test-paged-kv-constrained-beam.sh",
+        )
+        env = dict(CI_REF="refs/heads/main", CI_PUSH_FORCED="false",
+                   CI_PUSH_CREATED="false", CI_PUSH_DELETED="false")
+        base = self._git("rev-parse", "HEAD")
+        for path in paths:
+            with self.subTest(path=path):
+                self._write(path, "changed\n")
+                head = self._commit(path)
+                self.assertTrue(ci_changed_paths.requires_full_suite(
+                    base, head, repository=self.repository))
+                self.assertTrue(ci_changed_paths.push_requires_full_suite(
+                    base, head, env, repository=self.repository))
+                base = head
+        self._write("docs/wave5_notes.md", "prose update\n")
+        docs = self._commit("Wave 5 prose")
+        self.assertFalse(ci_changed_paths.requires_full_suite(
+            base, docs, repository=self.repository))
+        self._write("tests/paged_kv/test_mod5_gqa.c", "test update\n")
+        mixed = self._commit("Wave 5 mixed prose and test")
         self.assertTrue(ci_changed_paths.requires_full_suite(
             base, mixed, repository=self.repository))
 

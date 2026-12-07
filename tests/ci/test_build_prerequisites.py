@@ -131,6 +131,7 @@ class BuildPrerequisitesTests(unittest.TestCase):
             "g3g-p2g2-public": [],
             "g3g-manual-public": [],
             "wave4-foundations": [],
+            "wave5-native": [],
             "g3n-forward": ["k1", "a2", "i1", "i2", "n2", "n3k", "g3n", "g3c4"],
             "checkpoint-io": [],
             "parameter-state": [],

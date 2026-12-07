@@ -26,10 +26,13 @@ WAVE4_GATES = (
     ("test-mp4-mod5-o2", "scripts/test-mp4-mod5-o2.sh"),
     ("test-ac4", "scripts/test-ac4.sh"),
     ("test-ac4-o2-replay", "scripts/test-ac4-o2-replay.sh"),
+    ("test-ac4-mp4-o2", "scripts/test-ac4-mp4-o2.sh"),
     ("test-pa4", "scripts/test-pa4.sh"),
     ("test-pa4-wider", "scripts/test-pa4-wider.sh"),
     ("test-pa4-wider-joint", "scripts/test-pa4-wider-joint.sh"),
     ("test-pa4-wider-m3t", "scripts/test-pa4-wider-m3t.sh"),
+    ("test-pa4-wider-m3t-o2", "scripts/test-pa4-wider-m3t-o2.sh"),
+    ("test-pa4-wider-mod5-o2", "scripts/test-pa4-wider-mod5-o2.sh"),
     ("test-amd4", "scripts/test-amd4.sh"),
 )
 
@@ -100,7 +103,7 @@ class Wave4FoundationsGateTests(unittest.TestCase):
                     [f"/usr/bin/bash {script_path}"],
                 )
 
-    def test_runner_invokes_all_ten_gates_in_order_and_emits_pass_banner(self) -> None:
+    def test_runner_invokes_all_thirteen_gates_in_order_and_emits_pass_banner(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts_dir = root / "scripts"
@@ -146,7 +149,7 @@ class Wave4FoundationsGateTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("WAVE4-FOUNDATIONS-CI-PASS: gates=10", result.stdout)
+            self.assertIn("WAVE4-FOUNDATIONS-CI-PASS: gates=13", result.stdout)
             self.assertNotIn("RG-MUST-NOT-RUN", result.stderr)
             self.assertNotIn("DOCKER-MUST-NOT-RUN", result.stderr)
 
@@ -230,8 +233,11 @@ class Wave4FoundationsGateTests(unittest.TestCase):
             "include/eshkol_transformer/amd4_hip_abi.h",
             "include/eshkol_transformer/mod5_primitives_abi.h",
             "tests/mp4/test_mp4_provider.c",
+            "tests/mp4/test_ac4_mp4_o2.c",
             "tests/ac4/test_ac4_checkpointing.c",
             "tests/pa4/test_candidate_parity.c",
+            "tests/pa4/test_pa4_wider_m3t_o2.c",
+            "tests/pa4/test_pa4_wider_mod5_o2.c",
             "tests/pa4_wider/test_pa4_wider_provider.c",
             "tests/amd4/test_amd4_observability.c",
             "scripts/test-wave4-foundations-ci.sh",
