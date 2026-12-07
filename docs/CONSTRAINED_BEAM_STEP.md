@@ -67,3 +67,50 @@ A NaN in a forbidden column of the second live row and minimum-length
 suppression on the EOS-only row leave the full beam and prior generation output
 untouched. An exhausted budget with no EOS completion also leaves prior output
 untouched. The gate compares optimized, repeat, and ASan/UBSan/LSan output.
+
+## Copy-on-write paged-KV GQA witness
+
+Run `CC=clang-21 bash scripts/test-paged-kv-constrained-beam.sh` (verified on
+`eshkol-checked-promotion-llvm21:20260922` with `clang-21` and failing
+`rg`/`docker` shims) to exercise `tests/beam_cd/test_paged_kv_constrained_beam.c`,
+which composes a single-producer PKV5 pool (`block_size = 2`, context-bound
+prefix key registration), a real MOD5 GQA block (`4` query heads / `2` KV
+heads, width `16`, head dimension `4`) with a deterministic CPU-F32 LM head over
+the native `260`-ID T2 BPE vocabulary, and `et_constrained_beam_step_v1` with a
+compiled multi-byte choice DFA (`{"ab1", "ab2", "ac1d", "da1"}`) across `3`
+beams and `4` decode steps crossing `2` page boundaries.
+
+- **Copy-on-write sharing and refcount accounting**: cloning the `3`-token
+  shared prompt (`1` full prefix block + `1` partial tail block) across `3`
+  active beams keeps `cow_copies == 0` with `refcount == 3` on both prefix
+  blocks; diverging beam appends trigger `2` CoW splits on the shared partial
+  tail at step 1 and `1` more CoW split at step 3 (`cow_copies == 3` total)
+  while the full prompt prefix block stays zero-copy shared (`refcount ==
+  active_beams`) throughout. Pruned (`1`) and EOS-finished (`4`) beam sequences
+  are released immediately, returning `used_blocks`, `active_seqs`,
+  `shared_blocks`, `prefix_cached_blocks`, and every physical block refcount to
+  `0` at teardown.
+- **Dense full-prefix MOD5 replay parity**: an independent dense full-prefix
+  MOD5 GQA constrained-beam reference (`kernel.variant-attention` on
+  `[1,4,2,8,8,4]` without KV caching) runs side by side on every step and
+  matches selected active and finalized beam token sequences (covering both
+  merged multi-byte and split single-byte paths to accepting EOS) and every
+  byte-DFA state transition exactly, with measured max absolute error
+  `9.53674316e-07` on logits (bound `2e-6`) and `2.86081005e-07` on beam
+  log-probabilities/scores (bound `1e-6`).
+- **Failure atomicity and retry**: the witness verifies zero-mutation rejection
+  and clean same-step retry on a nonfinite logit in a forbidden column at step
+  2 (`ET_BEAM_ERR_NONFINITE`), live PKV5 pool exhaustion during step 2 beam
+  expansion (`ET_PAGED_KV_ERR_OOM_BLOCKS` with atomic rollback of staged forks
+  and byte-identical active beams, block tables, refcounts, and KV vectors),
+  EOS-suppressed accepting rows (`ET_BEAM_ERR_NO_VALID_TOKENS`) and DFA-dead
+  history (`ET_BEAM_ERR_STATE`) at step 3, plus a dedicated `2`-block tight-pool
+  CoW OOM and in-place recovery check.
+- **Determinism and sanitizers**: the runner compiles `-O2 -ffp-contract=off
+  -fno-lto` and ASan+UBSan+LSan (`detect_leaks=1:abort_on_error=1:halt_on_error=1`),
+  verifies empty stderr and byte-identical stdout across normal, repeat, and
+  sanitized runs, and emits `PAGED-KV-CONSTRAINED-BEAM-PASS`.
+- **Remaining open items**: this witness is a standalone native CPU-F32
+  composition fixture (`1` layer, `MAX_SEQ = 8`, `VOCAB = 260`); multi-layer
+  G3/CLI/AOT dispatch wiring and GPU paged-KV constrained beam execution remain
+  outside this slice.
