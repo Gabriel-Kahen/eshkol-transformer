@@ -25,6 +25,7 @@ SUITES = [
     ("tr3-public-installed", "test-ci-tr3-public-after-build", 120),
     ("g3g-p2g2-public", "test-ci-g3g-p2g2-after-build", 90),
     ("g3g-manual-public", "test-ci-g3g-manual-after-build", 120),
+    ("wave4-foundations", "test-ci-wave4-after-build", 75),
 ] + [(f"c2-{g}", f"test-ci-c2-{g}-after-build", 240) for g in GROUPS]
 FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test.sh", "check_a0_api_contract.sh", "test-k1.sh", "test-a2.sh",
@@ -33,7 +34,7 @@ FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test-k2.sh", "test-n2.sh", "test-n3k.sh", "test-g3s.sh", "test-o2.sh", "test-tr3-o.sh",
     "test-x1.sh",
     "test-p1.sh", "test-d1.sh", "test-d2.sh", "test-e3-d2.sh", "test-c1.sh", "test-c2.sh",
-    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host", "test-g3g-manual-ci.sh --host",
+    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host", "test-g3g-manual-ci.sh --host", "test-wave4-foundations-ci.sh",
 )]
 CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
 
@@ -203,9 +204,16 @@ def check(root, overrides=None):
            "K2_ASAN_DETECT_LEAKS", "D2_ASAN_DETECT_LEAKS", "N2_ASAN_DETECT_LEAKS",
            "O2_ASAN_DETECT_LEAKS", "L3S_ASAN_DETECT_LEAKS", "N3K_ASAN_DETECT_LEAKS",
            "G3S_ASAN_DETECT_LEAKS", "M3T_ASAN_DETECT_LEAKS", "M3_ASAN_DETECT_LEAKS",
-           "G3N_ASAN_DETECT_LEAKS", "G3C4_ASAN_DETECT_LEAKS")}
+           "G3N_ASAN_DETECT_LEAKS", "G3C4_ASAN_DETECT_LEAKS",
+           "MP4_ASAN_DETECT_LEAKS", "AC4_ASAN_DETECT_LEAKS",
+           "AMD4_ASAN_DETECT_LEAKS", "AMD4_TEST_LOADER_FIXTURES")}
     }.items():
         assert field(suite, 6, name) == value
+    assert (
+        f"      - uses: {CHECKOUT}\n"
+        "        with:\n"
+        "          fetch-depth: ${{ matrix.suite == 'wave4-foundations' && '0' || '1' }}\n"
+    ) in suite
     ss = steps(suite)
     assert set(ss) == {"Install host dependencies", "Restore pinned Eshkol toolchain",
         "Select pinned oracle Python", "Install pinned development oracle",
@@ -459,6 +467,39 @@ def check(root, overrides=None):
         "Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root",
     ):
         assert required in g3g_manual_public, required
+    assert targets["test-ci-wave4-after-build"] == [
+        "/usr/bin/bash scripts/test-wave4-foundations-ci.sh"]
+    assert targets["test-wave4-foundations"] == [
+        "/usr/bin/bash scripts/test-wave4-foundations-ci.sh"]
+    assert re.search(r"^test-wave4-foundations:\s*$", make, re.M)
+    wave4_individual_targets = (
+        ("test-mp4", "scripts/test-mp4.sh"),
+        ("test-mp4-mod5", "scripts/test-mp4-mod5.sh"),
+        ("test-mp4-mod5-o2", "scripts/test-mp4-mod5-o2.sh"),
+        ("test-ac4", "scripts/test-ac4.sh"),
+        ("test-ac4-o2-replay", "scripts/test-ac4-o2-replay.sh"),
+        ("test-pa4", "scripts/test-pa4.sh"),
+        ("test-pa4-wider", "scripts/test-pa4-wider.sh"),
+        ("test-pa4-wider-joint", "scripts/test-pa4-wider-joint.sh"),
+        ("test-pa4-wider-m3t", "scripts/test-pa4-wider-m3t.sh"),
+        ("test-amd4", "scripts/test-amd4.sh"),
+    )
+    for target_name, script_path in wave4_individual_targets:
+        assert targets[target_name] == [f"/usr/bin/bash {script_path}"], target_name
+    wave4_ci = read("scripts/test-wave4-foundations-ci.sh")
+    assert "|| true" not in wave4_ci
+    for required in (
+        "set -euo pipefail",
+        "CC=clang-21",
+        "CXX=clang++-21",
+        'MP4_ASAN_DETECT_LEAKS="${MP4_ASAN_DETECT_LEAKS:-1}"',
+        'AC4_ASAN_DETECT_LEAKS="${AC4_ASAN_DETECT_LEAKS:-1}"',
+        'AMD4_ASAN_DETECT_LEAKS="${AMD4_ASAN_DETECT_LEAKS:-1}"',
+        'AMD4_TEST_LOADER_FIXTURES="${AMD4_TEST_LOADER_FIXTURES:-1}"',
+        *(script_path for _, script_path in wave4_individual_targets),
+        "WAVE4-FOUNDATIONS-CI-PASS: gates=%d",
+    ):
+        assert required in wave4_ci, required
     tr3_public = read("scripts/test-tr3-public-installed-linked.sh")
     for required in (
         "set -euo pipefail",

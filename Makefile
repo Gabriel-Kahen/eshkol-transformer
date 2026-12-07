@@ -17,6 +17,7 @@ SHELL := /usr/bin/bash
 	test-ci-tr3-public-after-build test-tr3-public-installed \
 	test-ci-g3g-p2g2-after-build test-g3g-p2g2-public \
 	test-ci-g3g-manual-after-build test-g3g-manual-public \
+	test-ci-wave4-after-build test-wave4-foundations \
 	test-doc5-source test-doc5 \
 	test-ci-topology \
 	test-a0 test-a2 test-b0 test-c1 test-c2 test-c2-codec test-c2-core \
@@ -30,7 +31,8 @@ SHELL := /usr/bin/bash
 	test-e1 test-e1b \
 	test-i1 test-i2 test-i2-native test-k1 test-k2 test-l2 test-l3s test-e3-metrics \
 	test-mod5 test-mod5-aot test-mod5-c2 test-mod5-o2-continuation \
-	test-mp4 test-mp4-mod5 test-ac4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-n2 test-n3k \
+	test-mp4 test-mp4-mod5 test-mp4-mod5-o2 test-ac4 test-ac4-o2-replay \
+	test-pa4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-n2 test-n3k \
 	test-g3s test-o2 test-tr3-o test-p1 test-p1-native test-python-isolation test-q0 \
 	test-reference-formats test-t1 test-t2 test-t2-trainer test-t2-native-corpus test-data4-pipeline \
 	test-beam-search test-constrained-decode test-paged-kv test-spec-decode \
@@ -168,6 +170,7 @@ test-after-build:
 	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
 	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
 	/usr/bin/bash scripts/test-g3g-manual-ci.sh --host
+	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
 
 test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test.sh
@@ -210,6 +213,7 @@ test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test-tr3-public-installed-linked.sh --host
 	/usr/bin/bash scripts/test-g3g-p2g2-ci.sh --host
 	/usr/bin/bash scripts/test-g3g-manual-ci.sh --host
+	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
 
 test-acceptance-c2-after-build:
 	/usr/bin/bash scripts/test-c2.sh
@@ -312,6 +316,12 @@ test-ci-g3g-manual-after-build:
 test-g3g-manual-public: configure
 	/usr/bin/bash scripts/test-g3g-manual-ci.sh --host
 
+test-ci-wave4-after-build:
+	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
+
+test-wave4-foundations:
+	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
+
 test-ci-topology:
 	/usr/bin/bash scripts/check-ci-topology.sh
 
@@ -342,8 +352,17 @@ test-mod5-c2:
 test-mp4-mod5:
 	/usr/bin/bash scripts/test-mp4-mod5.sh
 
+test-mp4-mod5-o2:
+	/usr/bin/bash scripts/test-mp4-mod5-o2.sh
+
 test-ac4:
 	/usr/bin/bash scripts/test-ac4.sh
+
+test-ac4-o2-replay:
+	/usr/bin/bash scripts/test-ac4-o2-replay.sh
+
+test-pa4:
+	/usr/bin/bash scripts/test-pa4.sh
 
 test-pa4-wider:
 	/usr/bin/bash scripts/test-pa4-wider.sh

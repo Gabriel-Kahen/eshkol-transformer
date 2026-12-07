@@ -366,7 +366,7 @@ class EvidenceTests(unittest.TestCase):
         )
 
     def test_suite_inventory_includes_optimizer_after_native_numerics(self) -> None:
-        self.assertEqual(len(evidence.SUITES), 26)
+        self.assertEqual(len(evidence.SUITES), 27)
         index = evidence.SUITES.index("native-numerics")
         self.assertEqual(evidence.SUITES[index + 1], "native-optimizer")
         index = evidence.SUITES.index("shard-loader")
@@ -374,6 +374,55 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(evidence.SUITES[index + 2], "tr3-public-installed")
         self.assertEqual(evidence.SUITES[index + 3], "g3g-p2g2-public")
         self.assertEqual(evidence.SUITES[index + 4], "g3g-manual-public")
+        self.assertEqual(evidence.SUITES[index + 5], "wave4-foundations")
+
+    def test_pre_wave4_foundations_suite_jobs_and_reports_cannot_be_reused(self) -> None:
+        for mode in ("manual", "push", "docs-base"):
+            for mutation in ("missing-job", "skipped-job", "duplicate-job", "old-report", "old-run"):
+                with self.subTest(mode=mode, mutation=mutation):
+                    responses = {"manual": successful_responses,
+                                 "push": successful_push_responses,
+                                 "docs-base": successful_docs_push_responses}[mode]()
+                    all_jobs = jobs()
+                    wave4_job = next(
+                        job for job in all_jobs
+                        if str(job["name"]).endswith("Supported suite / wave4-foundations")
+                    )
+                    if mutation in ("missing-job", "old-run"):
+                        all_jobs.remove(wave4_job)
+                    elif mutation == "skipped-job":
+                        wave4_job["conclusion"] = "skipped"
+                    elif mutation == "duplicate-job":
+                        all_jobs.append({**wave4_job, "id": 9995})
+                    responses[jobs_path()] = {"total_count": len(all_jobs), "jobs": all_jobs}
+                    if mutation in ("old-report", "old-run"):
+                        changes = {
+                            "suites": [
+                                suite for suite in evidence.SUITES
+                                if suite != "wave4-foundations"
+                            ]
+                        }
+                        if mode == "push":
+                            changes["commit"] = TESTED_COMMIT
+                        elif mode == "docs-base":
+                            changes.update(commit=BASE_TESTED_COMMIT, tree=BASE_TREE)
+                        responses[logs_path()] = report_log(report(**changes))
+                    api = FakeApi(responses)
+                    if mode == "manual":
+                        selected = evidence.select_reuse(
+                            "workflow_dispatch", REPOSITORY, COMMIT, TREE, api
+                        )
+                    else:
+                        options = (
+                            {"prose_only": "true", "push_before": BASE_COMMIT}
+                            if mode == "docs-base" else {}
+                        )
+                        selected = evidence.select_push_reuse(
+                            "push", "refs/heads/main", REPOSITORY,
+                            COMMIT, COMMIT, TREE, api, **options
+                        )
+                    self.assertFalse(selected.reused)
+                    self.assertFalse(selected.docs_verified)
 
     def test_pre_g3g_manual_public_suite_jobs_and_reports_cannot_be_reused(self) -> None:
         for mode in ("manual", "push", "docs-base"):

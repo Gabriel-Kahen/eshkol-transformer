@@ -13,7 +13,72 @@ ENGINE = ".github/workflows/full-coverage.yml"
 
 class TopologyTests(unittest.TestCase):
     def test_current_complete_graph(self):
-        self.assertEqual(check(ROOT), 26)
+        self.assertEqual(check(ROOT), 27)
+
+    def test_wave4_foundations_inventory_and_failure_propagation(self):
+        engine = (ROOT / ENGINE).read_text()
+        make = (ROOT / "Makefile").read_text()
+        ci_script = (ROOT / "scripts/test-wave4-foundations-ci.sh").read_text()
+        entry = ("          - suite: wave4-foundations\n"
+                 "            test_target: test-ci-wave4-after-build\n"
+                 "            timeout: 75\n")
+        command = "/usr/bin/bash scripts/test-wave4-foundations-ci.sh"
+        mutations = [
+            (ENGINE, engine, entry, ""),
+            (ENGINE, engine, entry, entry + entry),
+            (ENGINE, engine, entry, entry.replace("timeout: 75", "timeout: 3")),
+            (ENGINE, engine, entry, entry + "            if: false\n"),
+            (ENGINE, engine, "MP4_ASAN_DETECT_LEAKS: '1'", "MP4_ASAN_DETECT_LEAKS: '0'"),
+            (ENGINE, engine, "AC4_ASAN_DETECT_LEAKS: '1'", "AC4_ASAN_DETECT_LEAKS: '0'"),
+            (ENGINE, engine, "AMD4_ASAN_DETECT_LEAKS: '1'", "AMD4_ASAN_DETECT_LEAKS: '0'"),
+            (ENGINE, engine, "AMD4_TEST_LOADER_FIXTURES: '1'", "AMD4_TEST_LOADER_FIXTURES: '0'"),
+            (ENGINE, engine,
+             "fetch-depth: ${{ matrix.suite == 'wave4-foundations' && '0' || '1' }}",
+             "fetch-depth: 1"),
+            ("Makefile", make, command, ":"),
+            ("Makefile", make, command, command + " || true"),
+            ("Makefile", make, "test-wave4-foundations:\n", "test-wave4-foundations: build\n"),
+            ("Makefile", make, "/usr/bin/bash scripts/test-mp4-mod5-o2.sh", ":"),
+            ("Makefile", make, "/usr/bin/bash scripts/test-ac4-o2-replay.sh", ":"),
+            ("Makefile", make, "/usr/bin/bash scripts/test-pa4.sh", ":"),
+            ("tests/ci/evidence.py", (ROOT / "tests/ci/evidence.py").read_text(),
+             '    "wave4-foundations",\n', ""),
+            ("scripts/test-wave4-foundations-ci.sh", ci_script, "set -euo pipefail", "set -e"),
+            ("scripts/test-wave4-foundations-ci.sh", ci_script,
+             "scripts/test-pa4.sh\n", ""),
+            ("scripts/test-wave4-foundations-ci.sh", ci_script,
+             "scripts/test-amd4.sh\n", ""),
+            ("scripts/test-wave4-foundations-ci.sh", ci_script,
+             "WAVE4-FOUNDATIONS-CI-PASS: gates=%d",
+             "WAVE4-FOUNDATIONS-CI-SKIPPED: gates=%d"),
+            ("scripts/test-wave4-foundations-ci.sh", ci_script,
+             '/usr/bin/bash "${root}/${gate}"',
+             '/usr/bin/bash "${root}/${gate}" || true'),
+        ]
+        for path, text, before, after in mutations:
+            with self.subTest(path=path, mutation=before):
+                self.assertIn(before, text)
+                with self.assertRaises((AssertionError, KeyError)):
+                    check(ROOT, {path: text.replace(before, after)})
+
+        failed = "test-wave4-foundations-ci.sh"
+        for target in ("test-after-build", "test-acceptance-predecessors-after-build",
+                       "test-ci-wave4-after-build", "test-wave4-foundations"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "Makefile").write_text(make)
+                (root / "scripts").mkdir()
+                for name in set(re.findall(r"scripts/([a-zA-Z0-9_.-]+\.sh)", make)):
+                    (root / "scripts" / name).write_text(
+                        "#!/usr/bin/bash\necho " + name + " >> called\n" +
+                        ("exit 73\n" if name == failed else "exit 0\n"))
+                result = subprocess.run(["make", target], cwd=root, capture_output=True,
+                                        text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Error 73", result.stderr)
+                calls = (root / "called").read_text().splitlines()
+                self.assertEqual(calls[-1], failed)
+                self.assertEqual(calls.count(failed), 1)
 
     def test_g3g_manual_public_inventory_and_failure_propagation(self):
         engine = (ROOT / ENGINE).read_text()
