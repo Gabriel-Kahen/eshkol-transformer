@@ -13,7 +13,69 @@ ENGINE = ".github/workflows/full-coverage.yml"
 
 class TopologyTests(unittest.TestCase):
     def test_current_complete_graph(self):
-        self.assertEqual(check(ROOT), 27)
+        self.assertEqual(check(ROOT), 28)
+
+    def test_wave5_native_inventory_and_failure_propagation(self):
+        engine = (ROOT / ENGINE).read_text()
+        make = (ROOT / "Makefile").read_text()
+        ci_script = (ROOT / "scripts/test-wave5-native-ci.sh").read_text()
+        entry = ("          - suite: wave5-native\n"
+                 "            test_target: test-ci-wave5-after-build\n"
+                 "            timeout: 75\n")
+        command = "/usr/bin/bash scripts/test-wave5-native-ci.sh"
+        mutations = [
+            (ENGINE, engine, entry, ""),
+            (ENGINE, engine, entry, entry + entry),
+            (ENGINE, engine, entry, entry.replace("timeout: 75", "timeout: 3")),
+            (ENGINE, engine, entry, entry + "            if: false\n"),
+            (ENGINE, engine, "MOD5_ASAN_DETECT_LEAKS: '1'", "MOD5_ASAN_DETECT_LEAKS: '0'"),
+            (ENGINE, engine, "DIST5_ASAN_DETECT_LEAKS: '1'", "DIST5_ASAN_DETECT_LEAKS: '0'"),
+            (ENGINE, engine, "EVAL5_ASAN_DETECT_LEAKS: '1'", "EVAL5_ASAN_DETECT_LEAKS: '0'"),
+            ("Makefile", make, command, ":"),
+            ("Makefile", make, command, command + " || true"),
+            ("Makefile", make, "test-wave5-native:\n", "test-wave5-native: build\n"),
+            ("Makefile", make, "/usr/bin/bash scripts/test-mod5-width16-storage-copy.sh", ":"),
+            ("Makefile", make, "/usr/bin/bash scripts/test-eval5-g3c4-live-mc.sh", ":"),
+            ("Makefile", make, "/usr/bin/bash scripts/test-io5-quant.sh", ":"),
+            ("Makefile", make, "/usr/bin/bash scripts/test-paged-kv-mod5-gqa.sh", ":"),
+            ("tests/ci/evidence.py", (ROOT / "tests/ci/evidence.py").read_text(),
+             '    "wave5-native",\n', ""),
+            ("scripts/test-wave5-native-ci.sh", ci_script, "set -euo pipefail", "set -e"),
+            ("scripts/test-wave5-native-ci.sh", ci_script,
+             "scripts/test-eval5.sh\n", ""),
+            ("scripts/test-wave5-native-ci.sh", ci_script,
+             "scripts/test-paged-kv-mod5-gqa.sh\n", ""),
+            ("scripts/test-wave5-native-ci.sh", ci_script,
+             "WAVE5-NATIVE-CI-PASS: gates=%d",
+             "WAVE5-NATIVE-CI-SKIPPED: gates=%d"),
+            ("scripts/test-wave5-native-ci.sh", ci_script,
+             '/usr/bin/bash "${root}/${gate}"',
+             '/usr/bin/bash "${root}/${gate}" || true'),
+        ]
+        for path, text, before, after in mutations:
+            with self.subTest(path=path, mutation=before):
+                self.assertIn(before, text)
+                with self.assertRaises((AssertionError, KeyError)):
+                    check(ROOT, {path: text.replace(before, after)})
+
+        failed = "test-wave5-native-ci.sh"
+        for target in ("test-after-build", "test-acceptance-predecessors-after-build",
+                       "test-ci-wave5-after-build", "test-wave5-native"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "Makefile").write_text(make)
+                (root / "scripts").mkdir()
+                for name in set(re.findall(r"scripts/([a-zA-Z0-9_.-]+\.sh)", make)):
+                    (root / "scripts" / name).write_text(
+                        "#!/usr/bin/bash\necho " + name + " >> called\n" +
+                        ("exit 73\n" if name == failed else "exit 0\n"))
+                result = subprocess.run(["make", target], cwd=root, capture_output=True,
+                                        text=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Error 73", result.stderr)
+                calls = (root / "called").read_text().splitlines()
+                self.assertEqual(calls[-1], failed)
+                self.assertEqual(calls.count(failed), 1)
 
     def test_wave4_foundations_inventory_and_failure_propagation(self):
         engine = (ROOT / ENGINE).read_text()

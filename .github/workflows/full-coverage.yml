@@ -72,6 +72,9 @@ jobs:
           - suite: wave4-foundations
             test_target: test-ci-wave4-after-build
             timeout: 75
+          - suite: wave5-native
+            test_target: test-ci-wave5-after-build
+            timeout: 75
           - suite: c2-format
             test_target: test-ci-c2-format-after-build
             timeout: 240
@@ -122,6 +125,9 @@ jobs:
       AC4_ASAN_DETECT_LEAKS: '1'
       AMD4_ASAN_DETECT_LEAKS: '1'
       AMD4_TEST_LOADER_FIXTURES: '1'
+      MOD5_ASAN_DETECT_LEAKS: '1'
+      DIST5_ASAN_DETECT_LEAKS: '1'
+      EVAL5_ASAN_DETECT_LEAKS: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
