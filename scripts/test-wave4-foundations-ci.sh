@@ -50,10 +50,12 @@ gates=(
   scripts/test-mp4-mod5-o2.sh
   scripts/test-ac4.sh
   scripts/test-ac4-o2-replay.sh
+  scripts/test-ac4-mp4-o2.sh
   scripts/test-pa4.sh
   scripts/test-pa4-wider.sh
   scripts/test-pa4-wider-joint.sh
   scripts/test-pa4-wider-m3t.sh
+  scripts/test-pa4-wider-m3t-o2.sh
   scripts/test-amd4.sh
 )
 

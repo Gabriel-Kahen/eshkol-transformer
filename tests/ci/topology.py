@@ -481,10 +481,12 @@ def check(root, overrides=None):
         ("test-mp4-mod5-o2", "scripts/test-mp4-mod5-o2.sh"),
         ("test-ac4", "scripts/test-ac4.sh"),
         ("test-ac4-o2-replay", "scripts/test-ac4-o2-replay.sh"),
+        ("test-ac4-mp4-o2", "scripts/test-ac4-mp4-o2.sh"),
         ("test-pa4", "scripts/test-pa4.sh"),
         ("test-pa4-wider", "scripts/test-pa4-wider.sh"),
         ("test-pa4-wider-joint", "scripts/test-pa4-wider-joint.sh"),
         ("test-pa4-wider-m3t", "scripts/test-pa4-wider-m3t.sh"),
+        ("test-pa4-wider-m3t-o2", "scripts/test-pa4-wider-m3t-o2.sh"),
         ("test-amd4", "scripts/test-amd4.sh"),
     )
     for target_name, script_path in wave4_individual_targets:
@@ -515,6 +517,7 @@ def check(root, overrides=None):
         ("test-dist5", "scripts/test-dist5.sh"),
         ("test-dist5-mod5", "scripts/test-dist5-mod5.sh"),
         ("test-dist5-weighted-sgd", "scripts/test-dist5-weighted-sgd.sh"),
+        ("test-dist5-weighted-o2", "scripts/test-dist5-weighted-o2.sh"),
         ("test-eval5", "scripts/test-eval5.sh"),
         ("test-eval5-g3c4-live-mc", "scripts/test-eval5-g3c4-live-mc.sh"),
         ("test-io5-quant", "scripts/test-io5-quant.sh"),
@@ -526,6 +529,7 @@ def check(root, overrides=None):
         ("test-spec-live-model", "scripts/test-spec-live-model.sh"),
         ("test-paged-kv-model-attention", "scripts/test-paged-kv-model-attention.sh"),
         ("test-paged-kv-mod5-gqa", "scripts/test-paged-kv-mod5-gqa.sh"),
+        ("test-paged-kv-constrained-beam", "scripts/test-paged-kv-constrained-beam.sh"),
     )
     for target_name, script_path in wave5_individual_targets:
         assert targets[target_name] == [f"/usr/bin/bash {script_path}"], target_name

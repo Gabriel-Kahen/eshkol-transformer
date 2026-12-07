@@ -50,6 +50,7 @@ gates=(
   scripts/test-dist5.sh
   scripts/test-dist5-mod5.sh
   scripts/test-dist5-weighted-sgd.sh
+  scripts/test-dist5-weighted-o2.sh
   scripts/test-eval5.sh
   scripts/test-eval5-g3c4-live-mc.sh
   scripts/test-io5-quant.sh
@@ -61,6 +62,7 @@ gates=(
   scripts/test-spec-live-model.sh
   scripts/test-paged-kv-model-attention.sh
   scripts/test-paged-kv-mod5-gqa.sh
+  scripts/test-paged-kv-constrained-beam.sh
 )
 
 passed=0
