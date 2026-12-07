@@ -594,6 +594,351 @@
           (p2g2-generation-result-release! r-after-g)
           (p2g2-generator-close! g-after-g))))))
 
+;;; 5. Manual C=4 prefill! and decode-step! suite:
+;;;    greedy parity, full C=4 cache trajectory (P=2 and P=1), re-prefill reset,
+;;;    detached logits survival across close & checkpoint reload, stale-binding
+;;;    rejection, checkpoint save/reload bit-exact logits parity, and full
+;;;    negative boundary matrix.
+(define (f32-word-finite? word)
+  (and (>= word 0)
+       (<= word 4294967295)
+       (not (= (bitwise-and word 2139095040) 2139095040))))
+
+(define (f32-order-key word)
+  (cond ((= word 2147483648) 0)
+        ((< word 2147483648) word)
+        (else (- 2147483648 word))))
+
+(define (logits-words-valid? words)
+  (and (vector? words)
+       (= (vector-length words) 256)
+       (let loop ((i 0))
+         (if (= i 256)
+             #t
+             (and (f32-word-finite? (vector-ref words i))
+                  (loop (+ i 1)))))))
+
+(define (logits-words-equal? left right)
+  (and (vector? left)
+       (vector? right)
+       (= (vector-length left) 256)
+       (= (vector-length right) 256)
+       (let loop ((i 0))
+         (if (= i 256)
+             #t
+             (and (= (vector-ref left i) (vector-ref right i))
+                  (loop (+ i 1)))))))
+
+(define (logits-f32-argmax words)
+  (let loop ((i 1)
+             (best-idx 0)
+             (best-key (f32-order-key (vector-ref words 0))))
+    (if (= i 256)
+        best-idx
+        (let ((key (f32-order-key (vector-ref words i))))
+          (if (> key best-key)
+              (loop (+ i 1) i key)
+              (loop (+ i 1) best-idx best-key))))))
+
+(define (run-manual-step-suite workdir)
+  (let* ((ckpt-11 (string-append workdir "/model_11.etcp"))
+         (ckpt-0 (string-append workdir "/model_0.etcp"))
+         (model-11 (p2g2-model-create-seeded 11))
+         (model-0 (p2g2-model-create-seeded 0))
+         (model-reloaded (p2g2-model-create-seeded 0))
+         (tok-a (p2g2-generation-token-input-create 65))
+         (tok-b (p2g2-generation-token-input-create 66))
+         (tok-31 (p2g2-generation-token-input-create 31))
+         (tok-209 (p2g2-generation-token-input-create 209))
+         (tok-0 (p2g2-generation-token-input-create 0))
+         (tok-255 (p2g2-generation-token-input-create 255)))
+    (check "manual suite models eval mode"
+           (and (module-eval! model-11)
+                (module-eval! model-0)
+                (module-eval! model-reloaded)))
+    (check "save seed-11 and seed-0 checkpoints for manual suite"
+           (and (eq? (p2g2-model-save-checkpoint! model-11 ckpt-11 #t) #t)
+                (eq? (p2g2-model-save-checkpoint! model-0 ckpt-0 #t) #t)))
+
+    ;; A. Exact greedy parity on seed-11 prompt "AB" (65, 66) -> [31, 209]
+    ;;    and full C=4 cache trajectory 0 -> 2 -> 3 -> 4 + capacity-4 rejection.
+    (let* ((g-gen (p2g2-generator-create model-11 tokenizer
+                    (p2g2-seed-config 'greedy 7 #f)))
+           (r-gen (p2g2-generator-generate! g-gen prompt-c))
+           (gen-ids (vector-ref (p2g2-generation-result-ids r-gen) 2))
+           (g-man (p2g2-generator-create model-11 tokenizer
+                    (p2g2-seed-config 'greedy 7 #f))))
+      (check "seed-11 greedy generate! on AB produces [31, 209]"
+             (and (= (vector-ref gen-ids 0) 31)
+                  (= (vector-ref gen-ids 1) 209)))
+      (check "fresh generator cache-length is 0"
+             (= (p2g2-generator-cache-length g-man) 0))
+      ;; Decode before prefill rejects with invalid-state preserving cache=0.
+      (expect-error "decode-step before prefill rejected"
+        'invalid-state 'p2g2-generator-decode-step!
+        (lambda () (p2g2-generator-decode-step! g-man tok-31)))
+      (check "cache-length stays 0 after decode-before-prefill rejection"
+             (= (p2g2-generator-cache-length g-man) 0))
+      ;; Prefill P=2 "AB" -> cache=2, argmax=31.
+      (let* ((log-p2 (p2g2-generator-prefill! g-man prompt-c))
+             (bits-p2 (p2g2-generation-logits-f32-bits log-p2)))
+        (check "P=2 prefill advances cache 0 -> 2"
+               (= (p2g2-generator-cache-length g-man) 2))
+        (check "P=2 prefill logits valid 256 finite f32 words"
+               (logits-words-valid? bits-p2))
+        (check "P=2 prefill exact f32 argmax matches greedy first token 31"
+               (= (logits-f32-argmax bits-p2) 31))
+        ;; Mutating returned logits vector must not affect stored logits.
+        (let ((orig0 (vector-ref bits-p2 0)))
+          (vector-set! bits-p2 0 (bitwise-and (+ orig0 1) 4294967295))
+          (let ((re-bits (p2g2-generation-logits-f32-bits log-p2)))
+            (check "logits-f32-bits returns fresh detached copy"
+                   (= (vector-ref re-bits 0) orig0))
+            (vector-set! bits-p2 0 orig0)))
+        ;; Reject P=2 input to decode-step! with shape-mismatch preserving cache=2.
+        (expect-error "P=2 input rejected by decode-step!"
+          'shape-mismatch 'p2g2-generator-decode-step!
+          (lambda () (p2g2-generator-decode-step! g-man prompt-c)))
+        (check "cache-length stays 2 after P=2 shape-mismatch rejection"
+               (= (p2g2-generator-cache-length g-man) 2))
+        ;; Step 1: decode-step!(31) -> cache=3, argmax=209.
+        (let* ((log-d1 (p2g2-generator-decode-step! g-man tok-31))
+               (bits-d1 (p2g2-generation-logits-f32-bits log-d1)))
+          (check "first decode-step advances cache 2 -> 3"
+                 (= (p2g2-generator-cache-length g-man) 3))
+          (check "first decode-step logits valid 256 finite f32 words"
+                 (logits-words-valid? bits-d1))
+          (check "first decode-step exact f32 argmax matches greedy second token 209"
+                 (= (logits-f32-argmax bits-d1) 209))
+          ;; Step 2: decode-step!(209) -> cache=4.
+          (let* ((log-d2 (p2g2-generator-decode-step! g-man tok-209))
+                 (bits-d2 (p2g2-generation-logits-f32-bits log-d2)))
+            (check "second decode-step advances cache 3 -> 4"
+                   (= (p2g2-generator-cache-length g-man) 4))
+            (check "second decode-step logits valid 256 finite f32 words"
+                   (logits-words-valid? bits-d2))
+            ;; Capacity-4 rejection preserves cache=4.
+            (expect-error "decode-step at capacity 4 rejected"
+              'invalid-state 'p2g2-generator-decode-step!
+              (lambda () (p2g2-generator-decode-step! g-man tok-0)))
+            (check "cache-length preserved at 4 after capacity rejection"
+                   (= (p2g2-generator-cache-length g-man) 4))
+            ;; Re-prefill resets cache 4 -> 1!
+            (let* ((log-reset (p2g2-generator-prefill! g-man tok-a))
+                   (bits-reset (p2g2-generation-logits-f32-bits log-reset)))
+              (check "re-prefill with P=1 resets cache 4 -> 1"
+                     (= (p2g2-generator-cache-length g-man) 1))
+              (check "re-prefill P=1 logits valid"
+                     (logits-words-valid? bits-reset))
+              ;; B. P=1 -> 3 consecutive manual decode steps (1 -> 2 -> 3 -> 4)
+              ;;    + capacity-4 rejection.
+              (let* ((log-p1-d1 (p2g2-generator-decode-step! g-man tok-b))
+                     (bits-p1-d1 (p2g2-generation-logits-f32-bits log-p1-d1))
+                     (c2 (p2g2-generator-cache-length g-man))
+                     (log-p1-d2 (p2g2-generator-decode-step! g-man tok-31))
+                     (bits-p1-d2 (p2g2-generation-logits-f32-bits log-p1-d2))
+                     (c3 (p2g2-generator-cache-length g-man))
+                     (log-p1-d3 (p2g2-generator-decode-step! g-man tok-209))
+                     (bits-p1-d3 (p2g2-generation-logits-f32-bits log-p1-d3))
+                     (c4 (p2g2-generator-cache-length g-man)))
+                (check "P=1 trajectory advances cache 1 -> 2 -> 3 -> 4"
+                       (and (= c2 2) (= c3 3) (= c4 4)))
+                (check "P=1 + decode(B) matches P=2(AB) argmax=31 and decode(31) argmax=209"
+                       (and (logits-words-valid? bits-p1-d1)
+                            (logits-words-valid? bits-p1-d2)
+                            (logits-words-valid? bits-p1-d3)
+                            (= (logits-f32-argmax bits-p1-d1) 31)
+                            (= (logits-f32-argmax bits-p1-d2) 209)))
+                (expect-error "P=1 trajectory decode-step at capacity 4 rejected"
+                  'invalid-state 'p2g2-generator-decode-step!
+                  (lambda () (p2g2-generator-decode-step! g-man tok-255)))
+                (check "P=1 trajectory cache preserved at 4"
+                       (= (p2g2-generator-cache-length g-man) 4))
+                (check "release P=1 trajectory logits"
+                       (and (p2g2-generation-tensor-release! log-reset)
+                            (p2g2-generation-tensor-release! log-p1-d1)
+                            (p2g2-generation-tensor-release! log-p1-d2)
+                            (p2g2-generation-tensor-release! log-p1-d3))))
+
+              ;; C. Checkpoint save/reload parity: seed-11 saved & reloaded into
+              ;;    seed-0 yields bit-exact identical 256-word prefill AND decode-step logits.
+              (let* ((g-zero (p2g2-generator-create model-0 tokenizer
+                               (p2g2-seed-config 'greedy 7 #f)))
+                     (log-z0 (p2g2-generator-prefill! g-zero prompt-c))
+                     (bits-z0 (p2g2-generation-logits-f32-bits log-z0)))
+                (check "seed-0 prefill logits differ from seed-11 before reload"
+                       (not (logits-words-equal? bits-z0 bits-p2)))
+                (check "load seed-11 checkpoint into seed-0 model"
+                       (eq? (p2g2-model-load-checkpoint! model-reloaded ckpt-11) #t))
+                (let* ((g-rel (p2g2-generator-create model-reloaded tokenizer
+                                (p2g2-seed-config 'greedy 7 #f)))
+                       (log-r-p2 (p2g2-generator-prefill! g-rel prompt-c))
+                       (bits-r-p2 (p2g2-generation-logits-f32-bits log-r-p2))
+                       (log-r-d1 (p2g2-generator-decode-step! g-rel tok-31))
+                       (bits-r-d1 (p2g2-generation-logits-f32-bits log-r-d1)))
+                  (check "reloaded seed-11 prefill logits match bit-for-bit (256 words)"
+                         (logits-words-equal? bits-r-p2 bits-p2))
+                  (check "reloaded seed-11 decode-step logits match bit-for-bit (256 words)"
+                         (logits-words-equal? bits-r-d1 bits-d1))
+                  (check "release reload parity owners"
+                         (and (p2g2-generation-tensor-release! log-r-p2)
+                              (p2g2-generation-tensor-release! log-r-d1)
+                              (p2g2-generator-close! g-rel))))
+
+                ;; D. Stale-binding rejection & detached logits survival across
+                ;;    generator close AND model checkpoint reload!
+                (let* ((g-stale (p2g2-generator-create model-reloaded tokenizer
+                                  (p2g2-seed-config 'greedy 7 #f)))
+                       (log-survive (p2g2-generator-prefill! g-stale prompt-c))
+                       (bits-before (p2g2-generation-logits-f32-bits log-survive)))
+                  (check "stale test prefill sets cache-length to 2"
+                         (= (p2g2-generator-cache-length g-stale) 2))
+                  ;; Load seed-0 weights into model-reloaded while g-stale has cached seed-11 KV!
+                  (check "overwrite model-reloaded with seed-0 weights"
+                         (eq? (p2g2-model-load-checkpoint! model-reloaded ckpt-0) #t))
+                  ;; Detached logits survive model checkpoint reload bit-for-bit!
+                  (check "detached logits survive model checkpoint reload bit-for-bit"
+                         (logits-words-equal?
+                           (p2g2-generation-logits-f32-bits log-survive)
+                           bits-before))
+                  ;; Stale decode-step MUST reject with invalid-state before mutating cache!
+                  (expect-error "decode-step rejects stale binding after weight reload"
+                    'invalid-state 'p2g2-generator-decode-step!
+                    (lambda () (p2g2-generator-decode-step! g-stale tok-31)))
+                  (check "cache-length preserved at 2 after stale-binding rejection"
+                         (= (p2g2-generator-cache-length g-stale) 2))
+                  ;; Fresh prefill! on same generator succeeds with new seed-0 weights!
+                  (let* ((log-fresh (p2g2-generator-prefill! g-stale prompt-c))
+                         (bits-fresh (p2g2-generation-logits-f32-bits log-fresh)))
+                    (check "fresh prefill after reload matches seed-0 bit-for-bit"
+                           (and (= (p2g2-generator-cache-length g-stale) 2)
+                                (logits-words-equal? bits-fresh bits-z0)))
+                    ;; Close generator and verify detached logits survive close bit-for-bit!
+                    (check "close stale-test generator"
+                           (p2g2-generator-close! g-stale))
+                    (check "detached logits survive generator close bit-for-bit"
+                           (and (logits-words-equal?
+                                  (p2g2-generation-logits-f32-bits log-survive)
+                                  bits-before)
+                                (logits-words-equal?
+                                  (p2g2-generation-logits-f32-bits log-fresh)
+                                  bits-z0)))
+                    ;; Idempotent tensor-release! on logits + dead logits rejection.
+                    (check "logits tensor-release! is idempotent"
+                           (and (p2g2-generation-tensor-release! log-survive)
+                                (p2g2-generation-tensor-release! log-survive)
+                                (p2g2-generation-tensor-release! log-fresh)
+                                (p2g2-generation-tensor-release! log-fresh)))
+                    (expect-error "dead logits rejected by logits-f32-bits"
+                      'invalid-state 'p2g2-generation-logits-f32-bits
+                      (lambda () (p2g2-generation-logits-f32-bits log-survive)))))
+                (check "release seed-0 reference owners"
+                       (and (p2g2-generation-tensor-release! log-z0)
+                            (p2g2-generator-close! g-zero)))))
+
+            (check "release P=2 trajectory logits"
+                   (and (p2g2-generation-tensor-release! log-p2)
+                        (p2g2-generation-tensor-release! log-d1)
+                        (p2g2-generation-tensor-release! log-d2))))))
+      (check "release greedy parity generators and result"
+             (and (p2g2-generation-result-release! r-gen)
+                  (p2g2-generator-close! g-gen)
+                  (p2g2-generator-close! g-man))))
+
+    ;; E. Manual negative boundary matrix (exact categories, operations, cause #f).
+    (let ((foreign (vector 'foreign))
+          (forged-logits (vector 'g3c4-p2g2-logits-private)))
+      ;; Token input creation bounds and type checks.
+      (expect-error "token -1 rejected"
+        'invalid-argument 'p2g2-generation-token-input-create
+        (lambda () (p2g2-generation-token-input-create -1)))
+      (expect-error "token 256 rejected"
+        'invalid-argument 'p2g2-generation-token-input-create
+        (lambda () (p2g2-generation-token-input-create 256)))
+      (expect-error "string token rejected"
+        'invalid-argument 'p2g2-generation-token-input-create
+        (lambda () (p2g2-generation-token-input-create "a")))
+      (expect-error "boolean token rejected"
+        'invalid-argument 'p2g2-generation-token-input-create
+        (lambda () (p2g2-generation-token-input-create #f)))
+
+      ;; Forged/wrong-kind logits, generator, and input checks.
+      (expect-error "forged logits rejected by logits-f32-bits"
+        'invalid-argument 'p2g2-generation-logits-f32-bits
+        (lambda () (p2g2-generation-logits-f32-bits forged-logits)))
+      (expect-error "input rejected as logits by logits-f32-bits"
+        'invalid-argument 'p2g2-generation-logits-f32-bits
+        (lambda () (p2g2-generation-logits-f32-bits tok-a)))
+      (expect-error "forged generator rejected by cache-length"
+        'invalid-argument 'p2g2-generator-cache-length
+        (lambda () (p2g2-generator-cache-length foreign)))
+      (expect-error "input rejected as generator by cache-length"
+        'invalid-argument 'p2g2-generator-cache-length
+        (lambda () (p2g2-generator-cache-length tok-a)))
+      (expect-error "forged generator rejected by prefill!"
+        'invalid-argument 'p2g2-generator-prefill!
+        (lambda () (p2g2-generator-prefill! foreign prompt-c)))
+      (expect-error "forged generator rejected by decode-step!"
+        'invalid-argument 'p2g2-generator-decode-step!
+        (lambda () (p2g2-generator-decode-step! foreign tok-a)))
+
+      ;; Train-mode, wrong-kind input, released input, and closed generator checks.
+      (let* ((g-neg (p2g2-generator-create model-11 tokenizer
+                      (p2g2-seed-config 'greedy 7 #f)))
+             (log-neg (p2g2-generator-prefill! g-neg tok-a))
+             (dead-tok (p2g2-generation-token-input-create 7)))
+        (check "release dead-tok idempotently"
+               (and (p2g2-generation-tensor-release! dead-tok)
+                    (p2g2-generation-tensor-release! dead-tok)))
+        (expect-error "forged input rejected by prefill!"
+          'invalid-argument 'p2g2-generator-prefill!
+          (lambda () (p2g2-generator-prefill! g-neg foreign)))
+        (expect-error "logits rejected as input by prefill!"
+          'invalid-argument 'p2g2-generator-prefill!
+          (lambda () (p2g2-generator-prefill! g-neg log-neg)))
+        (expect-error "logits rejected as input by decode-step!"
+          'invalid-argument 'p2g2-generator-decode-step!
+          (lambda () (p2g2-generator-decode-step! g-neg log-neg)))
+        (expect-error "released token input rejected by prefill!"
+          'invalid-state 'p2g2-generator-prefill!
+          (lambda () (p2g2-generator-prefill! g-neg dead-tok)))
+        (expect-error "released token input rejected by decode-step!"
+          'invalid-state 'p2g2-generator-decode-step!
+          (lambda () (p2g2-generator-decode-step! g-neg dead-tok)))
+        ;; Train-mode rejection on prefill! and decode-step! preserving cache=1.
+        (check "switch model-11 to train mode" (module-train! model-11))
+        (expect-error "train-mode model rejected by prefill!"
+          'invalid-state 'p2g2-generator-prefill!
+          (lambda () (p2g2-generator-prefill! g-neg tok-b)))
+        (expect-error "train-mode model rejected by decode-step!"
+          'invalid-state 'p2g2-generator-decode-step!
+          (lambda () (p2g2-generator-decode-step! g-neg tok-b)))
+        (check "cache-length stays 1 after train-mode rejections"
+               (= (p2g2-generator-cache-length g-neg) 1))
+        (check "restore model-11 to eval mode" (module-eval! model-11))
+        ;; Close generator and verify cache-length, prefill!, decode-step! reject.
+        (check "release log-neg and close g-neg"
+               (and (p2g2-generation-tensor-release! log-neg)
+                    (p2g2-generator-close! g-neg)))
+        (expect-error "closed generator rejected by cache-length"
+          'invalid-state 'p2g2-generator-cache-length
+          (lambda () (p2g2-generator-cache-length g-neg)))
+        (expect-error "closed generator rejected by prefill!"
+          'invalid-state 'p2g2-generator-prefill!
+          (lambda () (p2g2-generator-prefill! g-neg tok-a)))
+        (expect-error "closed generator rejected by decode-step!"
+          'invalid-state 'p2g2-generator-decode-step!
+          (lambda () (p2g2-generator-decode-step! g-neg tok-a)))))
+
+    (check "release all manual suite token inputs idempotently"
+           (and (p2g2-generation-tensor-release! tok-a)
+                (p2g2-generation-tensor-release! tok-a)
+                (p2g2-generation-tensor-release! tok-b)
+                (p2g2-generation-tensor-release! tok-31)
+                (p2g2-generation-tensor-release! tok-209)
+                (p2g2-generation-tensor-release! tok-0)
+                (p2g2-generation-tensor-release! tok-255)))))
+
 (let ((args (cdr (command-line))))
   (if (not (and (pair? args) (null? (cdr args)) (string? (car args))))
       (begin
@@ -604,7 +949,8 @@
         (run-greedy-suite)
         (run-categorical-suite)
         (run-negative-suite)
-        (run-checkpoint-suite (car args)))))
+        (run-checkpoint-suite (car args))
+        (run-manual-step-suite (car args)))))
 
 ;;; Cleanly release all remaining owned inputs and verify idempotent release.
 (check "release prompt-a/b/c idempotently"

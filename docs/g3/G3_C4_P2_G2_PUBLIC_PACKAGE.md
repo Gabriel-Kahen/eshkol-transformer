@@ -3,16 +3,19 @@
 Status: implemented and qualified in the pinned `fe9dfd52` Ubuntu 22.04 x86-64 /
 LLVM 21.1.8 strict-AOT container. This delivers the separate, localized,
 separately-linked installed public `G3-G` `P2/G2` package gate referenced at the
-end of [G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md](G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md)
-while keeping the existing `P1/G1` `G3-G`, `G3-G G0`, `G3-G manual`, and `CLI3`
-installed packages and `src/eshkol_transformer/g3c4_model_owner.c` at zero drift.
+end of [G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md](G3_C4_P2_G2_ESHKOL_TERMINAL_CLOSE_CONTRACT.md),
+including public `C=4` manual `prefill!` / `decode-step!` support (feature-gated
+strictly under `ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE` for the `g3g_p2g2` tuple
+only), while keeping the existing `P1/G1` `G3-G`, `G3-G G0`, `G3-G manual`,
+`CLI3` installed packages, and feature-off `g3c4_model_owner.c` builds at zero
+drift.
 
 ## Package Boundary & Public Surface
 
 - **Archive**: `libeshkol_transformer_g3g_p2g2.a` containing the single
   localized relocatable object `g3g_p2g2_package.o`.
 - **Public facade**: `lib/transformer/generation_p2g2.esk` (requiring only
-  `transformer.error_consumer`, exporting 15 boxed fixed-arity wrappers over
+  `transformer.error_consumer`, exporting 20 boxed fixed-arity wrappers over
   `et_e1b_public_g3_p2g2_*_v1`):
   - `p2g2-model-create-seeded` (`seed` -> authentic `diagnostic-c4` P1 module
     compatible with `transformer.module` `module-eval!`, `module-train!`,
@@ -37,16 +40,32 @@ installed packages and `src/eshkol_transformer/g3c4_model_owner.c` at zero drift
     owner cleanly before returning)
   - `p2g2-generation-input-create` (`encoded` sealed T1 `[1,2]` tensor -> owned
     P2 input)
+  - `p2g2-generation-token-input-create` (`token` exact integer `0..255` -> owned
+    `i64[1,1]` token input usable by `p2g2-generator-prefill!` and
+    `p2g2-generator-decode-step!`, releasable via
+    `p2g2-generation-tensor-release!`)
   - `p2g2-generator-generate!` (`generator`, `input` -> detached
     `p2g2-facade-result` owner; strictly releases internal terminal outputs
     before publication)
+  - `p2g2-generator-prefill!` (`generator`, `input` (`P=1` or `P=2`) -> detached
+    owned `f32[1,256]` logits handle; resets and commits the `C=4` KV cache to
+    length `P` and binds the active parameter snapshot atomically)
+  - `p2g2-generator-decode-step!` (`generator`, `token-input` (`P=1`) ->
+    detached owned `f32[1,256]` logits handle; validates idle cache, parameter
+    binding freshness against weight reloads, and committed cache length
+    `L in 1..3`, executes the exact 21-role `C=4` single-token forward matching
+    `et_g3c4_private_token_forward_v1`, and commits `L -> L + 1` atomically)
+  - `p2g2-generation-logits-f32-bits` (`logits` -> fresh detached 256-element
+    vector of exact IEEE-754 binary32 uint32 bit words)
+  - `p2g2-generator-cache-length` (`generator` -> committed A2 KV cache length
+    `0..4`)
   - `p2g2-generation-result-token-count` (`result` -> `1` or `2`)
   - `p2g2-generation-result-stop-reason` (`result` -> `'eos` or `'max-new-tokens`)
   - `p2g2-generation-result-ids` (`result` -> batched `#(count (1 count) #(id0 ...))`)
   - `p2g2-generation-result-text` (`result` -> `(list bytevector)` of 1 or 2 raw bytes)
   - `p2g2-generation-result-cache-length` (`result` -> `3` or `4`)
   - `p2g2-generation-result-rng` (`result` -> fresh detached 5-slot Philox RNG snapshot)
-  - `p2g2-generation-tensor-release!` (`input` -> `#t`, idempotent)
+  - `p2g2-generation-tensor-release!` (`input` or `logits` -> `#t`, idempotent)
   - `p2g2-generation-result-release!` (`result` -> `#t`, idempotent)
   - `p2g2-generator-close!` (`generator` -> `#t`, idempotent)
 - **Staged public facades (`facades/`)**: 8 canonical public modules
@@ -57,8 +76,8 @@ installed packages and `src/eshkol_transformer/g3c4_model_owner.c` at zero drift
   Ordinary public callers import only `transformer.*` facades and link only
   `-L <artifact> --lib eshkol_transformer_g3g_p2g2`.
 - **Symbol localization & isolation**:
-  - `nm -g --defined-only g3g_p2g2_package.o` exports exactly the 108 declared
-    public symbols (6 `et_e1b_error_*_v1` + 87 M3 base `et_e1b_public_*_v1` + 15
+  - `nm -g --defined-only g3g_p2g2_package.o` exports exactly the 113 declared
+    public symbols (6 `et_e1b_error_*_v1` + 87 M3 base `et_e1b_public_*_v1` + 20
     `et_e1b_public_g3_p2g2_*_v1`) and zero `et_e1b_private_*`,
     `et_g3c4_private_*`, `et_g3t_private_*`, or `et_g3t_test_*` symbols.
   - Zero `*_TESTING` macros are compiled into `g3g_p2g2_package.o`.
@@ -99,40 +118,47 @@ Verified in pinned container `eshkol-checked-promotion-llvm21:20260922`
 `--network none --memory=6g`):
 
 - **Archive build & manifests**: `libeshkol_transformer_g3g_p2g2.a` (sha256
-  `db5f4478757b909af272a9c85f7e93a9fc67370f577ca4a6720c1304cbd30e0d`) matched all
-  9 exact manifests (`defined_symbols` 108, `public_exports` 102,
-  `public_strings` 108, `undefined_symbols` 171, `source_closure` 35,
+  `a9ac7c75e6339fa237bfe54e2b8fd8442e7cb24a4afaeb09d7a943c04179b30a`) matched all
+  9 exact manifests (`defined_symbols` 113, `public_exports` 107,
+  `public_strings` 113, `undefined_symbols` 171, `source_closure` 35,
   `native_source_closure` 55, `native_objects` 6, `archive_members` 1,
   `facades` 8), rejected mixed package tuples, and exported zero private/test
   symbols.
 - **Public caller closure & API surface**:
   - `tests/g3g_p2g2/compile_api.esk`: depfile closure PASS (5 files, staged
-    public facades only), `nm -u compile_api.o` matched all 15
+    public facades only), `nm -u compile_api.o` matched all 20
     `et_e1b_public_g3_p2g2_*_v1` symbols with zero private/test symbol leaks.
   - `tests/g3g_p2g2/public_runtime.esk`: depfile closure PASS (6 files, staged
     public facades only).
 - **Public AOT runtime (`tests/g3g_p2g2/public_runtime.esk`)**:
-  - Normal (`ESHKOL_ARENA_POISON=1`): `G3G-P2G2-PUBLIC-PASS: checks=173`, empty stderr.
+  - Normal (`ESHKOL_ARENA_POISON=1`): `G3G-P2G2-PUBLIC-PASS: checks=243`, empty stderr.
   - Repeat (`ESHKOL_ARENA_POISON=1`): byte-identical stdout, empty stderr.
   - ASan/UBSan/LSan (`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`,
     `UBSAN_OPTIONS=halt_on_error=1`, `ESHKOL_ARENA_POISON=1`): byte-identical
-    stdout (`checks=173`), empty stderr, zero leaks.
+    stdout (`checks=243`), empty stderr, zero leaks.
   - Covers all 3 multi-token + EOS branches (`1`-token first-EOS `cache=3`,
     `2`-token second-EOS `cache=4`, `2`-token non-EOS `'max-new-tokens`
     `cache=4`) in both `greedy` and `categorical` modes, detached RNG
     continuation (`:rng` snapshot replay parity), detached copy immutability,
     detached survival across `p2g2-generator-close!`, idempotent releases,
     atomic C1 checkpoint save/overwrite/reload parity (`0600` non-executable,
-    zero `.et-c1-*.tmp` leftovers), and negative E1 boundary checks (`cause #f`)
+    zero `.et-c1-*.tmp` leftovers), manual `C=4` `prefill!` / `decode-step!`
+    greedy parity (`[31, 209]` via exact binary32 uint32 comparison), `P=2`
+    (`0 -> 2 -> 3 -> 4`) and `P=1` (`0 -> 1 -> 2 -> 3 -> 4`) trajectories plus
+    capacity-4 rejection, re-prefill reset (`4 -> 1`), detached logits survival
+    across generator close and model checkpoint reload, stale-binding rejection
+    after weight reload, checkpoint save/reload bit-exact 256-word prefill and
+    decode-step logits parity, and negative E1 boundary checks (`cause #f`)
     for forged shells, wrong prompt lengths (`0`/`1`/`3`), wrong
     `:max-new-tokens` (`1`/`3`), invalid `:eos` (`256`/`-1`), malformed `:rng`,
     train-mode model rejection, closed generator, released input, released
-    result accessors, forged/invalid-path/non-boolean checkpoint arguments,
-    existing-file overwrite rejection, missing file, and corrupt checkpoint
-    failure atomicity.
+    result/logits accessors, decode-before-prefill, `P=2` decode-step
+    `shape-mismatch`, out-of-range/non-int token inputs, forged/invalid-path/
+    non-boolean checkpoint arguments, existing-file overwrite rejection, missing
+    file, and corrupt checkpoint failure atomicity.
 - **Deterministic rebuild**: two independent fresh container builds produced
   **byte-identical** `libeshkol_transformer_g3g_p2g2.a` archives (both sha256
-  `db5f4478757b909af272a9c85f7e93a9fc67370f577ca4a6720c1304cbd30e0d`) and
+  `a9ac7c75e6339fa237bfe54e2b8fd8442e7cb24a4afaeb09d7a943c04179b30a`) and
   identical symbol/export/closure manifests.
 - **Repository regression gates**: `make test-python-isolation` (5/5),
   `make test-ci-topology` (PASS), `bash -n` on all modified scripts,
@@ -279,7 +305,7 @@ commands).
       `Ignoring ESHKOL_AOT_MODULE_CACHE_DIR under a forbidden temp root`.
     - Executes `scripts/test-g3g-p2g2-public.sh --host <ev>/g3g` (double-build determinism,
       9 manifests, depfile closure, 0 private leaks, normal/repeat/ASan+UBSan+LSan ->
-      `G3G-P2G2-PUBLIC-PASS: checks=173`), then reuses `<ev>/g3g/installed` to execute
+      `G3G-P2G2-PUBLIC-PASS: checks=243`), then reuses `<ev>/g3g/installed` to execute
       `scripts/test-cli3-p2g2-generate.sh --host <ev>/cli <ev>/g3g/installed` (closure,
       0 private leaks, normal/repeat/ASan+UBSan+LSan including fresh-process C1 checkpoint
       save/reload -> `CLI3-P2G2-GENERATE-PASS: positive=22 negative=48`).
@@ -298,7 +324,7 @@ commands).
   - `tests/ci/test_g3g_p2g2_gate.py`: 7/7 PASS.
   - `bash scripts/test-g3g-p2g2-ci.sh --host /out`: PASS
     (`G3-G P2/G2 deterministic archive: BYTE-IDENTICAL`,
-    `G3G-P2G2-PUBLIC-PASS: checks=173`,
+    `G3G-P2G2-PUBLIC-PASS: checks=243`,
     `CLI3-P2G2-GENERATE-PASS: positive=22 negative=48`,
-    `G3G-P2G2-CI-PASS: public=173 cli_positive=22 cli_negative=48 evidence=/out`),
+    `G3G-P2G2-CI-PASS: public=243 cli_positive=22 cli_negative=48 evidence=/out`),
     zero `.deps` cache leftovers.

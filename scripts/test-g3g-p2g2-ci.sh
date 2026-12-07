@@ -157,9 +157,9 @@ for compile_stderr in \
   fi
 done
 
-grep -Fx 'G3G-P2G2-PUBLIC-PASS: checks=173' "${evidence}/g3g/normal.stdout" >/dev/null || \
+grep -Fx 'G3G-P2G2-PUBLIC-PASS: checks=243' "${evidence}/g3g/normal.stdout" >/dev/null || \
   die "G3-G P2/G2 public package pass banner mismatch"
 grep -Fx 'CLI3-P2G2-GENERATE-PASS: positive=22 negative=48' "${evidence}/cli/gate.stdout" >/dev/null || \
   die "CLI3 P2/G2 generate pass banner mismatch"
 
-printf 'G3G-P2G2-CI-PASS: public=173 cli_positive=22 cli_negative=48 evidence=%s\n' "${evidence}"
+printf 'G3G-P2G2-CI-PASS: public=243 cli_positive=22 cli_negative=48 evidence=%s\n' "${evidence}"

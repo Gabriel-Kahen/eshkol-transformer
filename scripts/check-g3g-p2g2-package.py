@@ -18,8 +18,8 @@ facades = (manifest / "g3g_p2g2_package_facades.txt").read_text().splitlines()
 archive_members = (manifest / "g3g_p2g2_package_archive_members.txt").read_text().splitlines()
 native_objects = (manifest / "g3g_p2g2_package_native_objects.txt").read_text().splitlines()
 
-assert len(exports) == 102 and exports == sorted(set(exports))
-assert len(strings) == 108 and strings == sorted(set(strings))
+assert len(exports) == 107 and exports == sorted(set(exports))
+assert len(strings) == 113 and strings == sorted(set(strings))
 assert defined == strings
 assert archive_members == ["g3g_p2g2_package.o"]
 assert len(native_objects) == 6
@@ -30,7 +30,12 @@ stems = (
     "model_load_checkpoint",
     "generator_create",
     "generator_generate",
+    "generator_prefill",
+    "generator_decode_step",
+    "generator_cache_length",
     "generation_input_create",
+    "generation_token_input_create",
+    "generation_logits_f32_bits",
     "generation_result_token_count",
     "generation_result_stop_reason",
     "generation_result_ids",
@@ -45,7 +50,7 @@ added_public = {f"et_e1b_public_g3_p2g2_{stem}_v1" for stem in stems}
 assert set(exports) == set((manifest / "m3_package_public_exports.txt").read_text().splitlines()) | added_public
 added_private = {f"et_e1b_private_g3_p2g2_{stem}_cabi_v1" for stem in stems}
 assert {line.split()[1] for line in renames if line.startswith("g3g-p2g2-public-")} == added_private
-assert len([line for line in renames if "et_e1b_private_g3_p2g2_" in line]) == 15
+assert len([line for line in renames if "et_e1b_private_g3_p2g2_" in line]) == 20
 assert set(strings) == set((manifest / "m3_package_public_strings.txt").read_text().splitlines()) | added_public
 
 assert len(facades) == 8 and facades == sorted(set(facades))
@@ -72,7 +77,12 @@ expected_provides = [
     "p2g2-model-load-checkpoint!",
     "p2g2-generator-create",
     "p2g2-generator-generate!",
+    "p2g2-generator-prefill!",
+    "p2g2-generator-decode-step!",
+    "p2g2-generator-cache-length",
     "p2g2-generation-input-create",
+    "p2g2-generation-token-input-create",
+    "p2g2-generation-logits-f32-bits",
     "p2g2-generation-result-token-count",
     "p2g2-generation-result-stop-reason",
     "p2g2-generation-result-ids",
@@ -89,15 +99,20 @@ assert "(require transformer.error_consumer)" in facade
 for name in expected_provides:
     assert facade.count(f"(define ({name} ") == 1
 
-assert bridge.count("et_e1b_ensure_private_initialized_v1();") == 15
+assert bridge.count("et_e1b_ensure_private_initialized_v1();") == 20
 for stem in stems:
     assert f"et_e1b_public_g3_p2g2_{stem}_v1(" in bridge
     assert f"et_e1b_private_g3_p2g2_{stem}_cabi_v1(" in bridge
 
-assert wrapper.count("(g3g-p2g2-public-boundary '") == 15
+assert wrapper.count("(g3g-p2g2-public-boundary '") == 20
 assert "(vector-set! g3c4-p2g2-ownership-gate 0 #t)" in wrapper
 assert "(g3c4-p2g2-facade-generator-create" in wrapper
 assert "(g3c4-p2g2-facade-generate! generator input)" in wrapper
+assert "(g3g-p2g2-native-token-input-create token)" in wrapper
+assert "(g3g-p2g2-native-manual-prefill" in wrapper
+assert "(g3g-p2g2-native-manual-decode-step" in wrapper
+assert "(g3g-p2g2-native-logits-word native index)" in wrapper
+assert "(g3g-p2g2-native-generator-cache-length" in wrapper
 assert "(g3c4-rng-release-internal! transient-rng)" in wrapper
 assert "(g3c4-model-entry-live model 'p2g2-model-save-checkpoint! #f)" in wrapper
 assert "(g3c4-model-entry-live model 'p2g2-model-load-checkpoint! #f)" in wrapper

@@ -250,6 +250,19 @@ int64_t et_g3c4_private_p2g2_terminal_ids_clone_copy_v1(
 int64_t et_g3c4_private_p2g2_terminal_ids_clone_release_v1(void *clone);
 #endif
 
+#ifdef ET_G3C4_P2_G2_MANUAL_STEP_PRIVATE
+/* Source-private P2/G2 manual C=4 prefill/decode-step and detached f32[1,256]
+ * logits readback primitives. Enabled only for the g3g_p2g2 package aggregate. */
+void *et_g3c4_private_p2g2_token_input_create_v1(int64_t token);
+void *et_g3c4_private_p2g2_manual_prefill_v1(
+    void *context, void *input);
+void *et_g3c4_private_p2g2_manual_decode_step_v1(
+    void *context, void *input);
+int64_t et_g3c4_private_p2g2_logits_word_v1(
+    void *logits, int64_t index);
+int64_t et_g3c4_private_p2g2_generator_cache_length_v1(void *context);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
