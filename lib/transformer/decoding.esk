@@ -1,0 +1,481 @@
+;;; Installed Wave 5 public Eshkol decoding facade (`transformer.decoding`).
+;;; Exposes opaque handle-owned PKV5 (context-bound CoW paged KV), CD5/BCD5
+;;; (byte-DFA constrained beam search over native T2 BPE vocab), and SPEC5
+;;; (greedy paged-KV speculative round) over `et_decoding_eshkol_*` C11 ABI.
+
+(provide decoding-ok
+         decoding-err-invalid-handle
+         decoding-err-invalid-arg
+         decoding-err-capacity
+         decoding-err-state
+         decoding-err-nomem
+         decoding-err-oom-blocks
+         decoding-err-nonfinite
+         decoding-err-no-valid-tokens
+         decoding-err-callback
+         decoding-err-underlying
+         decoding-live-handles
+         ;; PKV5: Context-bound CoW paged KV
+         pkv-pool-create
+         pkv-pool-destroy!
+         pkv-seq-alloc!
+         pkv-seq-fork!
+         pkv-seq-append-token-pattern!
+         pkv-seq-truncate!
+         pkv-seq-free!
+         pkv-pool-used-blocks
+         pkv-pool-free-blocks
+         pkv-pool-active-seqs
+         pkv-pool-cow-copies
+         pkv-seq-len
+         pkv-seq-phys-block
+         pkv-block-refcount
+         pkv-seq-read-k0-bits
+         ;; CD5 / BCD5: Byte-DFA constrained beam search with native T2 vocab
+         cd-dfa-compile-choices
+         cd-dfa-destroy!
+         cd-dfa-vocab-size
+         cd-dfa-eos-id
+         cd-dfa-find-token
+         cd-beam-create
+         cd-beam-destroy!
+         cd-beam-step-pattern!
+         cd-beam-active-count
+         cd-beam-finished-count
+         cd-beam-steps-done
+         cd-beam-is-done
+         cd-beam-best-gen-len
+         cd-beam-best-token-at
+         cd-beam-finalize-check
+         ;; SPEC5: Greedy paged-KV speculative round
+         spec-round-create
+         spec-round-destroy!
+         spec-round-step!
+         spec-round-commit!
+         spec-round-discard!
+         spec-round-proposed
+         spec-round-accepted
+         spec-round-emitted
+         spec-round-rejected
+         spec-round-emitted-token
+         spec-round-parent-len
+         spec-round-child-len
+         spec-round-target-used-blocks
+         spec-round-target-active-seqs
+         spec-round-target-block0-refcount
+         spec-round-draft-used-blocks
+         spec-round-draft-active-seqs
+         spec-round-draft-block0-refcount)
+
+;; ---- Explicit Fail-Closed Status Constants ----
+
+(define decoding-ok 0)
+(define decoding-err-invalid-handle -1001)
+(define decoding-err-invalid-arg -1002)
+(define decoding-err-capacity -1003)
+(define decoding-err-state -1004)
+(define decoding-err-nomem -1005)
+(define decoding-err-oom-blocks -1006)
+(define decoding-err-nonfinite -1007)
+(define decoding-err-no-valid-tokens -1008)
+(define decoding-err-callback -1009)
+(define decoding-err-underlying -1010)
+
+;; ---- C11 Bridge Extern Declarations ----
+
+(extern i64 et-dec-live-handles :real et_decoding_eshkol_live_handles)
+
+(extern i64 et-dec-pkv-pool-create i64 i64 i64 i64 i64 i64
+        :real et_decoding_eshkol_pkv_pool_create)
+(extern i32 et-dec-pkv-pool-destroy i64
+        :real et_decoding_eshkol_pkv_pool_destroy)
+(extern i64 et-dec-pkv-seq-alloc i64
+        :real et_decoding_eshkol_pkv_seq_alloc)
+(extern i64 et-dec-pkv-seq-fork i64 i64
+        :real et_decoding_eshkol_pkv_seq_fork)
+(extern i32 et-dec-pkv-seq-append-pattern i64 i64 i64
+        :real et_decoding_eshkol_pkv_seq_append_token_pattern)
+(extern i32 et-dec-pkv-seq-truncate i64 i64 i64
+        :real et_decoding_eshkol_pkv_seq_truncate)
+(extern i32 et-dec-pkv-seq-free i64 i64
+        :real et_decoding_eshkol_pkv_seq_free)
+(extern i64 et-dec-pkv-pool-used-blocks i64
+        :real et_decoding_eshkol_pkv_pool_used_blocks)
+(extern i64 et-dec-pkv-pool-free-blocks i64
+        :real et_decoding_eshkol_pkv_pool_free_blocks)
+(extern i64 et-dec-pkv-pool-active-seqs i64
+        :real et_decoding_eshkol_pkv_pool_active_seqs)
+(extern i64 et-dec-pkv-pool-cow-copies i64
+        :real et_decoding_eshkol_pkv_pool_cow_copies)
+(extern i64 et-dec-pkv-seq-len i64 i64
+        :real et_decoding_eshkol_pkv_seq_len)
+(extern i64 et-dec-pkv-seq-phys-block i64 i64 i64
+        :real et_decoding_eshkol_pkv_seq_phys_block)
+(extern i64 et-dec-pkv-block-refcount i64 i64
+        :real et_decoding_eshkol_pkv_block_refcount)
+(extern i64 et-dec-pkv-seq-read-k0-bits i64 i64 i64
+        :real et_decoding_eshkol_pkv_seq_read_k0_bits)
+
+(extern i64 et-dec-dfa-compile-choices ptr i64
+        :real et_decoding_eshkol_dfa_compile_choices)
+(extern i32 et-dec-dfa-destroy i64
+        :real et_decoding_eshkol_dfa_destroy)
+(extern i64 et-dec-dfa-vocab-size i64
+        :real et_decoding_eshkol_dfa_vocab_size)
+(extern i64 et-dec-dfa-eos-id i64
+        :real et_decoding_eshkol_dfa_eos_id)
+(extern i64 et-dec-dfa-find-token i64 ptr i64
+        :real et_decoding_eshkol_dfa_find_token)
+
+(extern i64 et-dec-cd-beam-create i64 i64 i64
+        :real et_decoding_eshkol_cd_beam_create)
+(extern i32 et-dec-cd-beam-destroy i64
+        :real et_decoding_eshkol_cd_beam_destroy)
+(extern i32 et-dec-cd-beam-step-pattern i64 i64 i64 i64
+        :real et_decoding_eshkol_cd_beam_step_pattern)
+(extern i64 et-dec-cd-beam-active-count i64
+        :real et_decoding_eshkol_cd_beam_active_count)
+(extern i64 et-dec-cd-beam-finished-count i64
+        :real et_decoding_eshkol_cd_beam_finished_count)
+(extern i64 et-dec-cd-beam-steps-done i64
+        :real et_decoding_eshkol_cd_beam_steps_done)
+(extern i64 et-dec-cd-beam-is-done i64
+        :real et_decoding_eshkol_cd_beam_is_done)
+(extern i64 et-dec-cd-beam-best-gen-len i64
+        :real et_decoding_eshkol_cd_beam_best_gen_len)
+(extern i64 et-dec-cd-beam-best-token-at i64 i64
+        :real et_decoding_eshkol_cd_beam_best_token_at)
+(extern i64 et-dec-cd-beam-finalize-check i64
+        :real et_decoding_eshkol_cd_beam_finalize_check)
+
+(extern i64 et-dec-spec-round-create i64 i64 i64
+        :real et_decoding_eshkol_spec_round_create)
+(extern i32 et-dec-spec-round-destroy i64
+        :real et_decoding_eshkol_spec_round_destroy)
+(extern i32 et-dec-spec-round-step i64 i64 i64 i64
+        :real et_decoding_eshkol_spec_round_step)
+(extern i32 et-dec-spec-round-commit i64
+        :real et_decoding_eshkol_spec_round_commit)
+(extern i32 et-dec-spec-round-discard i64
+        :real et_decoding_eshkol_spec_round_discard)
+(extern i64 et-dec-spec-round-proposed i64
+        :real et_decoding_eshkol_spec_round_proposed)
+(extern i64 et-dec-spec-round-accepted i64
+        :real et_decoding_eshkol_spec_round_accepted)
+(extern i64 et-dec-spec-round-emitted i64
+        :real et_decoding_eshkol_spec_round_emitted)
+(extern i64 et-dec-spec-round-rejected i64
+        :real et_decoding_eshkol_spec_round_rejected)
+(extern i64 et-dec-spec-round-emitted-token i64 i64
+        :real et_decoding_eshkol_spec_round_emitted_token)
+(extern i64 et-dec-spec-round-parent-len i64
+        :real et_decoding_eshkol_spec_round_parent_len)
+(extern i64 et-dec-spec-round-child-len i64
+        :real et_decoding_eshkol_spec_round_child_len)
+(extern i64 et-dec-spec-round-target-used-blocks i64
+        :real et_decoding_eshkol_spec_round_target_used_blocks)
+(extern i64 et-dec-spec-round-target-active-seqs i64
+        :real et_decoding_eshkol_spec_round_target_active_seqs)
+(extern i64 et-dec-spec-round-target-block0-refcount i64
+        :real et_decoding_eshkol_spec_round_target_block0_refcount)
+(extern i64 et-dec-spec-round-draft-used-blocks i64
+        :real et_decoding_eshkol_spec_round_draft_used_blocks)
+(extern i64 et-dec-spec-round-draft-active-seqs i64
+        :real et_decoding_eshkol_spec_round_draft_active_seqs)
+(extern i64 et-dec-spec-round-draft-block0-refcount i64
+        :real et_decoding_eshkol_spec_round_draft_block0_refcount)
+
+;; ---- Internal Fail-Closed Validation Helpers ----
+
+(define (dec-int? x)
+  (and (integer? x) (exact? x)))
+
+(define (dec-choice-string-valid? s)
+  (if (not (string? s))
+      #f
+      (let ((n (string-length s)))
+        (if (<= n 0)
+            #f
+            (let loop ((i 0))
+              (if (= i n)
+                  #t
+                  (let ((c (char->integer (string-ref s i))))
+                    (if (or (= c 0) (= c 124))
+                        #f
+                        (loop (+ i 1))))))))))
+
+(define (dec-join-choices choices)
+  (if (not (pair? choices))
+      #f
+      (let loop ((rest choices) (acc ""))
+        (if (null? rest)
+            acc
+            (if (not (pair? rest))
+                #f
+                (let ((item (car rest)))
+                  (if (not (dec-choice-string-valid? item))
+                      #f
+                      (loop (cdr rest)
+                            (if (= (string-length acc) 0)
+                                item
+                                (string-append acc "|" item))))))))))
+
+;; ---- Global Handle Teardown Counter ----
+
+(define (decoding-live-handles)
+  (et-dec-live-handles))
+
+;; ---- Pillar 1: PKV5 Public API ----
+
+(define (pkv-pool-create block-size num-blocks max-blocks-per-seq
+                         n-kv-heads head-dim ctx-tag)
+  (if (and (dec-int? block-size) (dec-int? num-blocks)
+           (dec-int? max-blocks-per-seq) (dec-int? n-kv-heads)
+           (dec-int? head-dim) (dec-int? ctx-tag))
+      (et-dec-pkv-pool-create block-size num-blocks max-blocks-per-seq
+                              n-kv-heads head-dim ctx-tag)
+      decoding-err-invalid-arg))
+
+(define (pkv-pool-destroy! pool)
+  (if (dec-int? pool)
+      (et-dec-pkv-pool-destroy pool)
+      decoding-err-invalid-handle))
+
+(define (pkv-seq-alloc! pool)
+  (if (dec-int? pool)
+      (et-dec-pkv-seq-alloc pool)
+      decoding-err-invalid-handle))
+
+(define (pkv-seq-fork! pool parent-seq-id)
+  (if (and (dec-int? pool) (dec-int? parent-seq-id))
+      (et-dec-pkv-seq-fork pool parent-seq-id)
+      decoding-err-invalid-arg))
+
+(define (pkv-seq-append-token-pattern! pool seq-id pattern-seed)
+  (if (and (dec-int? pool) (dec-int? seq-id) (dec-int? pattern-seed))
+      (et-dec-pkv-seq-append-pattern pool seq-id pattern-seed)
+      decoding-err-invalid-arg))
+
+(define (pkv-seq-truncate! pool seq-id new-len)
+  (if (and (dec-int? pool) (dec-int? seq-id) (dec-int? new-len))
+      (et-dec-pkv-seq-truncate pool seq-id new-len)
+      decoding-err-invalid-arg))
+
+(define (pkv-seq-free! pool seq-id)
+  (if (and (dec-int? pool) (dec-int? seq-id))
+      (et-dec-pkv-seq-free pool seq-id)
+      decoding-err-invalid-arg))
+
+(define (pkv-pool-used-blocks pool)
+  (if (dec-int? pool)
+      (et-dec-pkv-pool-used-blocks pool)
+      decoding-err-invalid-handle))
+
+(define (pkv-pool-free-blocks pool)
+  (if (dec-int? pool)
+      (et-dec-pkv-pool-free-blocks pool)
+      decoding-err-invalid-handle))
+
+(define (pkv-pool-active-seqs pool)
+  (if (dec-int? pool)
+      (et-dec-pkv-pool-active-seqs pool)
+      decoding-err-invalid-handle))
+
+(define (pkv-pool-cow-copies pool)
+  (if (dec-int? pool)
+      (et-dec-pkv-pool-cow-copies pool)
+      decoding-err-invalid-handle))
+
+(define (pkv-seq-len pool seq-id)
+  (if (and (dec-int? pool) (dec-int? seq-id))
+      (et-dec-pkv-seq-len pool seq-id)
+      decoding-err-invalid-arg))
+
+(define (pkv-seq-phys-block pool seq-id logical-block)
+  (if (and (dec-int? pool) (dec-int? seq-id) (dec-int? logical-block))
+      (et-dec-pkv-seq-phys-block pool seq-id logical-block)
+      decoding-err-invalid-arg))
+
+(define (pkv-block-refcount pool block-id)
+  (if (and (dec-int? pool) (dec-int? block-id))
+      (et-dec-pkv-block-refcount pool block-id)
+      decoding-err-invalid-arg))
+
+(define (pkv-seq-read-k0-bits pool seq-id pos)
+  (if (and (dec-int? pool) (dec-int? seq-id) (dec-int? pos))
+      (et-dec-pkv-seq-read-k0-bits pool seq-id pos)
+      decoding-err-invalid-arg))
+
+;; ---- Pillar 2: CD5 / BCD5 Public API ----
+
+(define (cd-dfa-compile-choices choices)
+  (let ((joined (dec-join-choices choices)))
+    (if (string? joined)
+        (et-dec-dfa-compile-choices joined (string-length joined))
+        decoding-err-invalid-arg)))
+
+(define (cd-dfa-destroy! dfa)
+  (if (dec-int? dfa)
+      (et-dec-dfa-destroy dfa)
+      decoding-err-invalid-handle))
+
+(define (cd-dfa-vocab-size dfa)
+  (if (dec-int? dfa)
+      (et-dec-dfa-vocab-size dfa)
+      decoding-err-invalid-handle))
+
+(define (cd-dfa-eos-id dfa)
+  (if (dec-int? dfa)
+      (et-dec-dfa-eos-id dfa)
+      decoding-err-invalid-handle))
+
+(define (cd-dfa-find-token dfa token-str)
+  (if (and (dec-int? dfa) (string? token-str) (> (string-length token-str) 0))
+      (et-dec-dfa-find-token dfa token-str (string-length token-str))
+      decoding-err-invalid-arg))
+
+(define (cd-beam-create beam-width eos-id dfa)
+  (if (and (dec-int? beam-width) (dec-int? eos-id) (dec-int? dfa))
+      (et-dec-cd-beam-create beam-width eos-id dfa)
+      decoding-err-invalid-arg))
+
+(define (cd-beam-destroy! beam)
+  (if (dec-int? beam)
+      (et-dec-cd-beam-destroy beam)
+      decoding-err-invalid-handle))
+
+(define (cd-beam-step-pattern! beam preferred-token-id
+                               forbidden-boost-token-id inject-nonfinite)
+  (if (and (dec-int? beam) (dec-int? preferred-token-id)
+           (dec-int? forbidden-boost-token-id) (dec-int? inject-nonfinite))
+      (et-dec-cd-beam-step-pattern beam preferred-token-id
+                                   forbidden-boost-token-id inject-nonfinite)
+      decoding-err-invalid-arg))
+
+(define (cd-beam-active-count beam)
+  (if (dec-int? beam)
+      (et-dec-cd-beam-active-count beam)
+      decoding-err-invalid-handle))
+
+(define (cd-beam-finished-count beam)
+  (if (dec-int? beam)
+      (et-dec-cd-beam-finished-count beam)
+      decoding-err-invalid-handle))
+
+(define (cd-beam-steps-done beam)
+  (if (dec-int? beam)
+      (et-dec-cd-beam-steps-done beam)
+      decoding-err-invalid-handle))
+
+(define (cd-beam-is-done beam)
+  (if (dec-int? beam)
+      (et-dec-cd-beam-is-done beam)
+      decoding-err-invalid-handle))
+
+(define (cd-beam-best-gen-len beam)
+  (if (dec-int? beam)
+      (et-dec-cd-beam-best-gen-len beam)
+      decoding-err-invalid-handle))
+
+(define (cd-beam-best-token-at beam gen-index)
+  (if (and (dec-int? beam) (dec-int? gen-index))
+      (et-dec-cd-beam-best-token-at beam gen-index)
+      decoding-err-invalid-arg))
+
+(define (cd-beam-finalize-check beam)
+  (if (dec-int? beam)
+      (et-dec-cd-beam-finalize-check beam)
+      decoding-err-invalid-handle))
+
+;; ---- Pillar 3: SPEC5 Public API ----
+
+(define (spec-round-create block-size num-blocks prefix-len)
+  (if (and (dec-int? block-size) (dec-int? num-blocks) (dec-int? prefix-len))
+      (et-dec-spec-round-create block-size num-blocks prefix-len)
+      decoding-err-invalid-arg))
+
+(define (spec-round-destroy! spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-destroy spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-step! spec horizon match-count fail-callback)
+  (if (and (dec-int? spec) (dec-int? horizon)
+           (dec-int? match-count) (dec-int? fail-callback))
+      (et-dec-spec-round-step spec horizon match-count fail-callback)
+      decoding-err-invalid-arg))
+
+(define (spec-round-commit! spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-commit spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-discard! spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-discard spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-proposed spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-proposed spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-accepted spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-accepted spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-emitted spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-emitted spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-rejected spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-rejected spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-emitted-token spec idx)
+  (if (and (dec-int? spec) (dec-int? idx))
+      (et-dec-spec-round-emitted-token spec idx)
+      decoding-err-invalid-arg))
+
+(define (spec-round-parent-len spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-parent-len spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-child-len spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-child-len spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-target-used-blocks spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-target-used-blocks spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-target-active-seqs spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-target-active-seqs spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-target-block0-refcount spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-target-block0-refcount spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-draft-used-blocks spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-draft-used-blocks spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-draft-active-seqs spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-draft-active-seqs spec)
+      decoding-err-invalid-handle))
+
+(define (spec-round-draft-block0-refcount spec)
+  (if (dec-int? spec)
+      (et-dec-spec-round-draft-block0-refcount spec)
+      decoding-err-invalid-handle))

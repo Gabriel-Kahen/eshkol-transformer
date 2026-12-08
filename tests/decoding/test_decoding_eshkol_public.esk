@@ -1,0 +1,356 @@
+;;; Compiled Eshkol AOT Public Test Suite for Wave 5 `transformer.decoding`.
+;;; Exercises PKV5 CoW + OOM, CD5/BCD5 byte-DFA constrained beam search over
+;;; native T2 BPE vocab + nonfinite rejection, SPEC5 greedy paged-KV rounds
+;;; (full-accept+bonus, mid-draft-reject+truncate+correction, callback rollback),
+;;; invalid/released/double-freed handle rejection, and zero-leak teardown.
+
+(require transformer.decoding)
+
+(define (fail msg)
+  (display "DECODING-ESHKOL-PUBLIC-FAIL: ")
+  (display msg)
+  (newline)
+  (exit 1))
+
+(define (check label ok)
+  (if ok
+      #t
+      (fail label)))
+
+(define (expect-eq label expected actual)
+  (if (= expected actual)
+      #t
+      (begin
+        (display "DECODING-ESHKOL-PUBLIC-FAIL: ")
+        (display label)
+        (display " expected=")
+        (display expected)
+        (display " actual=")
+        (display actual)
+        (newline)
+        (exit 1))))
+
+;; ============================================================================
+;; 1. PKV5: Context-Bound CoW Paged KV, Truncate/Free, and OOM Rejection
+;; ============================================================================
+
+(define (test-pkv5)
+  (expect-eq "pkv-start-live" 0 (decoding-live-handles))
+
+  ;; Main CoW pool: block_size=4, num_blocks=4, max_blocks_per_seq=4, kv_heads=2, head_dim=4.
+  (let ((pool (pkv-pool-create 4 4 4 2 4 101)))
+    (check "pkv-pool-positive-handle" (> pool 0))
+    (expect-eq "pkv-live-1" 1 (decoding-live-handles))
+    (expect-eq "pkv-init-used" 0 (pkv-pool-used-blocks pool))
+    (expect-eq "pkv-init-seqs" 0 (pkv-pool-active-seqs pool))
+
+    (let ((seq0 (pkv-seq-alloc! pool)))
+      (check "pkv-seq0-valid" (>= seq0 0))
+      (expect-eq "pkv-append-0" decoding-ok (pkv-seq-append-token-pattern! pool seq0 10))
+      (expect-eq "pkv-append-1" decoding-ok (pkv-seq-append-token-pattern! pool seq0 11))
+      (expect-eq "pkv-seq0-len-2" 2 (pkv-seq-len pool seq0))
+      (expect-eq "pkv-used-1" 1 (pkv-pool-used-blocks pool))
+
+      (let ((b0 (pkv-seq-phys-block pool seq0 0))
+            (k0-t0 (pkv-seq-read-k0-bits pool seq0 0))
+            (k0-t1 (pkv-seq-read-k0-bits pool seq0 1)))
+        (check "pkv-b0-valid" (>= b0 0))
+        (check "pkv-k0-valid" (and (>= k0-t0 0) (>= k0-t1 0)))
+        (expect-eq "pkv-b0-rc-1" 1 (pkv-block-refcount pool b0))
+
+        ;; CoW fork: shared prefix block, zero copies, refcount == 2.
+        (let ((seq1 (pkv-seq-fork! pool seq0)))
+          (check "pkv-seq1-valid" (>= seq1 0))
+          (expect-eq "pkv-fork-cow-0" 0 (pkv-pool-cow-copies pool))
+          (expect-eq "pkv-fork-used-1" 1 (pkv-pool-used-blocks pool))
+          (expect-eq "pkv-fork-seqs-2" 2 (pkv-pool-active-seqs pool))
+          (expect-eq "pkv-fork-shared-b0" b0 (pkv-seq-phys-block pool seq1 0))
+          (expect-eq "pkv-fork-rc-2" 2 (pkv-block-refcount pool b0))
+
+          ;; Diverging append triggers CoW split (cow_copies == 1).
+          (expect-eq "pkv-cow-append" decoding-ok
+                     (pkv-seq-append-token-pattern! pool seq1 200))
+          (expect-eq "pkv-cow-1" 1 (pkv-pool-cow-copies pool))
+          (expect-eq "pkv-cow-used-2" 2 (pkv-pool-used-blocks pool))
+          (expect-eq "pkv-cow-b0-rc-1" 1 (pkv-block-refcount pool b0))
+          (let ((b1 (pkv-seq-phys-block pool seq1 0)))
+            (check "pkv-cow-split-distinct" (not (= b0 b1)))
+            (expect-eq "pkv-cow-b1-rc-1" 1 (pkv-block-refcount pool b1)))
+          (expect-eq "pkv-seq0-preserved-len" 2 (pkv-seq-len pool seq0))
+          (expect-eq "pkv-seq1-len-3" 3 (pkv-seq-len pool seq1))
+          (expect-eq "pkv-seq0-k0-t0" k0-t0 (pkv-seq-read-k0-bits pool seq0 0))
+          (expect-eq "pkv-seq0-k0-t1" k0-t1 (pkv-seq-read-k0-bits pool seq0 1))
+          (expect-eq "pkv-seq1-k0-t0" k0-t0 (pkv-seq-read-k0-bits pool seq1 0))
+          (expect-eq "pkv-seq1-k0-t1" k0-t1 (pkv-seq-read-k0-bits pool seq1 1))
+
+          ;; Grow seq1 onto a 2nd block (len 5 -> used_blocks=3), then truncate back to 2.
+          (expect-eq "pkv-grow-4" decoding-ok (pkv-seq-append-token-pattern! pool seq1 201))
+          (expect-eq "pkv-grow-5" decoding-ok (pkv-seq-append-token-pattern! pool seq1 202))
+          (expect-eq "pkv-seq1-len-5" 5 (pkv-seq-len pool seq1))
+          (expect-eq "pkv-used-3" 3 (pkv-pool-used-blocks pool))
+          (expect-eq "pkv-truncate-seq1" decoding-ok (pkv-seq-truncate! pool seq1 2))
+          (expect-eq "pkv-trunc-len-2" 2 (pkv-seq-len pool seq1))
+          (expect-eq "pkv-trunc-used-2" 2 (pkv-pool-used-blocks pool))
+          (expect-eq "pkv-trunc-k0-t1" k0-t1 (pkv-seq-read-k0-bits pool seq1 1))
+
+          ;; Free both sequences -> used_blocks == 0, active_seqs == 0.
+          (expect-eq "pkv-free-seq1" decoding-ok (pkv-seq-free! pool seq1))
+          (expect-eq "pkv-free-seq0" decoding-ok (pkv-seq-free! pool seq0))
+          (expect-eq "pkv-clean-used-0" 0 (pkv-pool-used-blocks pool))
+          (expect-eq "pkv-clean-seqs-0" 0 (pkv-pool-active-seqs pool))
+          (expect-eq "pkv-clean-b0-rc-0" 0 (pkv-block-refcount pool b0)))))
+
+    ;; Cross-kind misuse must fail closed without damaging live PKV handle.
+    (expect-eq "pkv-wrong-kind-dfa" decoding-err-invalid-handle (cd-dfa-destroy! pool))
+    (expect-eq "pkv-wrong-kind-beam" decoding-err-invalid-handle (cd-beam-destroy! pool))
+    (expect-eq "pkv-wrong-kind-spec" decoding-err-invalid-handle (spec-round-destroy! pool))
+    (expect-eq "pkv-still-live" 1 (decoding-live-handles))
+
+    ;; Destroy and verify released + double-free rejection.
+    (expect-eq "pkv-destroy" decoding-ok (pkv-pool-destroy! pool))
+    (expect-eq "pkv-double-free" decoding-err-invalid-handle (pkv-pool-destroy! pool))
+    (expect-eq "pkv-use-after-free" decoding-err-invalid-handle (pkv-pool-used-blocks pool)))
+
+  ;; Tight-pool OOM CoW test: 2 blocks of size 2 -> 3-token prefix leaves 0 free blocks.
+  (let ((tight (pkv-pool-create 2 2 2 2 4 202)))
+    (check "pkv-tight-handle" (> tight 0))
+    (let ((s0 (pkv-seq-alloc! tight)))
+      (expect-eq "pkv-tight-t0" decoding-ok (pkv-seq-append-token-pattern! tight s0 30))
+      (expect-eq "pkv-tight-t1" decoding-ok (pkv-seq-append-token-pattern! tight s0 31))
+      (expect-eq "pkv-tight-t2" decoding-ok (pkv-seq-append-token-pattern! tight s0 32))
+      (expect-eq "pkv-tight-free-0" 0 (pkv-pool-free-blocks tight))
+      (let ((blk1 (pkv-seq-phys-block tight s0 1))
+            (k0-t2 (pkv-seq-read-k0-bits tight s0 2))
+            (s1 (pkv-seq-fork! tight s0)))
+        (expect-eq "pkv-tight-rc-2" 2 (pkv-block-refcount tight blk1))
+        ;; CoW append must fail atomically with OOM, preserving both sequences.
+        (expect-eq "pkv-tight-oom" decoding-err-oom-blocks
+                   (pkv-seq-append-token-pattern! tight s1 99))
+        (expect-eq "pkv-tight-cow-0" 0 (pkv-pool-cow-copies tight))
+        (expect-eq "pkv-tight-s0-len" 3 (pkv-seq-len tight s0))
+        (expect-eq "pkv-tight-s1-len" 3 (pkv-seq-len tight s1))
+        (expect-eq "pkv-tight-rc-preserved" 2 (pkv-block-refcount tight blk1))
+        (expect-eq "pkv-tight-k0-preserved" k0-t2 (pkv-seq-read-k0-bits tight s0 2))
+        ;; Free s0 (refcount drops to 1), then s1 append succeeds in place.
+        (expect-eq "pkv-tight-free-s0" decoding-ok (pkv-seq-free! tight s0))
+        (expect-eq "pkv-tight-rc-1" 1 (pkv-block-refcount tight blk1))
+        (expect-eq "pkv-tight-retry-ok" decoding-ok
+                   (pkv-seq-append-token-pattern! tight s1 99))
+        (expect-eq "pkv-tight-s1-len-4" 4 (pkv-seq-len tight s1))
+        (expect-eq "pkv-tight-free-s1" decoding-ok (pkv-seq-free! tight s1))
+        (expect-eq "pkv-tight-used-0" 0 (pkv-pool-used-blocks tight))))
+    (expect-eq "pkv-tight-destroy" decoding-ok (pkv-pool-destroy! tight)))
+
+  (expect-eq "pkv-end-live-0" 0 (decoding-live-handles)))
+
+;; ============================================================================
+;; 2. CD5 / BCD5: Byte-DFA Literal Choices + Constrained Beam + Nonfinite Check
+;; ============================================================================
+
+(define (test-cd-beam)
+  (let ((dfa (cd-dfa-compile-choices '("ab1" "ab2" "da1"))))
+    (check "cd-dfa-handle" (> dfa 0))
+    (expect-eq "cd-live-1" 1 (decoding-live-handles))
+
+    (let ((vocab (cd-dfa-vocab-size dfa))
+          (eos (cd-dfa-eos-id dfa))
+          (tok-ab (cd-dfa-find-token dfa "ab"))
+          (tok-1 (cd-dfa-find-token dfa "1"))
+          (tok-z (cd-dfa-find-token dfa "z")))
+      ;; Native T2 BPE trained on {"ab1","ab2","da1"} learns merge "ab" (256) and EOS (257).
+      (check "cd-vocab-ge-258" (>= vocab 258))
+      (check "cd-tok-ab-merged" (>= tok-ab 256))
+      (expect-eq "cd-tok-1-ascii" 49 tok-1)
+      (expect-eq "cd-tok-z-ascii" 122 tok-z)
+      (check "cd-eos-valid" (and (>= eos 256) (< eos vocab)))
+
+      ;; Mismatched EOS must fail closed.
+      (expect-eq "cd-bad-eos" decoding-err-invalid-arg (cd-beam-create 2 0 dfa))
+
+      (let ((beam (cd-beam-create 2 eos dfa)))
+        (check "cd-beam-handle" (> beam 0))
+        (expect-eq "cd-live-2" 2 (decoding-live-handles))
+
+        ;; Destroy DFA early to prove constrained beam owns independent clones.
+        (expect-eq "cd-dfa-destroy-early" decoding-ok (cd-dfa-destroy! dfa))
+        (expect-eq "cd-dfa-double-free" decoding-err-invalid-handle (cd-dfa-destroy! dfa))
+        (expect-eq "cd-live-1-after-dfa" 1 (decoding-live-handles))
+
+        ;; Step 1: boost forbidden 'z' (+50) over allowed "ab" (+6); DFA masks 'z'.
+        (expect-eq "cd-step1-ok" decoding-ok (cd-beam-step-pattern! beam tok-ab tok-z 0))
+        (expect-eq "cd-step1-active" 2 (cd-beam-active-count beam))
+        (expect-eq "cd-step1-steps" 1 (cd-beam-steps-done beam))
+        (expect-eq "cd-step1-not-done" 0 (cd-beam-is-done beam))
+        (expect-eq "cd-step1-best-tok" tok-ab (cd-beam-best-token-at beam 0))
+        (check "cd-step1-forbid-z" (not (= tok-z (cd-beam-best-token-at beam 0))))
+
+        ;; Nonfinite injection (NaN, +Inf, -Inf): must fail atomically with zero mutation!
+        (expect-eq "cd-nan-reject" decoding-err-nonfinite
+                   (cd-beam-step-pattern! beam tok-1 tok-z 1))
+        (expect-eq "cd-posinf-reject" decoding-err-nonfinite
+                   (cd-beam-step-pattern! beam tok-1 tok-z 2))
+        (expect-eq "cd-neginf-reject" decoding-err-nonfinite
+                   (cd-beam-step-pattern! beam tok-1 tok-z 3))
+        (expect-eq "cd-post-nf-steps" 1 (cd-beam-steps-done beam))
+        (expect-eq "cd-post-nf-active" 2 (cd-beam-active-count beam))
+        (expect-eq "cd-post-nf-finished" 0 (cd-beam-finished-count beam))
+        (expect-eq "cd-post-nf-gen-len" 1 (cd-beam-best-gen-len beam))
+        (expect-eq "cd-post-nf-best-tok" tok-ab (cd-beam-best-token-at beam 0))
+
+        ;; Step 2 (clean retry): boost premature EOS (+50) over allowed '1' (+6);
+        ;; DFA rejects premature EOS because "ab" is non-accepting.
+        (expect-eq "cd-step2-ok" decoding-ok (cd-beam-step-pattern! beam tok-1 eos 0))
+        (expect-eq "cd-step2-steps" 2 (cd-beam-steps-done beam))
+        (expect-eq "cd-step2-finished-0" 0 (cd-beam-finished-count beam))
+        (expect-eq "cd-step2-tok0" tok-ab (cd-beam-best-token-at beam 0))
+        (expect-eq "cd-step2-tok1" tok-1 (cd-beam-best-token-at beam 1))
+
+        ;; Step 3: now at accepting "ab1" / "ab2", EOS finishes both beams.
+        (expect-eq "cd-step3-ok" decoding-ok (cd-beam-step-pattern! beam eos tok-z 0))
+        (expect-eq "cd-step3-steps" 3 (cd-beam-steps-done beam))
+        (expect-eq "cd-step3-done" 1 (cd-beam-is-done beam))
+        (expect-eq "cd-step3-finished-2" 2 (cd-beam-finished-count beam))
+        (expect-eq "cd-step3-gen-len" 3 (cd-beam-best-gen-len beam))
+        (expect-eq "cd-step3-tok0" tok-ab (cd-beam-best-token-at beam 0))
+        (expect-eq "cd-step3-tok1" tok-1 (cd-beam-best-token-at beam 1))
+        (expect-eq "cd-step3-tok2-eos" eos (cd-beam-best-token-at beam 2))
+        (expect-eq "cd-finalize-accepted" 1 (cd-beam-finalize-check beam))
+
+        ;; Stepping a finished beam fails closed.
+        (expect-eq "cd-step-after-done" decoding-err-state
+                   (cd-beam-step-pattern! beam eos tok-z 0))
+
+        ;; Destroy and verify double-free / UAF rejection.
+        (expect-eq "cd-beam-destroy" decoding-ok (cd-beam-destroy! beam))
+        (expect-eq "cd-beam-double-free" decoding-err-invalid-handle (cd-beam-destroy! beam))
+        (expect-eq "cd-beam-uaf" decoding-err-invalid-handle (cd-beam-active-count beam)))))
+
+  (expect-eq "cd-end-live-0" 0 (decoding-live-handles)))
+
+;; ============================================================================
+;; 3. SPEC5: Greedy Paged-KV Speculative Round (Full-Accept, Reject, Rollback)
+;; ============================================================================
+
+(define (test-spec5)
+  (let ((spec (spec-round-create 2 12 3)))
+    (check "spec-handle" (> spec 0))
+    (expect-eq "spec-live-1" 1 (decoding-live-handles))
+    (expect-eq "spec-init-plen" 3 (spec-round-parent-len spec))
+    (expect-eq "spec-init-t-seqs" 1 (spec-round-target-active-seqs spec))
+    (expect-eq "spec-init-d-seqs" 1 (spec-round-draft-active-seqs spec))
+    (expect-eq "spec-init-t-used" 2 (spec-round-target-used-blocks spec))
+    (expect-eq "spec-init-d-used" 2 (spec-round-draft-used-blocks spec))
+    (expect-eq "spec-init-t-rc" 1 (spec-round-target-block0-refcount spec))
+    (expect-eq "spec-init-d-rc" 1 (spec-round-draft-block0-refcount spec))
+
+    ;; Case A: Full-accept + bonus (proposed=2, accepted=2, emitted=3).
+    (expect-eq "spec-full-ok" decoding-ok (spec-round-step! spec 2 2 0))
+    (expect-eq "spec-full-proposed" 2 (spec-round-proposed spec))
+    (expect-eq "spec-full-accepted" 2 (spec-round-accepted spec))
+    (expect-eq "spec-full-emitted" 3 (spec-round-emitted spec))
+    (expect-eq "spec-full-rejected" 0 (spec-round-rejected spec))
+    (expect-eq "spec-full-tok0" 4 (spec-round-emitted-token spec 0))
+    (expect-eq "spec-full-tok1" 5 (spec-round-emitted-token spec 1))
+    (expect-eq "spec-full-tok2-bonus" 14 (spec-round-emitted-token spec 2))
+    (expect-eq "spec-full-clen" 6 (spec-round-child-len spec))
+    (expect-eq "spec-full-t-seqs-2" 2 (spec-round-target-active-seqs spec))
+    (expect-eq "spec-full-d-seqs-2" 2 (spec-round-draft-active-seqs spec))
+    (expect-eq "spec-full-t-rc-2" 2 (spec-round-target-block0-refcount spec))
+    (expect-eq "spec-full-d-rc-2" 2 (spec-round-draft-block0-refcount spec))
+
+    ;; Stepping again before commit/discard must fail closed.
+    (expect-eq "spec-pending-guard" decoding-err-state (spec-round-step! spec 2 1 0))
+
+    ;; Commit advances parent to len=6 and frees old parent.
+    (expect-eq "spec-full-commit" decoding-ok (spec-round-commit! spec))
+    (expect-eq "spec-post-commit-plen" 6 (spec-round-parent-len spec))
+    (expect-eq "spec-post-commit-t-seqs" 1 (spec-round-target-active-seqs spec))
+    (expect-eq "spec-post-commit-d-seqs" 1 (spec-round-draft-active-seqs spec))
+    (expect-eq "spec-post-commit-t-rc" 1 (spec-round-target-block0-refcount spec))
+    (expect-eq "spec-post-commit-d-rc" 1 (spec-round-draft-block0-refcount spec))
+
+    ;; Case B: Callback-failure rollback preserves exact refcounts, blocks, and seqs.
+    (let ((t-used-before (spec-round-target-used-blocks spec))
+          (d-used-before (spec-round-draft-used-blocks spec)))
+      (expect-eq "spec-cb-fail" decoding-err-callback (spec-round-step! spec 2 1 1))
+      (expect-eq "spec-cb-plen" 6 (spec-round-parent-len spec))
+      (expect-eq "spec-cb-no-child" decoding-err-state (spec-round-child-len spec))
+      (expect-eq "spec-cb-t-seqs" 1 (spec-round-target-active-seqs spec))
+      (expect-eq "spec-cb-d-seqs" 1 (spec-round-draft-active-seqs spec))
+      (expect-eq "spec-cb-t-used" t-used-before (spec-round-target-used-blocks spec))
+      (expect-eq "spec-cb-d-used" d-used-before (spec-round-draft-used-blocks spec))
+      (expect-eq "spec-cb-t-rc" 1 (spec-round-target-block0-refcount spec))
+      (expect-eq "spec-cb-d-rc" 1 (spec-round-draft-block0-refcount spec))
+      ;; Prior last-result metadata remains intact on failed step.
+      (expect-eq "spec-cb-last-emitted" 3 (spec-round-emitted spec))
+
+      ;; Clean retry of mid-draft-reject + paged-truncate + correction (2/1/2).
+      (expect-eq "spec-reject-retry-ok" decoding-ok (spec-round-step! spec 2 1 0))
+      (expect-eq "spec-reject-proposed" 2 (spec-round-proposed spec))
+      (expect-eq "spec-reject-accepted" 1 (spec-round-accepted spec))
+      (expect-eq "spec-reject-emitted" 2 (spec-round-emitted spec))
+      (expect-eq "spec-reject-flag" 1 (spec-round-rejected spec))
+      (expect-eq "spec-reject-tok0" 4 (spec-round-emitted-token spec 0))
+      (expect-eq "spec-reject-tok1-corr" 13 (spec-round-emitted-token spec 1))
+      (expect-eq "spec-reject-clen" 8 (spec-round-child-len spec))
+      (expect-eq "spec-reject-t-rc-2" 2 (spec-round-target-block0-refcount spec))
+      (expect-eq "spec-reject-d-rc-2" 2 (spec-round-draft-block0-refcount spec))
+
+      ;; Discard pending child -> exact restoration of parent blocks and refcounts.
+      (expect-eq "spec-discard-ok" decoding-ok (spec-round-discard! spec))
+      (expect-eq "spec-discard-plen" 6 (spec-round-parent-len spec))
+      (expect-eq "spec-discard-t-used" t-used-before (spec-round-target-used-blocks spec))
+      (expect-eq "spec-discard-d-used" d-used-before (spec-round-draft-used-blocks spec))
+      (expect-eq "spec-discard-t-rc" 1 (spec-round-target-block0-refcount spec))
+      (expect-eq "spec-discard-d-rc" 1 (spec-round-draft-block0-refcount spec)))
+
+    ;; Destroy and verify double-free / UAF rejection.
+    (expect-eq "spec-destroy" decoding-ok (spec-round-destroy! spec))
+    (expect-eq "spec-double-free" decoding-err-invalid-handle (spec-round-destroy! spec))
+    (expect-eq "spec-uaf" decoding-err-invalid-handle (spec-round-parent-len spec)))
+
+  (expect-eq "spec-end-live-0" 0 (decoding-live-handles)))
+
+;; ============================================================================
+;; 4. Invalid Handle & Invalid Argument Fail-Closed Checks
+;; ============================================================================
+
+(define (test-negative-contracts)
+  (expect-eq "neg-pkv-zero" decoding-err-invalid-handle (pkv-pool-destroy! 0))
+  (expect-eq "neg-pkv-neg" decoding-err-invalid-handle (pkv-pool-used-blocks -7))
+  (expect-eq "neg-pkv-bogus" decoding-err-invalid-handle (pkv-seq-alloc! 99999))
+  (expect-eq "neg-dfa-zero" decoding-err-invalid-handle (cd-dfa-destroy! 0))
+  (expect-eq "neg-beam-bogus" decoding-err-invalid-handle (cd-beam-active-count 42))
+  (expect-eq "neg-spec-bogus" decoding-err-invalid-handle (spec-round-parent-len 42))
+
+  ;; Invalid Scheme arguments and wrong dynamic types fail closed.
+  (expect-eq "neg-pkv-bad-shape" decoding-err-invalid-arg (pkv-pool-create 0 4 4 2 4 1))
+  (expect-eq "neg-pkv-bad-ctx" decoding-err-invalid-arg (pkv-pool-create 4 4 4 2 4 -1))
+  (expect-eq "neg-pkv-float-handle" decoding-err-invalid-handle (pkv-pool-destroy! 1.5))
+  (expect-eq "neg-pkv-str-handle" decoding-err-invalid-handle (pkv-pool-destroy! "bad"))
+  (expect-eq "neg-pkv-bool-handle" decoding-err-invalid-handle (pkv-pool-destroy! #f))
+  (expect-eq "neg-dfa-not-list" decoding-err-invalid-arg (cd-dfa-compile-choices "ab1"))
+  (expect-eq "neg-dfa-int-elem" decoding-err-invalid-arg (cd-dfa-compile-choices '(123)))
+  (expect-eq "neg-dfa-empty-list" decoding-err-invalid-arg (cd-dfa-compile-choices '()))
+  (expect-eq "neg-dfa-empty-str" decoding-err-invalid-arg (cd-dfa-compile-choices '("")))
+  (expect-eq "neg-dfa-pipe-char" decoding-err-invalid-arg (cd-dfa-compile-choices '("a|b")))
+  (expect-eq "neg-dfa-dup-choice" decoding-err-invalid-arg (cd-dfa-compile-choices '("ab" "ab")))
+  (expect-eq "neg-spec-bad-prefix" decoding-err-invalid-arg (spec-round-create 2 2 10))
+  (let ((s (spec-round-create 2 8 3)))
+    (check "neg-spec-live" (> s 0))
+    (expect-eq "neg-spec-horizon-0" decoding-err-invalid-arg (spec-round-step! s 0 0 0))
+    (expect-eq "neg-spec-match-gt-h" decoding-err-invalid-arg (spec-round-step! s 2 3 0))
+    (expect-eq "neg-spec-bad-cb-flag" decoding-err-invalid-arg (spec-round-step! s 2 1 2))
+    (expect-eq "neg-spec-commit-empty" decoding-err-state (spec-round-commit! s))
+    (expect-eq "neg-spec-discard-empty" decoding-err-state (spec-round-discard! s))
+    (expect-eq "neg-spec-cleanup" decoding-ok (spec-round-destroy! s)))
+
+  (expect-eq "neg-final-live-0" 0 (decoding-live-handles)))
+
+(test-pkv5)
+(test-cd-beam)
+(test-spec5)
+(test-negative-contracts)
+
+(display "DECODING-ESHKOL-PUBLIC-PASS: pkv_cow=1 pkv_oom=1 cd_beam_steps=3 cd_nonfinite_rejected=3 spec_full=2/2/3 spec_reject=2/1/2 spec_cb_rollback=1 live_handles=0")
+(newline)
