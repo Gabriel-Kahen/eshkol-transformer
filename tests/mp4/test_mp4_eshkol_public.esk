@@ -1,0 +1,571 @@
+;;; Compiled Eshkol AOT public test suite for transformer.mixed_precision (MP4).
+;;;
+;;; Exercises through the installed public module lib/transformer/mixed_precision.esk:
+;;;   1. Real K1 MP4 provider verification (F16 and BF16) and exact IEEE-754 bit
+;;;      round-trip conversions plus rejection of NaN/Inf and narrow overflow.
+;;;   2. Multi-step Eshkol mixed-precision training trajectories (both F16 and
+;;;      BF16) with scale growth, calibrated finite narrow-format overflow
+;;;      (distinct from f32 scaling overflow and nonfinite input), backoff with
+;;;      byte-identical weight preservation, same-gradient retry, and regrowth.
+;;;   3. 44-byte checksummed et_mp4_scaler_record_v1 encode -> fresh scaler
+;;;      decode continuation matching uninterrupted trajectories bit-for-bit
+;;;      across pending clean_steps=1 growth, overflow, retry, and regrowth,
+;;;      plus corrupted-record byte-flip rejection with zero live mutation.
+;;;   4. Invalid/released/double-freed/cross-kind handle rejection and clean
+;;;      teardown verifying live_handles == 0.
+
+(require transformer.mixed_precision)
+
+(define checks 0)
+
+(define (check label cond-val)
+  (if cond-val
+      (set! checks (+ checks 1))
+      (begin
+        (display "MP4-ESHKOL-PUBLIC-FAIL: ")
+        (display label)
+        (newline)
+        (exit 1))))
+
+(define (check-eq label expected actual)
+  (if (= expected actual)
+      (set! checks (+ checks 1))
+      (begin
+        (display "MP4-ESHKOL-PUBLIC-FAIL: ")
+        (display label)
+        (display " expected=")
+        (display expected)
+        (display " actual=")
+        (display actual)
+        (newline)
+        (exit 1))))
+
+(define (pow2 n)
+  (let loop ((i 0) (acc 1.0))
+    (if (= i n)
+        acc
+        (loop (+ i 1) (* acc 2.0)))))
+
+(define (bytevectors-equal? a b)
+  (and (bytevector? a)
+       (bytevector? b)
+       (= (bytevector-length a) (bytevector-length b))
+       (let loop ((i 0))
+         (if (= i (bytevector-length a))
+             #t
+             (and (= (bytevector-u8-ref a i) (bytevector-u8-ref b i))
+                  (loop (+ i 1)))))))
+
+(define (copy-bytevector bv)
+  (let* ((n (bytevector-length bv))
+         (out (make-bytevector n 0)))
+    (do ((i 0 (+ i 1)))
+        ((= i n) out)
+      (bytevector-u8-set! out i (bytevector-u8-ref bv i)))))
+
+;; IEEE-754 binary32 bit constants (exact non-negative integers).
+(define F32-POS-ZERO        0)          ;; +0.0
+(define F32-NEG-ZERO        2147483648) ;; 0x80000000 (-0.0)
+(define F32-ONE             1065353216) ;; 0x3f800000 (1.0)
+(define F32-HALF            1056964608) ;; 0x3f000000 (0.5)
+(define F32-QUARTER         1048576000) ;; 0x3e800000 (0.25)
+(define F32-NEG-TWO-HALF    3223322624) ;; 0xc0200000 (-2.5)
+(define F32-NEG-THREE-QTR   3226468352) ;; 0xc0500000 (-3.25)
+(define F32-SENTINEL        1061158912) ;; 0x3f400000 (0.75)
+(define F32-F16-MAX         1199562752) ;; 0x477fe000 (65504.0)
+(define F32-F16-MAX-NEXT    1199562753) ;; 0x477fe001 (> 65504.0)
+(define F32-F16-OVERFLOW    1199566848) ;; 0x477ff000 (65520.0)
+(define F32-F16-MIN-SUB     864026624)  ;; 0x33800000 (2^-24)
+(define F32-BF16-TIE-EVEN   1065385984) ;; 0x3f808000 (ties to 0x3f80)
+(define F32-BF16-TIE-ODD    1065451520) ;; 0x3f818000 (ties to 0x3f82)
+(define F32-BF16-MAX        2139029504) ;; 0x7f7f0000 (max finite bf16)
+(define F32-BF16-OVERFLOW   2139062272) ;; 0x7f7f8000 (rounds to bf16 +Inf)
+(define F32-POS-INF         2139095040) ;; 0x7f800000 (+Inf)
+(define F32-NEG-INF         4286578688) ;; 0xff800000 (-Inf)
+(define F32-QNAN            2143289344) ;; 0x7fc00000 (qNaN)
+(define F32-2200            1158250496) ;; 0x45098000 (2200.0)
+(define F32-1P99609375      1073709056) ;; 0x3fff8000 (0x1.ff8p0f)
+(define F32-16              1098907648) ;; 0x41800000 (16.0)
+(define F32-32              1107296256) ;; 0x42000000 (32.0)
+(define F32-2P126           2122317824) ;; 0x7e800000 (2^126)
+(define F32-2P127           2130706432) ;; 0x7f000000 (2^127)
+(define F32-10              1092616192) ;; 0x41200000 (10.0)
+
+;; ============================================================================
+;; 1. Provider verification & exact IEEE-754 F16/BF16 bit round-trips via K1
+;; ============================================================================
+(check "F16 K1 provider ready" (mp4-provider-ready? mp4-format-f16))
+(check "BF16 K1 provider ready" (mp4-provider-ready? mp4-format-bf16))
+(check "invalid format 0 not ready" (not (mp4-provider-ready? 0)))
+(check "invalid format 3 not ready" (not (mp4-provider-ready? 3)))
+(check "invalid format -1 not ready" (not (mp4-provider-ready? -1)))
+
+;; F16 scalar K1 cast & widen bit checks.
+(check-eq "f16 +0.0 narrow" 0 (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-POS-ZERO))
+(check-eq "f16 +0.0 widen" F32-POS-ZERO (mp4-widen-narrow-bits->f32-bits mp4-format-f16 0))
+(check-eq "f16 -0.0 narrow" 32768 (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-NEG-ZERO))
+(check-eq "f16 -0.0 widen" F32-NEG-ZERO (mp4-widen-narrow-bits->f32-bits mp4-format-f16 32768))
+(check-eq "f16 1.0 narrow" 15360 (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-ONE))
+(check-eq "f16 1.0 widen" F32-ONE (mp4-widen-narrow-bits->f32-bits mp4-format-f16 15360))
+(check-eq "f16 -2.5 narrow" 49408 (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-NEG-TWO-HALF))
+(check-eq "f16 -2.5 widen" F32-NEG-TWO-HALF (mp4-widen-narrow-bits->f32-bits mp4-format-f16 49408))
+(check-eq "f16 65504 narrow" 31743 (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-F16-MAX))
+(check-eq "f16 65504 widen" F32-F16-MAX (mp4-widen-narrow-bits->f32-bits mp4-format-f16 31743))
+(check-eq "f16 min-subnormal narrow" 1 (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-F16-MIN-SUB))
+(check-eq "f16 min-subnormal widen" F32-F16-MIN-SUB (mp4-widen-narrow-bits->f32-bits mp4-format-f16 1))
+(check-eq "f16 reject >65504 (next f32)" mp4-err-narrow-overflow
+          (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-F16-MAX-NEXT))
+(check-eq "f16 reject 65520" mp4-err-narrow-overflow
+          (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-F16-OVERFLOW))
+(check-eq "f16 reject +Inf" mp4-err-nonfinite
+          (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-POS-INF))
+(check-eq "f16 reject -Inf" mp4-err-nonfinite
+          (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-NEG-INF))
+(check-eq "f16 reject qNaN" mp4-err-nonfinite
+          (mp4-cast-f32-bits->narrow-bits mp4-format-f16 F32-QNAN))
+(check-eq "f16 widen reject +Inf" mp4-err-nonfinite
+          (mp4-widen-narrow-bits->f32-bits mp4-format-f16 31744)) ;; 0x7c00
+(check-eq "f16 widen reject NaN" mp4-err-nonfinite
+          (mp4-widen-narrow-bits->f32-bits mp4-format-f16 32256)) ;; 0x7e00
+
+;; BF16 scalar K1 cast & widen bit checks.
+(check-eq "bf16 +0.0 narrow" 0 (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-POS-ZERO))
+(check-eq "bf16 -0.0 narrow" 32768 (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-NEG-ZERO))
+(check-eq "bf16 1.0 narrow" 16256 (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-ONE))
+(check-eq "bf16 1.0 widen" F32-ONE (mp4-widen-narrow-bits->f32-bits mp4-format-bf16 16256))
+(check-eq "bf16 -3.25 narrow" 49232 (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-NEG-THREE-QTR))
+(check-eq "bf16 -3.25 widen" F32-NEG-THREE-QTR (mp4-widen-narrow-bits->f32-bits mp4-format-bf16 49232))
+(check-eq "bf16 tie-to-even (even)" 16256 (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-BF16-TIE-EVEN))
+(check-eq "bf16 tie-to-even (odd)" 16258 (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-BF16-TIE-ODD))
+(check-eq "bf16 max finite narrow" 32639 (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-BF16-MAX))
+(check-eq "bf16 max finite widen" F32-BF16-MAX (mp4-widen-narrow-bits->f32-bits mp4-format-bf16 32639))
+(check-eq "bf16 reject finite-to-inf" mp4-err-narrow-overflow
+          (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-BF16-OVERFLOW))
+(check-eq "bf16 reject +Inf" mp4-err-nonfinite
+          (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-POS-INF))
+(check-eq "bf16 reject qNaN" mp4-err-nonfinite
+          (mp4-cast-f32-bits->narrow-bits mp4-format-bf16 F32-QNAN))
+(check-eq "bf16 widen reject +Inf" mp4-err-nonfinite
+          (mp4-widen-narrow-bits->f32-bits mp4-format-bf16 32640)) ;; 0x7f80
+(check-eq "bf16 widen reject NaN" mp4-err-nonfinite
+          (mp4-widen-narrow-bits->f32-bits mp4-format-bf16 32704)) ;; 0x7fc0
+
+;; Vector K1 cast roundtrip across multi-tile length 17 (tiles 16 + 1) with sentinel check.
+(let ((in-b (mp4-f32-buffer-create 17))
+      (out-b (mp4-f32-buffer-create 17)))
+  (check "vec roundtrip handles positive" (and (> in-b 0) (> out-b 0)))
+  (check-eq "vec len" 17 (mp4-f32-buffer-len in-b))
+  (do ((i 0 (+ i 1)))
+      ((= i 17))
+    (check-eq "set vec elem" mp4-status-ok
+              (mp4-f32-buffer-set-f64! in-b i (* (- i 8) 0.5)))
+    (check-eq "set sentinel" mp4-status-ok
+              (mp4-f32-buffer-set-bits! out-b i F32-SENTINEL)))
+  (check-eq "f16 vec roundtrip ok" mp4-status-ok
+            (mp4-cast-roundtrip! mp4-format-f16 in-b out-b))
+  (check "f16 vec roundtrip bit-identical for dyadic halves"
+         (mp4-f32-buffer-equal-bits? in-b out-b))
+  (check-eq "bf16 vec roundtrip ok" mp4-status-ok
+            (mp4-cast-roundtrip! mp4-format-bf16 in-b out-b))
+  (check "bf16 vec roundtrip bit-identical for dyadic halves"
+         (mp4-f32-buffer-equal-bits? in-b out-b))
+
+  ;; Inject F16 narrow overflow on element 16 (second tile) and verify sentinel preserved.
+  (do ((i 0 (+ i 1)))
+      ((= i 17))
+    (check-eq "reset sentinel" mp4-status-ok
+              (mp4-f32-buffer-set-bits! out-b i F32-SENTINEL)))
+  (check-eq "inject f16 overflow" mp4-status-ok
+            (mp4-f32-buffer-set-bits! in-b 16 F32-F16-OVERFLOW))
+  (check-eq "f16 vec overflow rejected" mp4-err-narrow-overflow
+            (mp4-cast-roundtrip! mp4-format-f16 in-b out-b))
+  (do ((i 0 (+ i 1)))
+      ((= i 17))
+    (check-eq "out-b sentinel preserved on overflow" F32-SENTINEL
+              (mp4-f32-buffer-ref-bits out-b i)))
+
+  ;; Inject NaN and verify mp4-err-nonfinite + sentinel preserved.
+  (check-eq "inject qNaN" mp4-status-ok
+            (mp4-f32-buffer-set-bits! in-b 16 F32-QNAN))
+  (check-eq "bf16 vec qNaN rejected" mp4-err-nonfinite
+            (mp4-cast-roundtrip! mp4-format-bf16 in-b out-b))
+  (check-eq "out-b sentinel preserved on qNaN" F32-SENTINEL
+            (mp4-f32-buffer-ref-bits out-b 0))
+  (check-eq "destroy in-b" mp4-status-ok (mp4-f32-buffer-destroy! in-b))
+  (check-eq "destroy out-b" mp4-status-ok (mp4-f32-buffer-destroy! out-b)))
+
+;; ============================================================================
+;; 2 & 3. Multi-step training trajectory + 44-byte record encode/decode
+;;        continuation (both F16 and BF16) + corrupted record rejection
+;; ============================================================================
+(define (fill-weights! buf)
+  (do ((i 0 (+ i 1)))
+      ((= i 10))
+    (check-eq "init weight" mp4-status-ok
+              (mp4-f32-buffer-set-f64! buf i (+ 1.0 (* (- i 5) 0.125))))))
+
+(define (fill-normal-grad! buf step-idx)
+  (do ((i 0 (+ i 1)))
+      ((= i 10))
+    (check-eq "set normal grad" mp4-status-ok
+              (mp4-f32-buffer-set-f64! buf i (* (+ step-idx 1) (+ 0.03125 (* i 0.015625)))))))
+
+(define (fill-overflow-grad! buf fmt)
+  (fill-normal-grad! buf 2)
+  ;; Calibrated finite f32 gradient whose scaled value is finite in f32 but
+  ;; exceeds the narrow format limit at max_scale, and succeeds at half scale.
+  (let ((fault-bits (if (= fmt mp4-format-f16) F32-2200 F32-1P99609375)))
+    (check-eq "set calibrated narrow fault grad" mp4-status-ok
+              (mp4-f32-buffer-set-bits! buf 9 fault-bits))))
+
+(define (fill-sentinel! buf)
+  (do ((i 0 (+ i 1)))
+      ((= i 10))
+    (check-eq "fill sentinel" mp4-status-ok
+              (mp4-f32-buffer-set-bits! buf i F32-SENTINEL))))
+
+(define (verify-record-header bv)
+  (check "record is bytevector" (bytevector? bv))
+  (check-eq "record length 44" 44 (bytevector-length bv))
+  ;; Magic "ETMP4LS\0"
+  (check-eq "magic[0] E" 69 (bytevector-u8-ref bv 0))
+  (check-eq "magic[1] T" 84 (bytevector-u8-ref bv 1))
+  (check-eq "magic[2] M" 77 (bytevector-u8-ref bv 2))
+  (check-eq "magic[3] P" 80 (bytevector-u8-ref bv 3))
+  (check-eq "magic[4] 4" 52 (bytevector-u8-ref bv 4))
+  (check-eq "magic[5] L" 76 (bytevector-u8-ref bv 5))
+  (check-eq "magic[6] S" 83 (bytevector-u8-ref bv 6))
+  (check-eq "magic[7] NUL" 0 (bytevector-u8-ref bv 7))
+  ;; Little-endian version == 1
+  (check-eq "version[0]" 1 (bytevector-u8-ref bv 8))
+  (check-eq "version[1]" 0 (bytevector-u8-ref bv 9))
+  (check-eq "version[2]" 0 (bytevector-u8-ref bv 10))
+  (check-eq "version[3]" 0 (bytevector-u8-ref bv 11)))
+
+(define (run-format-trajectory fmt init-scale min-scale max-scale
+                               half-bits max-bits)
+  (let ((s-cont (mp4-scaler-create init-scale 2.0 0.5 2 min-scale max-scale))
+        (s-split (mp4-scaler-create init-scale 2.0 0.5 2 min-scale max-scale))
+        (w-cont (mp4-f32-buffer-create 10))
+        (w-split (mp4-f32-buffer-create 10))
+        (w-snap (mp4-f32-buffer-create 10))
+        (g-buf (mp4-f32-buffer-create 10))
+        (out-cont (mp4-f32-buffer-create 10))
+        (out-split (mp4-f32-buffer-create 10)))
+    (check "traj handles valid" (and (> s-cont 0) (> s-split 0)
+                                     (> w-cont 0) (> w-split 0)
+                                     (> w-snap 0) (> g-buf 0)
+                                     (> out-cont 0) (> out-split 0)))
+    (fill-weights! w-cont)
+    (fill-weights! w-split)
+
+    ;; Step 1: clean update -> clean_steps becomes 1 (pending growth at interval=2).
+    (fill-normal-grad! g-buf 0)
+    (check-eq "step1 cont accepted" mp4-status-step-accepted
+              (mp4-narrow-unscale-step! s-cont fmt g-buf out-cont))
+    (check-eq "step1 split accepted" mp4-status-step-accepted
+              (mp4-narrow-unscale-step! s-split fmt g-buf out-split))
+    (check-eq "step1 cont clean_steps=1" 1 (mp4-scaler-clean-steps s-cont))
+    (check-eq "step1 split clean_steps=1" 1 (mp4-scaler-clean-steps s-split))
+    (check-eq "step1 scale unchanged" half-bits (mp4-scaler-scale-bits s-cont))
+    (check-eq "step1 grad status clean" mp4-grad-clean (mp4-scaler-last-grad-status s-cont))
+    (check-eq "step1 cont sgd" mp4-status-ok (mp4-apply-sgd-step! w-cont out-cont 0.125))
+    (check-eq "step1 split sgd" mp4-status-ok (mp4-apply-sgd-step! w-split out-split 0.125))
+    (check "step1 weights match" (mp4-f32-buffer-equal-bits? w-cont w-split))
+
+    ;; Split checkpoint: encode 44-byte v1 record with clean_steps=1 pending!
+    (let ((rec-bv (mp4-scaler-encode-record s-split))
+          (s-resumed (mp4-scaler-create 8.0 4.0 0.25 9 1.0 64.0))
+          (w-resumed (mp4-f32-buffer-create 10)))
+      (verify-record-header rec-bv)
+      (check "resumed handles valid" (and (> s-resumed 0) (> w-resumed 0)))
+      (check-eq "copy weights to resumed" mp4-status-ok
+                (mp4-f32-buffer-copy! w-resumed w-split))
+
+      ;; Corrupted-record byte-flip rejection with zero live scaler mutation.
+      (let ((s-guard (mp4-scaler-create 64.0 2.0 0.5 4 8.0 512.0)))
+        (check-eq "guard step 1" mp4-status-step-accepted (mp4-scaler-update! s-guard #f))
+        (let ((guard-scale-bits (mp4-scaler-scale-bits s-guard))
+              (guard-clean (mp4-scaler-clean-steps s-guard))
+              (guard-total (mp4-scaler-total-steps s-guard))
+              (guard-skipped (mp4-scaler-skipped-steps s-guard)))
+          ;; Flip magic[0], version[8], scale[14], clean_steps[28], and CRC[43].
+          (let loop ((positions '(0 8 14 28 43)))
+            (unless (null? positions)
+              (let* ((pos (car positions))
+                     (corrupt (copy-bytevector rec-bv)))
+                (bytevector-u8-set! corrupt pos
+                                    (modulo (+ (bytevector-u8-ref corrupt pos) 1) 256))
+                (check-eq "corrupt record rejected" mp4-err-invalid-record
+                          (mp4-scaler-decode-record! s-guard corrupt))
+                (check-eq "guard scale untouched" guard-scale-bits
+                          (mp4-scaler-scale-bits s-guard))
+                (check-eq "guard clean untouched" guard-clean
+                          (mp4-scaler-clean-steps s-guard))
+                (check-eq "guard total untouched" guard-total
+                          (mp4-scaler-total-steps s-guard))
+                (check-eq "guard skipped untouched" guard-skipped
+                          (mp4-scaler-skipped-steps s-guard)))
+              (loop (cdr positions))))
+          ;; Reject wrong-length bytevectors (43 and 45 bytes) with zero mutation.
+          (check-eq "short record rejected" mp4-err-invalid-arg
+                    (mp4-scaler-decode-record! s-guard (make-bytevector 43 0)))
+          (check-eq "long record rejected" mp4-err-invalid-arg
+                    (mp4-scaler-decode-record! s-guard (make-bytevector 45 0)))
+          (check-eq "guard scale untouched after bad len" guard-scale-bits
+                    (mp4-scaler-scale-bits s-guard)))
+        (check-eq "destroy s-guard" mp4-status-ok (mp4-scaler-destroy! s-guard)))
+
+      ;; Decode intact 44-byte record into fresh s-resumed, destroy s-split.
+      (check-eq "decode intact record" mp4-status-ok
+                (mp4-scaler-decode-record! s-resumed rec-bv))
+      (check-eq "destroy s-split" mp4-status-ok (mp4-scaler-destroy! s-split))
+      (check-eq "destroy w-split" mp4-status-ok (mp4-f32-buffer-destroy! w-split))
+      (check-eq "resumed scale matches" half-bits (mp4-scaler-scale-bits s-resumed))
+      (check-eq "resumed clean_steps=1" 1 (mp4-scaler-clean-steps s-resumed))
+
+      ;; Step 2: clean -> pending clean_steps=1 triggers growth to max_scale!
+      (fill-normal-grad! g-buf 1)
+      (check-eq "step2 cont accepted" mp4-status-step-accepted
+                (mp4-narrow-unscale-step! s-cont fmt g-buf out-cont))
+      (check-eq "step2 resumed accepted" mp4-status-step-accepted
+                (mp4-narrow-unscale-step! s-resumed fmt g-buf out-split))
+      (check-eq "step2 cont grew to max" max-bits (mp4-scaler-scale-bits s-cont))
+      (check-eq "step2 resumed grew to max" max-bits (mp4-scaler-scale-bits s-resumed))
+      (check-eq "step2 cont clean_steps=0" 0 (mp4-scaler-clean-steps s-cont))
+      (check-eq "step2 resumed clean_steps=0" 0 (mp4-scaler-clean-steps s-resumed))
+      (check "step2 unscaled match" (mp4-f32-buffer-equal-bits? out-cont out-split))
+      (check-eq "step2 cont sgd" mp4-status-ok (mp4-apply-sgd-step! w-cont out-cont 0.125))
+      (check-eq "step2 resumed sgd" mp4-status-ok (mp4-apply-sgd-step! w-resumed out-split 0.125))
+      (check "step2 weights bit-identical" (mp4-f32-buffer-equal-bits? w-cont w-resumed))
+      (check "step2 records bit-identical"
+             (bytevectors-equal? (mp4-scaler-encode-record s-cont)
+                                 (mp4-scaler-encode-record s-resumed)))
+
+      ;; Step 3: calibrated finite narrow-format overflow at max_scale!
+      (fill-overflow-grad! g-buf fmt)
+      (check-eq "snapshot weights before overflow" mp4-status-ok
+                (mp4-f32-buffer-copy! w-snap w-resumed))
+      (fill-sentinel! out-cont)
+      (fill-sentinel! out-split)
+      (check-eq "step3 cont overflow backoff" mp4-status-overflow-backoff
+                (mp4-narrow-unscale-step! s-cont fmt g-buf out-cont))
+      (check-eq "step3 resumed overflow backoff" mp4-status-overflow-backoff
+                (mp4-narrow-unscale-step! s-resumed fmt g-buf out-split))
+      (check-eq "step3 cont distinct narrow overflow" mp4-grad-narrow-overflow
+                (mp4-scaler-last-grad-status s-cont))
+      (check-eq "step3 resumed distinct narrow overflow" mp4-grad-narrow-overflow
+                (mp4-scaler-last-grad-status s-resumed))
+      (check-eq "step3 cont backed off" half-bits (mp4-scaler-scale-bits s-cont))
+      (check-eq "step3 resumed backed off" half-bits (mp4-scaler-scale-bits s-resumed))
+      (check-eq "step3 cont skipped=1" 1 (mp4-scaler-skipped-steps s-cont))
+      (check-eq "step3 resumed skipped=1" 1 (mp4-scaler-skipped-steps s-resumed))
+      ;; Output buffers remain untouched (sentinel bits intact), SGD skipped -> weights byte-identical!
+      (do ((i 0 (+ i 1)))
+          ((= i 10))
+        (check-eq "step3 out-cont sentinel" F32-SENTINEL (mp4-f32-buffer-ref-bits out-cont i))
+        (check-eq "step3 out-split sentinel" F32-SENTINEL (mp4-f32-buffer-ref-bits out-split i)))
+      (check "step3 weights preserved byte-identically"
+             (mp4-f32-buffer-equal-bits? w-snap w-resumed))
+      (check "step3 cont/resumed weights match"
+             (mp4-f32-buffer-equal-bits? w-cont w-resumed))
+      (check "step3 records bit-identical"
+             (bytevectors-equal? (mp4-scaler-encode-record s-cont)
+                                 (mp4-scaler-encode-record s-resumed)))
+
+      ;; Step 4: retry the EXACT same fault gradient at backed-off scale -> succeeds!
+      (check-eq "step4 retry cont accepted" mp4-status-step-accepted
+                (mp4-narrow-unscale-step! s-cont fmt g-buf out-cont))
+      (check-eq "step4 retry resumed accepted" mp4-status-step-accepted
+                (mp4-narrow-unscale-step! s-resumed fmt g-buf out-split))
+      (check-eq "step4 clean_steps=1" 1 (mp4-scaler-clean-steps s-resumed))
+      (check-eq "step4 grad status clean" mp4-grad-clean (mp4-scaler-last-grad-status s-resumed))
+      (check "step4 unscaled match" (mp4-f32-buffer-equal-bits? out-cont out-split))
+      (check-eq "step4 cont sgd" mp4-status-ok (mp4-apply-sgd-step! w-cont out-cont 0.125))
+      (check-eq "step4 resumed sgd" mp4-status-ok (mp4-apply-sgd-step! w-resumed out-split 0.125))
+      (check "step4 weights updated (differ from snap)"
+             (not (mp4-f32-buffer-equal-bits? w-snap w-resumed)))
+      (check "step4 cont/resumed weights bit-identical"
+             (mp4-f32-buffer-equal-bits? w-cont w-resumed))
+
+      ;; Step 5: clean step -> regrowth back to max_scale!
+      (fill-normal-grad! g-buf 4)
+      (check-eq "step5 cont regrowth accepted" mp4-status-step-accepted
+                (mp4-narrow-unscale-step! s-cont fmt g-buf out-cont))
+      (check-eq "step5 resumed regrowth accepted" mp4-status-step-accepted
+                (mp4-narrow-unscale-step! s-resumed fmt g-buf out-split))
+      (check-eq "step5 cont regrown to max" max-bits (mp4-scaler-scale-bits s-cont))
+      (check-eq "step5 resumed regrown to max" max-bits (mp4-scaler-scale-bits s-resumed))
+      (check-eq "step5 clean_steps=0" 0 (mp4-scaler-clean-steps s-resumed))
+      (check-eq "step5 cont total=5" 5 (mp4-scaler-total-steps s-cont))
+      (check-eq "step5 cont sgd" mp4-status-ok (mp4-apply-sgd-step! w-cont out-cont 0.125))
+      (check-eq "step5 resumed sgd" mp4-status-ok (mp4-apply-sgd-step! w-resumed out-split 0.125))
+      (check "step5 final weights bit-identical"
+             (mp4-f32-buffer-equal-bits? w-cont w-resumed))
+      (check "step5 final records bit-identical"
+             (bytevectors-equal? (mp4-scaler-encode-record s-cont)
+                                 (mp4-scaler-encode-record s-resumed)))
+
+      (check-eq "destroy s-resumed" mp4-status-ok (mp4-scaler-destroy! s-resumed))
+      (check-eq "destroy w-resumed" mp4-status-ok (mp4-f32-buffer-destroy! w-resumed)))
+
+    (check-eq "destroy s-cont" mp4-status-ok (mp4-scaler-destroy! s-cont))
+    (check-eq "destroy w-cont" mp4-status-ok (mp4-f32-buffer-destroy! w-cont))
+    (check-eq "destroy w-snap" mp4-status-ok (mp4-f32-buffer-destroy! w-snap))
+    (check-eq "destroy g-buf" mp4-status-ok (mp4-f32-buffer-destroy! g-buf))
+    (check-eq "destroy out-cont" mp4-status-ok (mp4-f32-buffer-destroy! out-cont))
+    (check-eq "destroy out-split" mp4-status-ok (mp4-f32-buffer-destroy! out-split))))
+
+;; Run F16 trajectory (scale 16 -> 32 -> narrow overflow backoff 16 -> retry -> regrowth 32).
+(run-format-trajectory mp4-format-f16 16.0 4.0 32.0 F32-16 F32-32)
+
+;; Run BF16 trajectory (scale 2^126 -> 2^127 -> narrow overflow backoff 2^126 -> retry -> regrowth 2^127).
+(run-format-trajectory mp4-format-bf16 (pow2 126) (pow2 125) (pow2 127)
+                       F32-2P126 F32-2P127)
+
+;; Verify distinct F32 scaling overflow vs nonfinite input vs scaler underflow fault.
+(let ((s-hi (mp4-scaler-create (pow2 127) 2.0 0.5 2 (pow2 125) (pow2 127)))
+      (s-lo (mp4-scaler-create 4.0 2.0 0.5 2 4.0 16.0))
+      (g (mp4-f32-buffer-create 4))
+      (o (mp4-f32-buffer-create 4)))
+  (do ((i 0 (+ i 1)))
+      ((= i 4))
+    (check-eq "init o sentinel" mp4-status-ok (mp4-f32-buffer-set-bits! o i F32-SENTINEL)))
+  ;; F32 scale overflow: 10.0 * 2^127 overflows binary32 before narrow cast!
+  (check-eq "set g[0]=10" mp4-status-ok (mp4-f32-buffer-set-bits! g 0 F32-10))
+  (check-eq "f32 scale overflow backoff" mp4-status-overflow-backoff
+            (mp4-narrow-unscale-step! s-hi mp4-format-bf16 g o))
+  (check-eq "f32 scale overflow status distinct" mp4-grad-f32-scale-overflow
+            (mp4-scaler-last-grad-status s-hi))
+  (check-eq "o untouched on f32 scale overflow" F32-SENTINEL (mp4-f32-buffer-ref-bits o 0))
+
+  ;; Nonfinite raw input: qNaN triggers nonfinite-input overflow backoff!
+  (check-eq "set g[0]=qNaN" mp4-status-ok (mp4-f32-buffer-set-bits! g 0 F32-QNAN))
+  (check-eq "nonfinite input backoff" mp4-status-overflow-backoff
+            (mp4-narrow-unscale-step! s-hi mp4-format-f16 g o))
+  (check-eq "nonfinite input status distinct" mp4-grad-nonfinite-input
+            (mp4-scaler-last-grad-status s-hi))
+
+  ;; Underflow fault when backing off at min_scale leaves scaler completely unchanged.
+  (let ((lo-bits (mp4-scaler-scale-bits s-lo)))
+    (check-eq "underflow fault" mp4-err-underflow-fault
+              (mp4-narrow-unscale-step! s-lo mp4-format-f16 g o))
+    (check-eq "s-lo scale unchanged on underflow" lo-bits (mp4-scaler-scale-bits s-lo))
+    (check-eq "s-lo total_steps unchanged" 0 (mp4-scaler-total-steps s-lo))
+    (check-eq "s-lo skipped_steps unchanged" 0 (mp4-scaler-skipped-steps s-lo)))
+
+  (check-eq "destroy s-hi" mp4-status-ok (mp4-scaler-destroy! s-hi))
+  (check-eq "destroy s-lo" mp4-status-ok (mp4-scaler-destroy! s-lo))
+  (check-eq "destroy g" mp4-status-ok (mp4-f32-buffer-destroy! g))
+  (check-eq "destroy o" mp4-status-ok (mp4-f32-buffer-destroy! o)))
+
+;; ============================================================================
+;; 4. Invalid, cross-kind, released, and double-freed handle rejection + teardown
+;; ============================================================================
+;; Bad scaler parameters.
+(check-eq "reject min > max" mp4-err-invalid-arg
+          (mp4-scaler-create 16.0 2.0 0.5 2 32.0 16.0))
+(check-eq "reject growth <= 1" mp4-err-invalid-arg
+          (mp4-scaler-create 16.0 1.0 0.5 2 4.0 32.0))
+(check-eq "reject backoff >= 1" mp4-err-invalid-arg
+          (mp4-scaler-create 16.0 2.0 1.0 2 4.0 32.0))
+(check-eq "reject interval 0" mp4-err-invalid-arg
+          (mp4-scaler-create 16.0 2.0 0.5 0 4.0 32.0))
+
+;; Bad buffer sizes.
+(check-eq "reject len 0" mp4-err-invalid-arg (mp4-f32-buffer-create 0))
+(check-eq "reject len -4" mp4-err-invalid-arg (mp4-f32-buffer-create -4))
+
+;; Invalid handle IDs.
+(check "handle 0 not valid" (not (mp4-scaler-valid? 0)))
+(check "handle -1 not valid" (not (mp4-scaler-valid? -1)))
+(check-eq "invalid scaler scale-bits" mp4-err-invalid-handle (mp4-scaler-scale-bits 999999))
+(check-eq "invalid scaler clean-steps" mp4-err-invalid-handle (mp4-scaler-clean-steps 0))
+(check-eq "invalid scaler update" mp4-err-invalid-handle (mp4-scaler-update! -7 0))
+(check "invalid scaler encode returns #f" (not (mp4-scaler-encode-record 0)))
+(check-eq "invalid scaler destroy" mp4-err-invalid-handle (mp4-scaler-destroy! 0))
+(check-eq "invalid buf len" mp4-err-invalid-handle (mp4-f32-buffer-len 0))
+(check-eq "invalid buf destroy" mp4-err-invalid-handle (mp4-f32-buffer-destroy! 12345))
+
+;; Cross-kind misuse, out-of-range index, invalid bits, and double-free rejection.
+(let ((s (mp4-scaler-create 16.0 2.0 0.5 2 4.0 32.0))
+      (b (mp4-f32-buffer-create 4)))
+  (check "scaler valid" (mp4-scaler-valid? s))
+  (check-eq "scaler scale double == 16.0" 16.0 (mp4-scaler-scale s))
+  ;; Cross-kind: pass buffer handle to scaler API and scaler handle to buffer API.
+  (check "buffer is not valid scaler" (not (mp4-scaler-valid? b)))
+  (check-eq "cross-kind scaler clean-steps" mp4-err-invalid-handle (mp4-scaler-clean-steps b))
+  (check-eq "cross-kind scaler destroy" mp4-err-invalid-handle (mp4-scaler-destroy! b))
+  (check-eq "cross-kind buf len" mp4-err-invalid-handle (mp4-f32-buffer-len s))
+  (check-eq "cross-kind buf destroy" mp4-err-invalid-handle (mp4-f32-buffer-destroy! s))
+  ;; Invalid update flag & out-of-range buffer index / bits.
+  (check-eq "invalid overflow flag 2" mp4-err-invalid-arg (mp4-scaler-update! s 2))
+  (check-eq "buf index -1" mp4-err-index-out-of-range (mp4-f32-buffer-ref-bits b -1))
+  (check-eq "buf index len" mp4-err-index-out-of-range (mp4-f32-buffer-ref-bits b 4))
+  (check-eq "buf set bits negative" mp4-err-invalid-arg (mp4-f32-buffer-set-bits! b 0 -1))
+  (check-eq "buf set bits > u32max" mp4-err-invalid-arg
+            (mp4-f32-buffer-set-bits! b 0 4294967296))
+  ;; Destroy and verify released + double-freed rejection.
+  (let ((b2 (mp4-f32-buffer-create 4))
+        (b-short (mp4-f32-buffer-create 2))
+        (bv44 (make-bytevector 44 0)))
+    (check-eq "set b[0]=1.0" mp4-status-ok (mp4-f32-buffer-set-bits! b 0 F32-ONE))
+    (check-eq "set b2[0]=qNaN" mp4-status-ok (mp4-f32-buffer-set-bits! b2 0 F32-QNAN))
+    (check-eq "sgd reject lr<=0" mp4-err-invalid-arg (mp4-apply-sgd-step! b b2 0.0))
+    (check-eq "sgd reject nonfinite grad" mp4-err-nonfinite (mp4-apply-sgd-step! b b2 0.25))
+    (check-eq "sgd reject size mismatch" mp4-err-size-mismatch (mp4-apply-sgd-step! b b-short 0.25))
+    (check-eq "b[0] untouched after rejected sgd" F32-ONE (mp4-f32-buffer-ref-bits b 0))
+    (check-eq "encode-into valid" mp4-status-ok (mp4-scaler-encode-record-into! s bv44))
+    (check-eq "encode-into wrong len" mp4-err-invalid-arg
+              (mp4-scaler-encode-record-into! s (make-bytevector 12 0)))
+    (check-eq "destroy b2" mp4-status-ok (mp4-f32-buffer-destroy! b2))
+    (check-eq "destroy b-short" mp4-status-ok (mp4-f32-buffer-destroy! b-short)))
+  ;; Destroy and verify released + double-freed + ABA slot-reuse rejection.
+  (check-eq "destroy scaler once" mp4-status-ok (mp4-scaler-destroy! s))
+  (check "released scaler not valid" (not (mp4-scaler-valid? s)))
+  (check-eq "double-free scaler" mp4-err-invalid-handle (mp4-scaler-destroy! s))
+  (check-eq "use-after-free scaler" mp4-err-invalid-handle (mp4-scaler-clean-steps s))
+  (let ((s-reused (mp4-scaler-create 8.0 2.0 0.5 3 2.0 32.0)))
+    (check "reused scaler slot has distinct generation handle" (not (= s s-reused)))
+    (check "stale scaler handle still rejected after slot reuse" (not (mp4-scaler-valid? s)))
+    (check-eq "stale scaler update rejected after slot reuse" mp4-err-invalid-handle
+              (mp4-scaler-update! s 0))
+    (check-eq "stale scaler destroy rejected after slot reuse" mp4-err-invalid-handle
+              (mp4-scaler-destroy! s))
+    (check-eq "live reused scaler untouched" 0 (mp4-scaler-clean-steps s-reused))
+    (check-eq "destroy reused scaler" mp4-status-ok (mp4-scaler-destroy! s-reused)))
+
+  ;; In-place grad==out aliasing safety on both clean and overflow paths.
+  (let ((s-alias (mp4-scaler-create 32.0 2.0 0.5 2 4.0 32.0)))
+    (check-eq "set b[0..3]=2200/0.5" mp4-status-ok (mp4-f32-buffer-set-bits! b 0 F32-2200))
+    (check-eq "set b[1]=0.5" mp4-status-ok (mp4-f32-buffer-set-bits! b 1 F32-HALF))
+    (check-eq "set b[2]=0.5" mp4-status-ok (mp4-f32-buffer-set-bits! b 2 F32-HALF))
+    (check-eq "set b[3]=0.5" mp4-status-ok (mp4-f32-buffer-set-bits! b 3 F32-HALF))
+    (check-eq "in-place overflow backoff" mp4-status-overflow-backoff
+              (mp4-narrow-unscale-step! s-alias mp4-format-f16 b b))
+    (check-eq "in-place b[0] preserved on overflow" F32-2200 (mp4-f32-buffer-ref-bits b 0))
+    (check-eq "in-place retry clean at backed-off scale" mp4-status-step-accepted
+              (mp4-narrow-unscale-step! s-alias mp4-format-f16 b b))
+    (check-eq "in-place b[0] unscaled cleanly" F32-2200 (mp4-f32-buffer-ref-bits b 0))
+    (check-eq "destroy s-alias" mp4-status-ok (mp4-scaler-destroy! s-alias)))
+
+  (check-eq "destroy buf once" mp4-status-ok (mp4-f32-buffer-destroy! b))
+  (check-eq "double-free buf" mp4-err-invalid-handle (mp4-f32-buffer-destroy! b))
+  (check-eq "use-after-free buf" mp4-err-invalid-handle (mp4-f32-buffer-len b))
+  (let ((b-reused (mp4-f32-buffer-create 2)))
+    (check "reused buf slot has distinct generation handle" (not (= b b-reused)))
+    (check-eq "stale buf len rejected after slot reuse" mp4-err-invalid-handle
+              (mp4-f32-buffer-len b))
+    (check-eq "stale buf destroy rejected after slot reuse" mp4-err-invalid-handle
+              (mp4-f32-buffer-destroy! b))
+    (check-eq "live reused buf untouched" 2 (mp4-f32-buffer-len b-reused))
+    (check-eq "destroy reused buf" mp4-status-ok (mp4-f32-buffer-destroy! b-reused))))
+
+;; Final teardown: zero leaked handles!
+(check-eq "live handles zero at teardown" 0 (mp4-live-handle-count))
+
+(display "MP4-ESHKOL-PUBLIC-PASS: checks=")
+(display checks)
+(display " formats=f16,bf16 live_handles=")
+(display (mp4-live-handle-count))
+(newline)

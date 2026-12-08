@@ -1,0 +1,467 @@
+;;; Installed Wave 4 public Eshkol module for MP4 mixed-precision storage,
+;;; dynamic loss scaling, 44-byte checksummed v1 scaler record persistence,
+;;; and K1 narrow/unscale operations.
+;;;
+;;; All native state is owned behind opaque positive integer handles in the
+;;; reviewed C11 bridge (no raw C pointers cross into Eshkol Scheme code).
+
+(provide mp4-format-f16
+         mp4-format-bf16
+         mp4-record-bytes
+         mp4-status-ok
+         mp4-status-step-accepted
+         mp4-status-overflow-backoff
+         mp4-grad-clean
+         mp4-grad-nonfinite-input
+         mp4-grad-f32-scale-overflow
+         mp4-grad-narrow-overflow
+         mp4-grad-unscale-overflow
+         mp4-err-invalid-handle
+         mp4-err-invalid-arg
+         mp4-err-capacity
+         mp4-err-alloc
+         mp4-err-index-out-of-range
+         mp4-err-provider
+         mp4-err-nonfinite
+         mp4-err-narrow-overflow
+         mp4-err-f32-scale-overflow
+         mp4-err-unscale-overflow
+         mp4-err-underflow-fault
+         mp4-err-invalid-record
+         mp4-err-unsupported-version
+         mp4-err-fp-environment
+         mp4-err-size-mismatch
+         mp4-provider-ready?
+         mp4-cast-f32-bits->narrow-bits
+         mp4-widen-narrow-bits->f32-bits
+         mp4-cast-roundtrip!
+         mp4-scaler-create
+         mp4-scaler-valid?
+         mp4-scaler-scale
+         mp4-scaler-scale-bits
+         mp4-scaler-clean-steps
+         mp4-scaler-total-steps
+         mp4-scaler-skipped-steps
+         mp4-scaler-last-grad-status
+         mp4-scaler-update!
+         mp4-scaler-encode-record
+         mp4-scaler-encode-record-into!
+         mp4-scaler-decode-record!
+         mp4-scaler-destroy!
+         mp4-f32-buffer-create
+         mp4-f32-buffer-len
+         mp4-f32-buffer-set-bits!
+         mp4-f32-buffer-ref-bits
+         mp4-f32-buffer-set-f64!
+         mp4-f32-buffer-ref-f64
+         mp4-f32-buffer-copy!
+         mp4-f32-buffer-equal-bits?
+         mp4-f32-buffer-destroy!
+         mp4-narrow-unscale-step!
+         mp4-apply-sgd-step!
+         mp4-live-handle-count)
+
+;; Format identifiers matching et_mp4_eshkol_bridge.h.
+(define mp4-format-f16 1)
+(define mp4-format-bf16 2)
+(define mp4-record-bytes 44)
+
+;; Non-negative step/status codes.
+(define mp4-status-ok 0)
+(define mp4-status-step-accepted 0)
+(define mp4-status-overflow-backoff 1)
+
+;; Per-step gradient status diagnostics recorded on the scaler handle.
+(define mp4-grad-clean 0)
+(define mp4-grad-nonfinite-input 1)
+(define mp4-grad-f32-scale-overflow 2)
+(define mp4-grad-narrow-overflow 3)
+(define mp4-grad-unscale-overflow 4)
+
+;; Fail-closed negative error codes.
+(define mp4-err-invalid-handle -1)
+(define mp4-err-invalid-arg -2)
+(define mp4-err-capacity -3)
+(define mp4-err-alloc -4)
+(define mp4-err-index-out-of-range -5)
+(define mp4-err-provider -6)
+(define mp4-err-nonfinite -7)
+(define mp4-err-narrow-overflow -8)
+(define mp4-err-f32-scale-overflow -9)
+(define mp4-err-unscale-overflow -10)
+(define mp4-err-underflow-fault -11)
+(define mp4-err-invalid-record -12)
+(define mp4-err-unsupported-version -13)
+(define mp4-err-fp-environment -14)
+(define mp4-err-size-mismatch -15)
+
+;; Private encapsulated C11 bridge wrappers.
+(define mp4-c-provider-ready
+  (let ()
+    (extern i64 mp4-ext-provider-ready i64 :real et_mp4_eshkol_provider_ready)
+    (lambda (fmt) (mp4-ext-provider-ready fmt))))
+
+(define mp4-c-cast-f32-to-narrow
+  (let ()
+    (extern i64 mp4-ext-cast-f32-to-narrow i64 i64
+            :real et_mp4_eshkol_cast_f32_bits_to_narrow_bits)
+    (lambda (fmt f32-bits) (mp4-ext-cast-f32-to-narrow fmt f32-bits))))
+
+(define mp4-c-widen-narrow-to-f32
+  (let ()
+    (extern i64 mp4-ext-widen-narrow-to-f32 i64 i64
+            :real et_mp4_eshkol_widen_narrow_bits_to_f32_bits)
+    (lambda (fmt narrow-bits) (mp4-ext-widen-narrow-to-f32 fmt narrow-bits))))
+
+(define mp4-c-cast-roundtrip
+  (let ()
+    (extern i64 mp4-ext-cast-roundtrip i64 i64 i64
+            :real et_mp4_eshkol_cast_roundtrip)
+    (lambda (fmt in-buf out-buf) (mp4-ext-cast-roundtrip fmt in-buf out-buf))))
+
+(define mp4-c-scaler-create
+  (let ()
+    (extern i64 mp4-ext-scaler-create f64 f64 f64 i64 f64 f64
+            :real et_mp4_eshkol_scaler_create)
+    (lambda (init-scale growth-factor backoff-factor growth-interval min-scale max-scale)
+      (mp4-ext-scaler-create init-scale growth-factor backoff-factor
+                             growth-interval min-scale max-scale))))
+
+(define mp4-c-scaler-valid
+  (let ()
+    (extern i64 mp4-ext-scaler-valid i64 :real et_mp4_eshkol_scaler_valid)
+    (lambda (scaler) (mp4-ext-scaler-valid scaler))))
+
+(define mp4-c-scaler-scale
+  (let ()
+    (extern f64 mp4-ext-scaler-scale i64 :real et_mp4_eshkol_scaler_scale)
+    (lambda (scaler) (mp4-ext-scaler-scale scaler))))
+
+(define mp4-c-scaler-scale-bits
+  (let ()
+    (extern i64 mp4-ext-scaler-scale-bits i64
+            :real et_mp4_eshkol_scaler_scale_bits)
+    (lambda (scaler) (mp4-ext-scaler-scale-bits scaler))))
+
+(define mp4-c-scaler-clean-steps
+  (let ()
+    (extern i64 mp4-ext-scaler-clean-steps i64
+            :real et_mp4_eshkol_scaler_clean_steps)
+    (lambda (scaler) (mp4-ext-scaler-clean-steps scaler))))
+
+(define mp4-c-scaler-total-steps
+  (let ()
+    (extern i64 mp4-ext-scaler-total-steps i64
+            :real et_mp4_eshkol_scaler_total_steps)
+    (lambda (scaler) (mp4-ext-scaler-total-steps scaler))))
+
+(define mp4-c-scaler-skipped-steps
+  (let ()
+    (extern i64 mp4-ext-scaler-skipped-steps i64
+            :real et_mp4_eshkol_scaler_skipped_steps)
+    (lambda (scaler) (mp4-ext-scaler-skipped-steps scaler))))
+
+(define mp4-c-scaler-last-grad-status
+  (let ()
+    (extern i64 mp4-ext-scaler-last-grad-status i64
+            :real et_mp4_eshkol_scaler_last_grad_status)
+    (lambda (scaler) (mp4-ext-scaler-last-grad-status scaler))))
+
+(define mp4-c-scaler-update
+  (let ()
+    (extern i64 mp4-ext-scaler-update i64 i64 :real et_mp4_eshkol_scaler_update)
+    (lambda (scaler overflow-flag) (mp4-ext-scaler-update scaler overflow-flag))))
+
+(define mp4-c-scaler-destroy
+  (let ()
+    (extern i64 mp4-ext-scaler-destroy i64 :real et_mp4_eshkol_scaler_destroy)
+    (lambda (scaler) (mp4-ext-scaler-destroy scaler))))
+
+(define mp4-c-record-create
+  (let ()
+    (extern i64 mp4-ext-record-create :real et_mp4_eshkol_record_create)
+    (lambda () (mp4-ext-record-create))))
+
+(define mp4-c-record-destroy
+  (let ()
+    (extern i64 mp4-ext-record-destroy i64 :real et_mp4_eshkol_record_destroy)
+    (lambda (rec) (mp4-ext-record-destroy rec))))
+
+(define mp4-c-record-get-byte
+  (let ()
+    (extern i64 mp4-ext-record-get-byte i64 i64
+            :real et_mp4_eshkol_record_get_byte)
+    (lambda (rec idx) (mp4-ext-record-get-byte rec idx))))
+
+(define mp4-c-record-set-byte
+  (let ()
+    (extern i64 mp4-ext-record-set-byte i64 i64 i64
+            :real et_mp4_eshkol_record_set_byte)
+    (lambda (rec idx val) (mp4-ext-record-set-byte rec idx val))))
+
+(define mp4-c-scaler-encode-record
+  (let ()
+    (extern i64 mp4-ext-scaler-encode-record i64 i64
+            :real et_mp4_eshkol_scaler_encode_record)
+    (lambda (scaler rec) (mp4-ext-scaler-encode-record scaler rec))))
+
+(define mp4-c-scaler-decode-record
+  (let ()
+    (extern i64 mp4-ext-scaler-decode-record i64 i64
+            :real et_mp4_eshkol_scaler_decode_record)
+    (lambda (scaler rec) (mp4-ext-scaler-decode-record scaler rec))))
+
+(define mp4-c-f32-buf-create
+  (let ()
+    (extern i64 mp4-ext-f32-buf-create i64 :real et_mp4_eshkol_f32_buf_create)
+    (lambda (len) (mp4-ext-f32-buf-create len))))
+
+(define mp4-c-f32-buf-len
+  (let ()
+    (extern i64 mp4-ext-f32-buf-len i64 :real et_mp4_eshkol_f32_buf_len)
+    (lambda (buf) (mp4-ext-f32-buf-len buf))))
+
+(define mp4-c-f32-buf-set-bits
+  (let ()
+    (extern i64 mp4-ext-f32-buf-set-bits i64 i64 i64
+            :real et_mp4_eshkol_f32_buf_set_bits)
+    (lambda (buf idx bits) (mp4-ext-f32-buf-set-bits buf idx bits))))
+
+(define mp4-c-f32-buf-get-bits
+  (let ()
+    (extern i64 mp4-ext-f32-buf-get-bits i64 i64
+            :real et_mp4_eshkol_f32_buf_get_bits)
+    (lambda (buf idx) (mp4-ext-f32-buf-get-bits buf idx))))
+
+(define mp4-c-f32-buf-set-f64
+  (let ()
+    (extern i64 mp4-ext-f32-buf-set-f64 i64 i64 f64
+            :real et_mp4_eshkol_f32_buf_set_f64)
+    (lambda (buf idx val) (mp4-ext-f32-buf-set-f64 buf idx val))))
+
+(define mp4-c-f32-buf-get-f64
+  (let ()
+    (extern f64 mp4-ext-f32-buf-get-f64 i64 i64
+            :real et_mp4_eshkol_f32_buf_get_f64)
+    (lambda (buf idx) (mp4-ext-f32-buf-get-f64 buf idx))))
+
+(define mp4-c-f32-buf-copy
+  (let ()
+    (extern i64 mp4-ext-f32-buf-copy i64 i64 :real et_mp4_eshkol_f32_buf_copy)
+    (lambda (dst src) (mp4-ext-f32-buf-copy dst src))))
+
+(define mp4-c-f32-buf-equal-bits
+  (let ()
+    (extern i64 mp4-ext-f32-buf-equal-bits i64 i64
+            :real et_mp4_eshkol_f32_buf_equal_bits)
+    (lambda (a b) (mp4-ext-f32-buf-equal-bits a b))))
+
+(define mp4-c-f32-buf-destroy
+  (let ()
+    (extern i64 mp4-ext-f32-buf-destroy i64 :real et_mp4_eshkol_f32_buf_destroy)
+    (lambda (buf) (mp4-ext-f32-buf-destroy buf))))
+
+(define mp4-c-narrow-unscale-step
+  (let ()
+    (extern i64 mp4-ext-narrow-unscale-step i64 i64 i64 i64
+            :real et_mp4_eshkol_narrow_unscale_step)
+    (lambda (scaler fmt grad-buf out-buf)
+      (mp4-ext-narrow-unscale-step scaler fmt grad-buf out-buf))))
+
+(define mp4-c-apply-sgd-step
+  (let ()
+    (extern i64 mp4-ext-apply-sgd-step i64 i64 f64
+            :real et_mp4_eshkol_apply_sgd_step)
+    (lambda (weights-buf grad-buf lr)
+      (mp4-ext-apply-sgd-step weights-buf grad-buf lr))))
+
+(define mp4-c-live-handle-count
+  (let ()
+    (extern i64 mp4-ext-live-handle-count :real et_mp4_eshkol_live_handle_count)
+    (lambda () (mp4-ext-live-handle-count))))
+
+;; Public API with explicit argument validation and fail-closed semantics.
+(define (mp4-provider-ready? fmt)
+  (and (integer? fmt)
+       (= (mp4-c-provider-ready fmt) 1)))
+
+(define (mp4-cast-f32-bits->narrow-bits fmt f32-bits)
+  (if (and (integer? fmt) (integer? f32-bits))
+      (mp4-c-cast-f32-to-narrow fmt f32-bits)
+      mp4-err-invalid-arg))
+
+(define (mp4-widen-narrow-bits->f32-bits fmt narrow-bits)
+  (if (and (integer? fmt) (integer? narrow-bits))
+      (mp4-c-widen-narrow-to-f32 fmt narrow-bits)
+      mp4-err-invalid-arg))
+
+(define (mp4-cast-roundtrip! fmt in-buf out-buf)
+  (if (and (integer? fmt) (integer? in-buf) (integer? out-buf))
+      (mp4-c-cast-roundtrip fmt in-buf out-buf)
+      mp4-err-invalid-arg))
+
+(define (mp4-scaler-create init-scale growth-factor backoff-factor
+                           growth-interval min-scale max-scale)
+  (if (and (number? init-scale)
+           (number? growth-factor)
+           (number? backoff-factor)
+           (integer? growth-interval)
+           (number? min-scale)
+           (number? max-scale))
+      (mp4-c-scaler-create (+ 0.0 init-scale)
+                           (+ 0.0 growth-factor)
+                           (+ 0.0 backoff-factor)
+                           growth-interval
+                           (+ 0.0 min-scale)
+                           (+ 0.0 max-scale))
+      mp4-err-invalid-arg))
+
+(define (mp4-scaler-valid? scaler)
+  (and (integer? scaler)
+       (= (mp4-c-scaler-valid scaler) 1)))
+
+(define (mp4-scaler-scale scaler)
+  (if (integer? scaler)
+      (mp4-c-scaler-scale scaler)
+      (mp4-c-scaler-scale -1)))
+
+(define (mp4-scaler-scale-bits scaler)
+  (if (integer? scaler)
+      (mp4-c-scaler-scale-bits scaler)
+      mp4-err-invalid-handle))
+
+(define (mp4-scaler-clean-steps scaler)
+  (if (integer? scaler)
+      (mp4-c-scaler-clean-steps scaler)
+      mp4-err-invalid-handle))
+
+(define (mp4-scaler-total-steps scaler)
+  (if (integer? scaler)
+      (mp4-c-scaler-total-steps scaler)
+      mp4-err-invalid-handle))
+
+(define (mp4-scaler-skipped-steps scaler)
+  (if (integer? scaler)
+      (mp4-c-scaler-skipped-steps scaler)
+      mp4-err-invalid-handle))
+
+(define (mp4-scaler-last-grad-status scaler)
+  (if (integer? scaler)
+      (mp4-c-scaler-last-grad-status scaler)
+      mp4-err-invalid-handle))
+
+(define (mp4-scaler-update! scaler found-overflow)
+  (if (not (integer? scaler))
+      mp4-err-invalid-handle
+      (cond
+        ((boolean? found-overflow)
+         (mp4-c-scaler-update scaler (if found-overflow 1 0)))
+        ((integer? found-overflow)
+         (mp4-c-scaler-update scaler found-overflow))
+        (else mp4-err-invalid-arg))))
+
+(define (mp4-scaler-encode-record-into! scaler bv)
+  (if (not (integer? scaler))
+      mp4-err-invalid-handle
+      (if (not (and (bytevector? bv) (= (bytevector-length bv) mp4-record-bytes)))
+          mp4-err-invalid-arg
+          (let ((rec (mp4-c-record-create)))
+            (if (< rec 0)
+                rec
+                (let ((st (mp4-c-scaler-encode-record scaler rec)))
+                  (when (= st mp4-status-ok)
+                    (do ((i 0 (+ i 1)))
+                        ((= i mp4-record-bytes))
+                      (bytevector-u8-set! bv i (mp4-c-record-get-byte rec i))))
+                  (mp4-c-record-destroy rec)
+                  st))))))
+
+(define (mp4-scaler-encode-record scaler)
+  (let ((bv (make-bytevector mp4-record-bytes 0)))
+    (if (= (mp4-scaler-encode-record-into! scaler bv) mp4-status-ok)
+        bv
+        #f)))
+
+(define (mp4-scaler-decode-record! scaler bv)
+  (if (not (integer? scaler))
+      mp4-err-invalid-handle
+      (if (not (and (bytevector? bv) (= (bytevector-length bv) mp4-record-bytes)))
+          mp4-err-invalid-arg
+          (let ((rec (mp4-c-record-create)))
+            (if (< rec 0)
+                rec
+                (begin
+                  (do ((i 0 (+ i 1)))
+                      ((= i mp4-record-bytes))
+                    (mp4-c-record-set-byte rec i (bytevector-u8-ref bv i)))
+                  (let ((st (mp4-c-scaler-decode-record scaler rec)))
+                    (mp4-c-record-destroy rec)
+                    st)))))))
+
+(define (mp4-scaler-destroy! scaler)
+  (if (integer? scaler)
+      (mp4-c-scaler-destroy scaler)
+      mp4-err-invalid-handle))
+
+(define (mp4-f32-buffer-create len)
+  (if (integer? len)
+      (mp4-c-f32-buf-create len)
+      mp4-err-invalid-arg))
+
+(define (mp4-f32-buffer-len buf)
+  (if (integer? buf)
+      (mp4-c-f32-buf-len buf)
+      mp4-err-invalid-handle))
+
+(define (mp4-f32-buffer-set-bits! buf index u32-bits)
+  (if (and (integer? buf) (integer? index) (integer? u32-bits))
+      (mp4-c-f32-buf-set-bits buf index u32-bits)
+      mp4-err-invalid-arg))
+
+(define (mp4-f32-buffer-ref-bits buf index)
+  (if (and (integer? buf) (integer? index))
+      (mp4-c-f32-buf-get-bits buf index)
+      mp4-err-invalid-arg))
+
+(define (mp4-f32-buffer-set-f64! buf index val)
+  (if (and (integer? buf) (integer? index) (number? val))
+      (mp4-c-f32-buf-set-f64 buf index (+ 0.0 val))
+      mp4-err-invalid-arg))
+
+(define (mp4-f32-buffer-ref-f64 buf index)
+  (if (and (integer? buf) (integer? index))
+      (mp4-c-f32-buf-get-f64 buf index)
+      (mp4-c-f32-buf-get-f64 -1 0)))
+
+(define (mp4-f32-buffer-copy! dst src)
+  (if (and (integer? dst) (integer? src))
+      (mp4-c-f32-buf-copy dst src)
+      mp4-err-invalid-handle))
+
+(define (mp4-f32-buffer-equal-bits? a b)
+  (and (integer? a)
+       (integer? b)
+       (= (mp4-c-f32-buf-equal-bits a b) 1)))
+
+(define (mp4-f32-buffer-destroy! buf)
+  (if (integer? buf)
+      (mp4-c-f32-buf-destroy buf)
+      mp4-err-invalid-handle))
+
+(define (mp4-narrow-unscale-step! scaler fmt grad-buf out-buf)
+  (if (and (integer? scaler)
+           (integer? fmt)
+           (integer? grad-buf)
+           (integer? out-buf))
+      (mp4-c-narrow-unscale-step scaler fmt grad-buf out-buf)
+      mp4-err-invalid-arg))
+
+(define (mp4-apply-sgd-step! weights-buf grad-buf lr)
+  (if (and (integer? weights-buf)
+           (integer? grad-buf)
+           (number? lr))
+      (mp4-c-apply-sgd-step weights-buf grad-buf (+ 0.0 lr))
+      mp4-err-invalid-arg))
+
+(define (mp4-live-handle-count)
+  (mp4-c-live-handle-count))
