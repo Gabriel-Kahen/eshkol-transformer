@@ -19,6 +19,7 @@ SHELL := /usr/bin/bash
 	test-ci-g3g-manual-after-build test-g3g-manual-public \
 	test-ci-wave4-after-build test-wave4-foundations \
 	test-ci-wave5-after-build test-wave5-native \
+	test-ci-wave5-aot-after-build test-wave5-aot \
 	test-doc5-source test-doc5 \
 	test-ci-topology \
 	test-a0 test-a2 test-b0 test-c1 test-c2 test-c2-codec test-c2-core \
@@ -175,6 +176,7 @@ test-after-build:
 	/usr/bin/bash scripts/test-g3g-manual-ci.sh --host
 	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
 	/usr/bin/bash scripts/test-wave5-native-ci.sh
+	/usr/bin/bash scripts/test-wave5-aot-ci.sh
 
 test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test.sh
@@ -219,6 +221,7 @@ test-acceptance-predecessors-after-build:
 	/usr/bin/bash scripts/test-g3g-manual-ci.sh --host
 	/usr/bin/bash scripts/test-wave4-foundations-ci.sh
 	/usr/bin/bash scripts/test-wave5-native-ci.sh
+	/usr/bin/bash scripts/test-wave5-aot-ci.sh
 
 test-acceptance-c2-after-build:
 	/usr/bin/bash scripts/test-c2.sh
@@ -332,6 +335,12 @@ test-ci-wave5-after-build:
 
 test-wave5-native:
 	/usr/bin/bash scripts/test-wave5-native-ci.sh
+
+test-ci-wave5-aot-after-build:
+	/usr/bin/bash scripts/test-wave5-aot-ci.sh
+
+test-wave5-aot:
+	/usr/bin/bash scripts/test-wave5-aot-ci.sh
 
 test-ci-topology:
 	/usr/bin/bash scripts/check-ci-topology.sh
@@ -517,7 +526,7 @@ test-io5-gguf:
 test-io5-live-quantized:
 	/usr/bin/bash scripts/test-io5-live-quantized.sh
 
-# Wave 5 leaf gates (pure-native gates run in wave5-native; Eshkol-dependent gates remain optional).
+# Wave 5 leaf gates (pure-native gates run in wave5-native; Eshkol AOT gates run in wave5-aot).
 test-beam-search:
 	/usr/bin/bash scripts/test-beam-search.sh
 

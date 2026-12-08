@@ -27,6 +27,7 @@ SUITES = [
     ("g3g-manual-public", "test-ci-g3g-manual-after-build", 120),
     ("wave4-foundations", "test-ci-wave4-after-build", 75),
     ("wave5-native", "test-ci-wave5-after-build", 75),
+    ("wave5-aot", "test-ci-wave5-aot-after-build", 90),
 ] + [(f"c2-{g}", f"test-ci-c2-{g}-after-build", 240) for g in GROUPS]
 FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test.sh", "check_a0_api_contract.sh", "test-k1.sh", "test-a2.sh",
@@ -35,7 +36,7 @@ FULL = ["/usr/bin/bash scripts/" + name for name in (
     "test-k2.sh", "test-n2.sh", "test-n3k.sh", "test-g3s.sh", "test-o2.sh", "test-tr3-o.sh",
     "test-x1.sh",
     "test-p1.sh", "test-d1.sh", "test-d2.sh", "test-e3-d2.sh", "test-c1.sh", "test-c2.sh",
-    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host", "test-g3g-manual-ci.sh --host", "test-wave4-foundations-ci.sh", "test-wave5-native-ci.sh",
+    "test-t1.sh", "test-t2.sh --runtime-only", "test-t2-boundary.sh", "test-q0.sh", "test-m3t.sh", "test-m3.sh", "test-tr3b.sh", "test-g3n.sh", "test-g3c4.sh", "test-cli3-ci.sh", "test-data4-source.sh", "test-data4-native.sh", "test-tr3-public-installed-linked.sh --host", "test-g3g-p2g2-ci.sh --host", "test-g3g-manual-ci.sh --host", "test-wave4-foundations-ci.sh", "test-wave5-native-ci.sh", "test-wave5-aot-ci.sh",
 )]
 CHECKOUT = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683"
 
@@ -552,6 +553,31 @@ def check(root, overrides=None):
         "WAVE5-NATIVE-CI-PASS: gates=%d",
     ):
         assert required in wave5_ci, required
+    assert targets["test-ci-wave5-aot-after-build"] == [
+        "/usr/bin/bash scripts/test-wave5-aot-ci.sh"]
+    assert targets["test-wave5-aot"] == [
+        "/usr/bin/bash scripts/test-wave5-aot-ci.sh"]
+    assert re.search(r"^test-wave5-aot:\s*$", make, re.M)
+    wave5_aot_individual_targets = (
+        ("test-t2-trainer", "scripts/test-t2-trainer.sh"),
+        ("test-data4-pipeline", "scripts/test-data4-pipeline.sh"),
+        ("test-beam-search", "scripts/test-beam-search.sh"),
+        ("test-constrained-decode", "scripts/test-constrained-decode.sh"),
+        ("test-paged-kv", "scripts/test-paged-kv.sh"),
+        ("test-spec-decode", "scripts/test-spec-decode.sh"),
+    )
+    for target_name, script_path in wave5_aot_individual_targets:
+        assert targets[target_name] == [f"/usr/bin/bash {script_path}"], target_name
+    wave5_aot_ci = read("scripts/test-wave5-aot-ci.sh")
+    assert "|| true" not in wave5_aot_ci
+    for required in (
+        "set -euo pipefail",
+        "CC=clang-21",
+        "CXX=clang++-21",
+        *(script_path for _, script_path in wave5_aot_individual_targets),
+        "WAVE5-AOT-CI-PASS: gates=%d",
+    ):
+        assert required in wave5_aot_ci, required
     tr3_public = read("scripts/test-tr3-public-installed-linked.sh")
     for required in (
         "set -euo pipefail",

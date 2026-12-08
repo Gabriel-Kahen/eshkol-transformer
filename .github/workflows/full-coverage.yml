@@ -75,6 +75,9 @@ jobs:
           - suite: wave5-native
             test_target: test-ci-wave5-after-build
             timeout: 75
+          - suite: wave5-aot
+            test_target: test-ci-wave5-aot-after-build
+            timeout: 90
           - suite: c2-format
             test_target: test-ci-c2-format-after-build
             timeout: 240

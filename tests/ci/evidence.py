@@ -61,6 +61,7 @@ SUITES = (
     "g3g-manual-public",
     "wave4-foundations",
     "wave5-native",
+    "wave5-aot",
     "c2-format",
     "c2-state",
     "c2-save",

@@ -401,6 +401,93 @@ class ChangedPathSelectorTests(unittest.TestCase):
         self.assertTrue(ci_changed_paths.requires_full_suite(
             base, mixed, repository=self.repository))
 
+    def test_wave5_aot_code_headers_tests_and_gates_require_full_suite(self) -> None:
+        self._git("config", "gc.auto", "0")
+        paths = (
+            "native/t2_bpe_trainer.c",
+            "native/t2_bpe_trainer_eshkol_bridge.c",
+            "native/t2_bpe_trainer_eshkol_bridge.h",
+            "native/data4_pipeline.c",
+            "native/data4_pipeline_eshkol_bridge.c",
+            "native/data4_pipeline_eshkol_bridge.h",
+            "native/beam_search.c",
+            "native/beam_search_eshkol_bridge.c",
+            "native/beam_search_eshkol_bridge.h",
+            "native/constrained_decode.c",
+            "native/constrained_decode_eshkol_bridge.c",
+            "native/constrained_decode_eshkol_bridge.h",
+            "native/paged_kv.c",
+            "native/paged_kv_eshkol_bridge.c",
+            "native/paged_kv_eshkol_bridge.h",
+            "native/spec_decode.c",
+            "native/spec_decode_eshkol_bridge.c",
+            "native/spec_decode_eshkol_bridge.h",
+            "include/eshkol_transformer/t2_bpe_trainer_abi.h",
+            "include/eshkol_transformer/data4_pipeline_abi.h",
+            "include/eshkol_transformer/beam_search_abi.h",
+            "include/eshkol_transformer/constrained_decode_abi.h",
+            "include/eshkol_transformer/paged_kv_abi.h",
+            "include/eshkol_transformer/spec_decode_abi.h",
+            "tests/t2_trainer/test_t2_trainer_aot.esk",
+            "tests/t2_trainer/test_t2_trainer_native.c",
+            "tests/t2_trainer/test_t2_trainer_oracle.py",
+            "tests/t2_trainer/header_trainer_cpp.cpp",
+            "tests/data4/test_data4_pipeline_aot.esk",
+            "tests/data4/test_data4_pipeline_native.c",
+            "tests/data4/test_data4_pipeline_oracle.py",
+            "tests/data4/header_pipeline_cpp.cpp",
+            "tests/beam_search/test_beam_search_aot.esk",
+            "tests/beam_search/test_beam_search_native.c",
+            "tests/beam_search/test_beam_search_oracle.py",
+            "tests/beam_search/header_beam_cpp.cpp",
+            "tests/constrained_decode/test_constrained_decode_aot.esk",
+            "tests/constrained_decode/test_constrained_decode_native.c",
+            "tests/constrained_decode/test_constrained_decode_oracle.py",
+            "tests/constrained_decode/header_cd_cpp.cpp",
+            "tests/paged_kv/test_paged_kv_aot.esk",
+            "tests/paged_kv/test_paged_kv_native.c",
+            "tests/paged_kv/test_paged_kv_alloc_failure.c",
+            "tests/paged_kv/test_paged_kv_oracle.py",
+            "tests/paged_kv/header_paged_kv_cpp.cpp",
+            "tests/spec_decode/test_spec_decode_aot.esk",
+            "tests/spec_decode/test_spec_decode_native.c",
+            "tests/spec_decode/test_spec_decode_oracle.py",
+            "tests/spec_decode/header_spec_cpp.cpp",
+            "scripts/build-t2-trainer.sh",
+            "scripts/build-data4-pipeline.sh",
+            "scripts/build-beam-search.sh",
+            "scripts/build-constrained-decode.sh",
+            "scripts/build-paged-kv.sh",
+            "scripts/build-spec-decode.sh",
+            "scripts/test-wave5-aot-ci.sh",
+            "scripts/test-t2-trainer.sh",
+            "scripts/test-data4-pipeline.sh",
+            "scripts/test-beam-search.sh",
+            "scripts/test-constrained-decode.sh",
+            "scripts/test-paged-kv.sh",
+            "scripts/test-spec-decode.sh",
+        )
+        env = dict(CI_REF="refs/heads/main", CI_PUSH_FORCED="false",
+                   CI_PUSH_CREATED="false", CI_PUSH_DELETED="false")
+        base = self._git("rev-parse", "HEAD")
+        for path in paths:
+            with self.subTest(path=path):
+                self._write(path, "changed\n")
+                head = self._commit(path)
+                self.assertTrue(ci_changed_paths.requires_full_suite(
+                    base, head, repository=self.repository))
+                self.assertTrue(ci_changed_paths.push_requires_full_suite(
+                    base, head, env, repository=self.repository))
+                base = head
+        self._write("docs/wave5_aot_notes.md", "prose update\n")
+        docs = self._commit("Wave 5 AOT prose")
+        self.assertFalse(ci_changed_paths.requires_full_suite(
+            base, docs, repository=self.repository))
+        self._write("tests/spec_decode/test_spec_decode_aot.esk", "aot update\n")
+        mixed = self._commit("Wave 5 AOT mixed prose and test")
+        self.assertTrue(ci_changed_paths.requires_full_suite(
+            base, mixed, repository=self.repository))
+
     def test_mixed_prose_and_code_requires_full_suite(self) -> None:
         self._write("docs/guide.md", "updated\n")
         self._write("src/program.esk", "updated\n")
