@@ -48,14 +48,80 @@ ar rcsD "${scratch}/norm-lib/libeshkol_transformer_mp4_eshkol.a" \
   "${scratch}/norm-objs/mp4_mixed_precision_provider.o" \
   "${scratch}/norm-objs/kernel_abi.o"
 
-# 2. Verify C++17 header compilation and linkage of mp4_eshkol_bridge.h.
+# 2. Verify C++17 header compilation, linkage, and unsupported FP-environment
+#    error mapping (FE_UPWARD -> ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT) for cast,
+#    widen, roundtrip, narrow_unscale_step, and scaler_update.
 cat >"${scratch}/header_check.cpp" <<'EOF'
 #include "eshkol_transformer/mp4_eshkol_bridge.h"
+
+#include <cfenv>
+#include <cstdint>
+
+#pragma STDC FENV_ACCESS ON
+
 int main() {
   if (et_mp4_eshkol_provider_ready(ET_MP4_ESHKOL_FMT_F16) != 1) return 1;
   if (et_mp4_eshkol_provider_ready(ET_MP4_ESHKOL_FMT_BF16) != 1) return 2;
   if (et_mp4_eshkol_record_size() != 44) return 3;
   if (et_mp4_eshkol_live_handle_count() != 0) return 4;
+
+  const int64_t scaler = et_mp4_eshkol_scaler_create(16.0, 2.0, 0.5, 2, 4.0, 32.0);
+  const int64_t in_buf = et_mp4_eshkol_f32_buf_create(4);
+  const int64_t out_buf = et_mp4_eshkol_f32_buf_create(4);
+  if (scaler <= 0 || in_buf <= 0 || out_buf <= 0) return 5;
+
+  const int64_t kOne = 0x3f800000;
+  const int64_t kSentinel = 0x3f400000;
+  for (int64_t i = 0; i < 4; ++i) {
+    if (et_mp4_eshkol_f32_buf_set_bits(in_buf, i, kOne) != ET_MP4_ESHKOL_OK) return 6;
+    if (et_mp4_eshkol_f32_buf_set_bits(out_buf, i, kSentinel) != ET_MP4_ESHKOL_OK) return 7;
+  }
+  const int64_t orig_scale_bits = et_mp4_eshkol_scaler_scale_bits(scaler);
+
+  if (std::fesetround(FE_UPWARD) != 0) return 8;
+  int rc = 0;
+  const int64_t fmts[2] = {ET_MP4_ESHKOL_FMT_F16, ET_MP4_ESHKOL_FMT_BF16};
+  const int64_t sample_narrow[2] = {0x3c00, 0x3f80};
+  for (int f = 0; f < 2; ++f) {
+    if (et_mp4_eshkol_cast_f32_bits_to_narrow_bits(fmts[f], kOne) !=
+        ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT) { rc = 10 + f; break; }
+    if (et_mp4_eshkol_widen_narrow_bits_to_f32_bits(fmts[f], sample_narrow[f]) !=
+        ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT) { rc = 20 + f; break; }
+    if (et_mp4_eshkol_cast_roundtrip(fmts[f], in_buf, out_buf) !=
+        ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT) { rc = 30 + f; break; }
+    if (et_mp4_eshkol_narrow_unscale_step(scaler, fmts[f], in_buf, out_buf) !=
+        ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT) { rc = 40 + f; break; }
+  }
+  if (rc == 0 && et_mp4_eshkol_scaler_update(scaler, 0) !=
+      ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT) {
+    rc = 50;
+  }
+  if (std::fesetround(FE_TONEAREST) != 0) return 9;
+  if (rc != 0) return rc;
+
+  /* Verify zero mutation of output buffer or live scaler on FP-env rejection. */
+  for (int64_t i = 0; i < 4; ++i) {
+    if (et_mp4_eshkol_f32_buf_get_bits(out_buf, i) != kSentinel) return 60;
+  }
+  if (et_mp4_eshkol_scaler_scale_bits(scaler) != orig_scale_bits ||
+      et_mp4_eshkol_scaler_clean_steps(scaler) != 0 ||
+      et_mp4_eshkol_scaler_total_steps(scaler) != 0 ||
+      et_mp4_eshkol_scaler_skipped_steps(scaler) != 0 ||
+      et_mp4_eshkol_scaler_last_grad_status(scaler) != ET_MP4_ESHKOL_GRAD_CLEAN) {
+    return 61;
+  }
+
+  /* Verify normal execution resumes cleanly after restoring FE_TONEAREST. */
+  if (et_mp4_eshkol_cast_roundtrip(ET_MP4_ESHKOL_FMT_F16, in_buf, out_buf) !=
+      ET_MP4_ESHKOL_OK) return 62;
+  if (et_mp4_eshkol_narrow_unscale_step(scaler, ET_MP4_ESHKOL_FMT_BF16,
+                                        in_buf, out_buf) !=
+      ET_MP4_ESHKOL_STEP_ACCEPTED) return 63;
+
+  if (et_mp4_eshkol_scaler_destroy(scaler) != ET_MP4_ESHKOL_OK) return 70;
+  if (et_mp4_eshkol_f32_buf_destroy(in_buf) != ET_MP4_ESHKOL_OK) return 71;
+  if (et_mp4_eshkol_f32_buf_destroy(out_buf) != ET_MP4_ESHKOL_OK) return 72;
+  if (et_mp4_eshkol_live_handle_count() != 0) return 73;
   return 0;
 }
 EOF
@@ -132,6 +198,14 @@ ar rcsD "${scratch}/san-lib/libeshkol_transformer_mp4_eshkol_san.a" \
   "${scratch}/san-objs/mp4_eshkol_bridge.o" \
   "${scratch}/san-objs/mp4_mixed_precision_provider.o" \
   "${scratch}/san-objs/kernel_abi.o"
+
+# Run the C++17 header + FP-environment probe under ASan+UBSan+LSan as well.
+"${cxx}" "${cpp17_flags[@]}" "${san_flags[@]}" "${scratch}/header_check.cpp" \
+  "${scratch}/san-lib/libeshkol_transformer_mp4_eshkol_san.a" -lm \
+  -o "${scratch}/header_check_san"
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+  "${scratch}/header_check_san"
 
 cat >"${scratch}/cxx-sanitize-wrap" <<WRAPPER
 #!/usr/bin/env bash

@@ -133,7 +133,7 @@ Measured output in `eshkol-checked-promotion-llvm21:20260922` with failing
 `rg`/`docker`/`python3` shims:
 
 ```text
-MP4-ESHKOL-PUBLIC-PASS: checks=628 formats=f16,bf16 live_handles=0
+MP4-ESHKOL-PUBLIC-PASS: checks=662 formats=f16,bf16 live_handles=0
 ```
 
 ## Bounded Scope and Limitations

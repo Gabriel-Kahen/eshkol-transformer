@@ -281,22 +281,26 @@
     (lambda () (mp4-ext-live-handle-count))))
 
 ;; Public API with explicit argument validation and fail-closed semantics.
+;; Reject inexact floats (including 1.0, 1e20, and +inf.0) before i64 FFI.
+(define (mp4-exact-int? x)
+  (and (integer? x) (exact? x)))
+
 (define (mp4-provider-ready? fmt)
-  (and (integer? fmt)
+  (and (mp4-exact-int? fmt)
        (= (mp4-c-provider-ready fmt) 1)))
 
 (define (mp4-cast-f32-bits->narrow-bits fmt f32-bits)
-  (if (and (integer? fmt) (integer? f32-bits))
+  (if (and (mp4-exact-int? fmt) (mp4-exact-int? f32-bits))
       (mp4-c-cast-f32-to-narrow fmt f32-bits)
       mp4-err-invalid-arg))
 
 (define (mp4-widen-narrow-bits->f32-bits fmt narrow-bits)
-  (if (and (integer? fmt) (integer? narrow-bits))
+  (if (and (mp4-exact-int? fmt) (mp4-exact-int? narrow-bits))
       (mp4-c-widen-narrow-to-f32 fmt narrow-bits)
       mp4-err-invalid-arg))
 
 (define (mp4-cast-roundtrip! fmt in-buf out-buf)
-  (if (and (integer? fmt) (integer? in-buf) (integer? out-buf))
+  (if (and (mp4-exact-int? fmt) (mp4-exact-int? in-buf) (mp4-exact-int? out-buf))
       (mp4-c-cast-roundtrip fmt in-buf out-buf)
       mp4-err-invalid-arg))
 
@@ -305,7 +309,7 @@
   (if (and (number? init-scale)
            (number? growth-factor)
            (number? backoff-factor)
-           (integer? growth-interval)
+           (mp4-exact-int? growth-interval)
            (number? min-scale)
            (number? max-scale))
       (mp4-c-scaler-create (+ 0.0 init-scale)
@@ -317,51 +321,51 @@
       mp4-err-invalid-arg))
 
 (define (mp4-scaler-valid? scaler)
-  (and (integer? scaler)
+  (and (mp4-exact-int? scaler)
        (= (mp4-c-scaler-valid scaler) 1)))
 
 (define (mp4-scaler-scale scaler)
-  (if (integer? scaler)
+  (if (mp4-exact-int? scaler)
       (mp4-c-scaler-scale scaler)
       (mp4-c-scaler-scale -1)))
 
 (define (mp4-scaler-scale-bits scaler)
-  (if (integer? scaler)
+  (if (mp4-exact-int? scaler)
       (mp4-c-scaler-scale-bits scaler)
       mp4-err-invalid-handle))
 
 (define (mp4-scaler-clean-steps scaler)
-  (if (integer? scaler)
+  (if (mp4-exact-int? scaler)
       (mp4-c-scaler-clean-steps scaler)
       mp4-err-invalid-handle))
 
 (define (mp4-scaler-total-steps scaler)
-  (if (integer? scaler)
+  (if (mp4-exact-int? scaler)
       (mp4-c-scaler-total-steps scaler)
       mp4-err-invalid-handle))
 
 (define (mp4-scaler-skipped-steps scaler)
-  (if (integer? scaler)
+  (if (mp4-exact-int? scaler)
       (mp4-c-scaler-skipped-steps scaler)
       mp4-err-invalid-handle))
 
 (define (mp4-scaler-last-grad-status scaler)
-  (if (integer? scaler)
+  (if (mp4-exact-int? scaler)
       (mp4-c-scaler-last-grad-status scaler)
       mp4-err-invalid-handle))
 
 (define (mp4-scaler-update! scaler found-overflow)
-  (if (not (integer? scaler))
+  (if (not (mp4-exact-int? scaler))
       mp4-err-invalid-handle
       (cond
         ((boolean? found-overflow)
          (mp4-c-scaler-update scaler (if found-overflow 1 0)))
-        ((integer? found-overflow)
+        ((mp4-exact-int? found-overflow)
          (mp4-c-scaler-update scaler found-overflow))
         (else mp4-err-invalid-arg))))
 
 (define (mp4-scaler-encode-record-into! scaler bv)
-  (if (not (integer? scaler))
+  (if (not (mp4-exact-int? scaler))
       mp4-err-invalid-handle
       (if (not (and (bytevector? bv) (= (bytevector-length bv) mp4-record-bytes)))
           mp4-err-invalid-arg
@@ -383,7 +387,7 @@
         #f)))
 
 (define (mp4-scaler-decode-record! scaler bv)
-  (if (not (integer? scaler))
+  (if (not (mp4-exact-int? scaler))
       mp4-err-invalid-handle
       (if (not (and (bytevector? bv) (= (bytevector-length bv) mp4-record-bytes)))
           mp4-err-invalid-arg
@@ -399,66 +403,66 @@
                     st)))))))
 
 (define (mp4-scaler-destroy! scaler)
-  (if (integer? scaler)
+  (if (mp4-exact-int? scaler)
       (mp4-c-scaler-destroy scaler)
       mp4-err-invalid-handle))
 
 (define (mp4-f32-buffer-create len)
-  (if (integer? len)
+  (if (mp4-exact-int? len)
       (mp4-c-f32-buf-create len)
       mp4-err-invalid-arg))
 
 (define (mp4-f32-buffer-len buf)
-  (if (integer? buf)
+  (if (mp4-exact-int? buf)
       (mp4-c-f32-buf-len buf)
       mp4-err-invalid-handle))
 
 (define (mp4-f32-buffer-set-bits! buf index u32-bits)
-  (if (and (integer? buf) (integer? index) (integer? u32-bits))
+  (if (and (mp4-exact-int? buf) (mp4-exact-int? index) (mp4-exact-int? u32-bits))
       (mp4-c-f32-buf-set-bits buf index u32-bits)
       mp4-err-invalid-arg))
 
 (define (mp4-f32-buffer-ref-bits buf index)
-  (if (and (integer? buf) (integer? index))
+  (if (and (mp4-exact-int? buf) (mp4-exact-int? index))
       (mp4-c-f32-buf-get-bits buf index)
       mp4-err-invalid-arg))
 
 (define (mp4-f32-buffer-set-f64! buf index val)
-  (if (and (integer? buf) (integer? index) (number? val))
+  (if (and (mp4-exact-int? buf) (mp4-exact-int? index) (number? val))
       (mp4-c-f32-buf-set-f64 buf index (+ 0.0 val))
       mp4-err-invalid-arg))
 
 (define (mp4-f32-buffer-ref-f64 buf index)
-  (if (and (integer? buf) (integer? index))
+  (if (and (mp4-exact-int? buf) (mp4-exact-int? index))
       (mp4-c-f32-buf-get-f64 buf index)
       (mp4-c-f32-buf-get-f64 -1 0)))
 
 (define (mp4-f32-buffer-copy! dst src)
-  (if (and (integer? dst) (integer? src))
+  (if (and (mp4-exact-int? dst) (mp4-exact-int? src))
       (mp4-c-f32-buf-copy dst src)
       mp4-err-invalid-handle))
 
 (define (mp4-f32-buffer-equal-bits? a b)
-  (and (integer? a)
-       (integer? b)
+  (and (mp4-exact-int? a)
+       (mp4-exact-int? b)
        (= (mp4-c-f32-buf-equal-bits a b) 1)))
 
 (define (mp4-f32-buffer-destroy! buf)
-  (if (integer? buf)
+  (if (mp4-exact-int? buf)
       (mp4-c-f32-buf-destroy buf)
       mp4-err-invalid-handle))
 
 (define (mp4-narrow-unscale-step! scaler fmt grad-buf out-buf)
-  (if (and (integer? scaler)
-           (integer? fmt)
-           (integer? grad-buf)
-           (integer? out-buf))
+  (if (and (mp4-exact-int? scaler)
+           (mp4-exact-int? fmt)
+           (mp4-exact-int? grad-buf)
+           (mp4-exact-int? out-buf))
       (mp4-c-narrow-unscale-step scaler fmt grad-buf out-buf)
       mp4-err-invalid-arg))
 
 (define (mp4-apply-sgd-step! weights-buf grad-buf lr)
-  (if (and (integer? weights-buf)
-           (integer? grad-buf)
+  (if (and (mp4-exact-int? weights-buf)
+           (mp4-exact-int? grad-buf)
            (number? lr))
       (mp4-c-apply-sgd-step weights-buf grad-buf (+ 0.0 lr))
       mp4-err-invalid-arg))

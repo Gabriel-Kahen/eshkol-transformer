@@ -476,6 +476,44 @@
 (check-eq "reject len 0" mp4-err-invalid-arg (mp4-f32-buffer-create 0))
 (check-eq "reject len -4" mp4-err-invalid-arg (mp4-f32-buffer-create -4))
 
+;; Reject inexact floats (including 1.0, 1e20, +inf.0, -inf.0, nan) on all i64 FFI gates.
+(let ((pos-inf (/ 1.0 0.0))
+      (neg-inf (/ -1.0 0.0))
+      (nan-val (/ 0.0 0.0))
+      (live-before (mp4-live-handle-count)))
+  (check "inexact 1.0 fmt not ready" (not (mp4-provider-ready? 1.0)))
+  (check "inexact +inf fmt not ready" (not (mp4-provider-ready? pos-inf)))
+  (check-eq "inexact buf-create 1.0" mp4-err-invalid-arg (mp4-f32-buffer-create 1.0))
+  (check-eq "inexact buf-create 1e20" mp4-err-invalid-arg (mp4-f32-buffer-create 1e20))
+  (check-eq "inexact buf-create +inf" mp4-err-invalid-arg (mp4-f32-buffer-create pos-inf))
+  (check-eq "inexact buf-create -inf" mp4-err-invalid-arg (mp4-f32-buffer-create neg-inf))
+  (check-eq "inexact buf-create nan" mp4-err-invalid-arg (mp4-f32-buffer-create nan-val))
+  (check-eq "inexact scaler-create growth-interval 2.0" mp4-err-invalid-arg
+            (mp4-scaler-create 16.0 2.0 0.5 2.0 4.0 32.0))
+  (check-eq "inexact scaler-create growth-interval +inf" mp4-err-invalid-arg
+            (mp4-scaler-create 16.0 2.0 0.5 pos-inf 4.0 32.0))
+  (check "inexact scaler-valid? 1.0" (not (mp4-scaler-valid? 1.0)))
+  (check-eq "inexact scaler-destroy! 1.0" mp4-err-invalid-handle (mp4-scaler-destroy! 1.0))
+  (check-eq "inexact scaler-destroy! +inf" mp4-err-invalid-handle (mp4-scaler-destroy! pos-inf))
+  (check-eq "inexact scaler-scale-bits 1.0" mp4-err-invalid-handle (mp4-scaler-scale-bits 1.0))
+  (check-eq "inexact scaler-clean-steps 1.0" mp4-err-invalid-handle (mp4-scaler-clean-steps 1.0))
+  (check-eq "inexact scaler-total-steps 1.0" mp4-err-invalid-handle (mp4-scaler-total-steps 1.0))
+  (check-eq "inexact scaler-skipped-steps 1.0" mp4-err-invalid-handle (mp4-scaler-skipped-steps 1.0))
+  (check-eq "inexact scaler-last-grad-status 1.0" mp4-err-invalid-handle
+            (mp4-scaler-last-grad-status 1.0))
+  (check "inexact scaler-encode-record 1.0" (not (mp4-scaler-encode-record 1.0)))
+  (check-eq "inexact scaler-decode-record! 1.0" mp4-err-invalid-handle
+            (mp4-scaler-decode-record! 1.0 (make-bytevector 44 0)))
+  (check-eq "inexact buf-len 1.0" mp4-err-invalid-handle (mp4-f32-buffer-len 1.0))
+  (check-eq "inexact buf-destroy! 1.0" mp4-err-invalid-handle (mp4-f32-buffer-destroy! 1.0))
+  (check-eq "inexact cast fmt 1.0" mp4-err-invalid-arg
+            (mp4-cast-f32-bits->narrow-bits 1.0 F32-ONE))
+  (check-eq "inexact cast bits 1.0" mp4-err-invalid-arg
+            (mp4-cast-f32-bits->narrow-bits mp4-format-f16 1065353216.0))
+  (check-eq "inexact widen bits 15360.0" mp4-err-invalid-arg
+            (mp4-widen-narrow-bits->f32-bits mp4-format-f16 15360.0))
+  (check-eq "no handles leaked by inexact calls" live-before (mp4-live-handle-count)))
+
 ;; Invalid handle IDs.
 (check "handle 0 not valid" (not (mp4-scaler-valid? 0)))
 (check "handle -1 not valid" (not (mp4-scaler-valid? -1)))
@@ -498,10 +536,25 @@
   (check-eq "cross-kind scaler destroy" mp4-err-invalid-handle (mp4-scaler-destroy! b))
   (check-eq "cross-kind buf len" mp4-err-invalid-handle (mp4-f32-buffer-len s))
   (check-eq "cross-kind buf destroy" mp4-err-invalid-handle (mp4-f32-buffer-destroy! s))
-  ;; Invalid update flag & out-of-range buffer index / bits.
+  ;; Invalid update flag & out-of-range buffer index / bits / inexact float args on live handles.
   (check-eq "invalid overflow flag 2" mp4-err-invalid-arg (mp4-scaler-update! s 2))
+  (check-eq "inexact overflow flag 1.0" mp4-err-invalid-arg (mp4-scaler-update! s 1.0))
+  (check-eq "scaler untouched after inexact update" 0 (mp4-scaler-total-steps s))
   (check-eq "buf index -1" mp4-err-index-out-of-range (mp4-f32-buffer-ref-bits b -1))
   (check-eq "buf index len" mp4-err-index-out-of-range (mp4-f32-buffer-ref-bits b 4))
+  (check-eq "inexact buf set index 0.0" mp4-err-invalid-arg
+            (mp4-f32-buffer-set-bits! b 0.0 F32-ONE))
+  (check-eq "inexact buf set bits 1065353216.0" mp4-err-invalid-arg
+            (mp4-f32-buffer-set-bits! b 0 1065353216.0))
+  (check-eq "inexact buf ref index 0.0" mp4-err-invalid-arg
+            (mp4-f32-buffer-ref-bits b 0.0))
+  (check-eq "inexact cast-roundtrip fmt 1.0" mp4-err-invalid-arg
+            (mp4-cast-roundtrip! 1.0 b b))
+  (check-eq "inexact narrow-unscale fmt 1.0" mp4-err-invalid-arg
+            (mp4-narrow-unscale-step! s 1.0 b b))
+  (check-eq "inexact apply-sgd handle 1.0" mp4-err-invalid-arg
+            (mp4-apply-sgd-step! 1.0 b 0.25))
+  (check-eq "buf[0] untouched after inexact calls" 0 (mp4-f32-buffer-ref-bits b 0))
   (check-eq "buf set bits negative" mp4-err-invalid-arg (mp4-f32-buffer-set-bits! b 0 -1))
   (check-eq "buf set bits > u32max" mp4-err-invalid-arg
             (mp4-f32-buffer-set-bits! b 0 4294967296))

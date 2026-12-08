@@ -316,7 +316,11 @@ int64_t et_mp4_eshkol_cast_f32_bits_to_narrow_bits(int64_t fmt,
       dispatch_cast_f32_to_narrow(rt, spec, &src, &dst, 1u, &err);
   et_kernel_runtime_destroy(rt);
   if (status != 0) {
-    if (err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
+    if (err.category == ET_KERNEL_ERROR_UNSUPPORTED &&
+        err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
+      return ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT;
+    if (err.category == ET_KERNEL_ERROR_INVALID_ARGUMENT &&
+        err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
       return f32_bits_is_finite(bits) ? ET_MP4_ESHKOL_ERR_NARROW_OVERFLOW
                                       : ET_MP4_ESHKOL_ERR_NONFINITE;
     return ET_MP4_ESHKOL_ERR_PROVIDER;
@@ -339,7 +343,11 @@ int64_t et_mp4_eshkol_widen_narrow_bits_to_f32_bits(int64_t fmt,
       dispatch_cast_narrow_to_f32(rt, spec, &src, &dst, 1u, &err);
   et_kernel_runtime_destroy(rt);
   if (status != 0) {
-    if (err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
+    if (err.category == ET_KERNEL_ERROR_UNSUPPORTED &&
+        err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
+      return ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT;
+    if (err.category == ET_KERNEL_ERROR_INVALID_ARGUMENT &&
+        err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
       return ET_MP4_ESHKOL_ERR_NONFINITE;
     return ET_MP4_ESHKOL_ERR_PROVIDER;
   }
@@ -377,7 +385,11 @@ int64_t et_mp4_eshkol_cast_roundtrip(int64_t fmt, int64_t in_buf_handle,
     int32_t kstatus = dispatch_cast_f32_to_narrow(
         rt, spec, in_buf->data + offset, narrow_tile, tile, &err);
     if (kstatus != 0) {
-      if (err.code == ET_KERNEL_CODE_PROVIDER_REJECTED) {
+      if (err.category == ET_KERNEL_ERROR_UNSUPPORTED &&
+          err.code == ET_KERNEL_CODE_PROVIDER_REJECTED) {
+        rc = ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT;
+      } else if (err.category == ET_KERNEL_ERROR_INVALID_ARGUMENT &&
+                 err.code == ET_KERNEL_CODE_PROVIDER_REJECTED) {
         int any_nonfinite = 0;
         for (size_t i = 0u; i < tile; ++i) {
           if (!f32_bits_is_finite(f32_to_bits(in_buf->data[offset + i]))) {
@@ -395,7 +407,11 @@ int64_t et_mp4_eshkol_cast_roundtrip(int64_t fmt, int64_t in_buf_handle,
     kstatus = dispatch_cast_narrow_to_f32(rt, spec, narrow_tile,
                                           staged + offset, tile, &err);
     if (kstatus != 0) {
-      rc = ET_MP4_ESHKOL_ERR_PROVIDER;
+      if (err.category == ET_KERNEL_ERROR_UNSUPPORTED &&
+          err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
+        rc = ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT;
+      else
+        rc = ET_MP4_ESHKOL_ERR_PROVIDER;
       break;
     }
     offset += tile;
@@ -787,7 +803,15 @@ int64_t et_mp4_eshkol_narrow_unscale_step(int64_t scaler_handle, int64_t fmt,
       int32_t kstatus = dispatch_cast_f32_to_narrow(
           rt, spec, scaled + offset, narrow_tile, tile, &err);
       if (kstatus != 0) {
-        if (err.code == ET_KERNEL_CODE_PROVIDER_REJECTED) {
+        if (err.category == ET_KERNEL_ERROR_UNSUPPORTED &&
+            err.code == ET_KERNEL_CODE_PROVIDER_REJECTED) {
+          et_kernel_runtime_destroy(rt);
+          free(scaled);
+          free(unscaled);
+          return ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT;
+        }
+        if (err.category == ET_KERNEL_ERROR_INVALID_ARGUMENT &&
+            err.code == ET_KERNEL_CODE_PROVIDER_REJECTED) {
           grad_status = ET_MP4_ESHKOL_GRAD_NARROW_OVERFLOW;
           break;
         }
@@ -802,10 +826,15 @@ int64_t et_mp4_eshkol_narrow_unscale_step(int64_t scaler_handle, int64_t fmt,
                                                unscaled + offset,
                                                &overflow_flag, tile, &err);
       if (kstatus != 0 || overflow_flag > 1u) {
+        const int64_t err_rc =
+            (kstatus != 0 && err.category == ET_KERNEL_ERROR_UNSUPPORTED &&
+             err.code == ET_KERNEL_CODE_PROVIDER_REJECTED)
+                ? ET_MP4_ESHKOL_ERR_FP_ENVIRONMENT
+                : ET_MP4_ESHKOL_ERR_PROVIDER;
         et_kernel_runtime_destroy(rt);
         free(scaled);
         free(unscaled);
-        return ET_MP4_ESHKOL_ERR_PROVIDER;
+        return err_rc;
       }
       if (overflow_flag != 0u) {
         grad_status = ET_MP4_ESHKOL_GRAD_UNSCALE_OVERFLOW;
