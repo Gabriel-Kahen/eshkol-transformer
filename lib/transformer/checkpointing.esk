@@ -1,0 +1,170 @@
+;;; Public Eshkol-native Wave 4 activation checkpointing & gradient replay
+;;; package (transformer.checkpointing), backed by accepted AC4 ABI 1.1
+;;; through the opaque generation-tagged C11 handle bridge.
+
+(provide ac4-policy-none
+         ac4-policy-every-layer
+         ac4-policy-sqrt-segments
+         ac4-policy-every-k
+         ac4-policy-every-k-replay-gradients
+         ac4-plan-workspace-bytes
+         ac4-plan-activation-peak-bytes
+         ac4-plan-replay-forwards
+         ac4-session-create
+         ac4-session-set-cap!
+         ac4-session-step!
+         ac4-session-loss-bits
+         ac4-session-workspace-bytes
+         ac4-session-activation-peak-bytes
+         ac4-session-last-replays
+         ac4-session-param-count
+         ac4-session-param-bits
+         ac4-session-destroy!
+         ac4-live-handles)
+
+;; Accepted AC4 ABI 1.1 policy constants.
+(define ac4-policy-none 0)
+(define ac4-policy-every-layer 1)
+(define ac4-policy-sqrt-segments 2)
+(define ac4-policy-every-k 3)
+(define ac4-policy-every-k-replay-gradients 4)
+
+;; Bridge error codes (negated et_ac4_status / handle-table errors).
+(define ac4-err-invalid-arg -1)
+(define ac4-err-invalid-handle -10)
+
+;; Private C11 bridge externs (all pointer-free integer/f64 ABI).
+(extern i64 ac4-c-plan-workspace-bytes i64 i64 i64 i64
+        :real et_ac4_eshkol_plan_workspace_bytes)
+(extern i64 ac4-c-plan-activation-peak-bytes i64 i64 i64 i64
+        :real et_ac4_eshkol_plan_activation_peak_bytes)
+(extern i64 ac4-c-plan-replay-forwards i64 i64 i64 i64
+        :real et_ac4_eshkol_plan_replay_forwards)
+(extern i64 ac4-c-session-create i64 i64 i64 i64 f64 i64
+        :real et_ac4_eshkol_session_create)
+(extern i64 ac4-c-session-set-cap i64 i64
+        :real et_ac4_eshkol_session_set_activation_cap)
+(extern i64 ac4-c-session-step i64 i64 f64
+        :real et_ac4_eshkol_session_step)
+(extern i64 ac4-c-session-last-loss-bits i64
+        :real et_ac4_eshkol_session_last_loss_bits)
+(extern i64 ac4-c-session-last-replays i64
+        :real et_ac4_eshkol_session_last_replays)
+(extern i64 ac4-c-session-workspace-bytes i64
+        :real et_ac4_eshkol_session_workspace_bytes)
+(extern i64 ac4-c-session-activation-peak-bytes i64
+        :real et_ac4_eshkol_session_activation_peak_bytes)
+(extern i64 ac4-c-session-param-count i64
+        :real et_ac4_eshkol_session_param_count)
+(extern i64 ac4-c-session-param-bits i64 i64
+        :real et_ac4_eshkol_session_param_bits)
+(extern i64 ac4-c-session-destroy i64
+        :real et_ac4_eshkol_session_destroy)
+(extern i64 ac4-c-live-handles
+        :real et_ac4_eshkol_live_handle_count)
+
+;; Fail-closed Scheme-side argument validators (mirrored in C11 bridge).
+(define (ac4-exact-int? value)
+  (and (integer? value) (exact? value)))
+
+(define (ac4-valid-plan-args? layers shape-row policy stride-k)
+  (and (ac4-exact-int? layers)
+       (<= 1 layers)
+       (<= layers 16)
+       (ac4-exact-int? shape-row)
+       (<= 0 shape-row)
+       (<= shape-row 3)
+       (ac4-exact-int? policy)
+       (<= 0 policy)
+       (<= policy 4)
+       (ac4-exact-int? stride-k)
+       (if (or (= policy ac4-policy-every-k)
+               (= policy ac4-policy-every-k-replay-gradients))
+           (and (<= 1 stride-k) (<= stride-k layers))
+           (= stride-k 0))))
+
+(define (ac4-valid-handle? handle)
+  (and (ac4-exact-int? handle) (> handle 0)))
+
+(define (ac4-valid-dropout? rate)
+  (and (real? rate) (= rate rate) (<= 0.0 rate) (< rate 1.0)))
+
+(define (ac4-valid-lr? lr)
+  (and (real? lr) (= lr lr) (<= 0.0 lr)))
+
+;; Public planner queries.
+(define (ac4-plan-workspace-bytes layers shape-row policy stride-k)
+  (if (ac4-valid-plan-args? layers shape-row policy stride-k)
+      (ac4-c-plan-workspace-bytes layers shape-row policy stride-k)
+      ac4-err-invalid-arg))
+
+(define (ac4-plan-activation-peak-bytes layers shape-row policy stride-k)
+  (if (ac4-valid-plan-args? layers shape-row policy stride-k)
+      (ac4-c-plan-activation-peak-bytes layers shape-row policy stride-k)
+      ac4-err-invalid-arg))
+
+(define (ac4-plan-replay-forwards layers shape-row policy stride-k)
+  (if (ac4-valid-plan-args? layers shape-row policy stride-k)
+      (ac4-c-plan-replay-forwards layers shape-row policy stride-k)
+      ac4-err-invalid-arg))
+
+;; Public handle-owned session lifecycle.
+(define (ac4-session-create layers shape-row policy stride-k dropout-rate seed)
+  (if (and (ac4-valid-plan-args? layers shape-row policy stride-k)
+           (ac4-valid-dropout? dropout-rate)
+           (ac4-exact-int? seed))
+      (ac4-c-session-create layers shape-row policy stride-k
+                            (+ 0.0 dropout-rate) seed)
+      ac4-err-invalid-arg))
+
+(define (ac4-session-set-cap! handle cap-bytes)
+  (cond
+    ((not (ac4-valid-handle? handle)) ac4-err-invalid-handle)
+    ((not (and (ac4-exact-int? cap-bytes) (>= cap-bytes 0))) ac4-err-invalid-arg)
+    (else (ac4-c-session-set-cap handle cap-bytes))))
+
+(define (ac4-session-step! handle step-idx lr)
+  (cond
+    ((not (ac4-valid-handle? handle)) ac4-err-invalid-handle)
+    ((not (and (ac4-exact-int? step-idx) (>= step-idx 0) (ac4-valid-lr? lr)))
+     ac4-err-invalid-arg)
+    (else (ac4-c-session-step handle step-idx (+ 0.0 lr)))))
+
+(define (ac4-session-loss-bits handle)
+  (if (ac4-valid-handle? handle)
+      (ac4-c-session-last-loss-bits handle)
+      ac4-err-invalid-handle))
+
+(define (ac4-session-workspace-bytes handle)
+  (if (ac4-valid-handle? handle)
+      (ac4-c-session-workspace-bytes handle)
+      ac4-err-invalid-handle))
+
+(define (ac4-session-activation-peak-bytes handle)
+  (if (ac4-valid-handle? handle)
+      (ac4-c-session-activation-peak-bytes handle)
+      ac4-err-invalid-handle))
+
+(define (ac4-session-last-replays handle)
+  (if (ac4-valid-handle? handle)
+      (ac4-c-session-last-replays handle)
+      ac4-err-invalid-handle))
+
+(define (ac4-session-param-count handle)
+  (if (ac4-valid-handle? handle)
+      (ac4-c-session-param-count handle)
+      ac4-err-invalid-handle))
+
+(define (ac4-session-param-bits handle idx)
+  (cond
+    ((not (ac4-valid-handle? handle)) ac4-err-invalid-handle)
+    ((not (and (ac4-exact-int? idx) (>= idx 0))) ac4-err-invalid-arg)
+    (else (ac4-c-session-param-bits handle idx))))
+
+(define (ac4-session-destroy! handle)
+  (if (ac4-valid-handle? handle)
+      (ac4-c-session-destroy handle)
+      ac4-err-invalid-handle))
+
+(define (ac4-live-handles)
+  (ac4-c-live-handles))

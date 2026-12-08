@@ -1,0 +1,356 @@
+;;; Compiled Eshkol AOT public test suite for transformer.checkpointing (AC4 ABI 1.1).
+;;; Exercises:
+;;;   a. Planner workspace/peak/replay checks across all 5 policies at L=3 and L=16
+;;;   b. 4-step live Eshkol training parity (NONE vs EVERY_K_REPLAY_GRADIENTS, L=3, k=2, dropout=0.2)
+;;;   c. Activation-cap rejection (cap = peak - 1) atomicity + restore/retry parity
+;;;   d. Fail-closed negative checks (policy/stride/cap/idx/handle/double-destroy/stale-gen)
+;;;      and live-handle == 0 teardown.
+
+(require transformer.checkpointing)
+
+(define (fail label)
+  (display "AC4-ESHKOL-PUBLIC-FAIL: ")
+  (display label)
+  (newline)
+  (exit 1))
+
+(define (require-true label cond-val)
+  (unless cond-val
+    (fail label)))
+
+(define (expect-eq label expected actual)
+  (unless (= expected actual)
+    (display "AC4-ESHKOL-PUBLIC-FAIL: ")
+    (display label)
+    (display " expected=")
+    (display expected)
+    (display " actual=")
+    (display actual)
+    (newline)
+    (exit 1)))
+
+(define (snapshot-params handle count)
+  (let ((vec (make-vector count 0)))
+    (do ((i 0 (+ i 1)))
+        ((= i count) vec)
+      (let ((bits (ac4-session-param-bits handle i)))
+        (require-true "snapshot param bits non-negative" (>= bits 0))
+        (vector-set! vec i bits)))))
+
+(define (verify-params-match-vector label handle vec count)
+  (do ((i 0 (+ i 1)))
+      ((= i count))
+    (expect-eq label (vector-ref vec i) (ac4-session-param-bits handle i))))
+
+(define (verify-params-match-sessions label h-a h-b count)
+  (do ((i 0 (+ i 1)))
+      ((= i count))
+    (expect-eq label
+               (ac4-session-param-bits h-a i)
+               (ac4-session-param-bits h-b i))))
+
+(define (count-changed-params handle initial-vec count)
+  (do ((i 0 (+ i 1))
+       (changed 0 (if (= (vector-ref initial-vec i)
+                         (ac4-session-param-bits handle i))
+                      changed
+                      (+ changed 1))))
+      ((= i count) changed)))
+
+;; ---------------------------------------------------------------------------
+;; (a) Planner checks across all 5 policies at L=3 and L=16 (shape_row=2 GQA).
+;; ---------------------------------------------------------------------------
+(define (test-planner)
+  ;; L=3, shape_row=2 (N=2, T=3, Hq=4, Hkv=2, Dh=2)
+  (expect-eq "L3 NONE workspace" 11712
+             (ac4-plan-workspace-bytes 3 2 ac4-policy-none 0))
+  (expect-eq "L3 NONE peak" 6912
+             (ac4-plan-activation-peak-bytes 3 2 ac4-policy-none 0))
+  (expect-eq "L3 NONE replays" 0
+             (ac4-plan-replay-forwards 3 2 ac4-policy-none 0))
+
+  (expect-eq "L3 EVERY_LAYER workspace" 8256
+             (ac4-plan-workspace-bytes 3 2 ac4-policy-every-layer 0))
+  (expect-eq "L3 EVERY_LAYER peak" 3456
+             (ac4-plan-activation-peak-bytes 3 2 ac4-policy-every-layer 0))
+  (expect-eq "L3 EVERY_LAYER replays" 3
+             (ac4-plan-replay-forwards 3 2 ac4-policy-every-layer 0))
+
+  (expect-eq "L3 SQRT workspace" 8256
+             (ac4-plan-workspace-bytes 3 2 ac4-policy-sqrt-segments 0))
+  (expect-eq "L3 SQRT peak" 3456
+             (ac4-plan-activation-peak-bytes 3 2 ac4-policy-sqrt-segments 0))
+  (expect-eq "L3 SQRT replays" 4
+             (ac4-plan-replay-forwards 3 2 ac4-policy-sqrt-segments 0))
+
+  (expect-eq "L3 EVERY_K(k=2) workspace" 8256
+             (ac4-plan-workspace-bytes 3 2 ac4-policy-every-k 2))
+  (expect-eq "L3 EVERY_K(k=2) peak" 3456
+             (ac4-plan-activation-peak-bytes 3 2 ac4-policy-every-k 2))
+  (expect-eq "L3 EVERY_K(k=2) replays" 4
+             (ac4-plan-replay-forwards 3 2 ac4-policy-every-k 2))
+
+  (expect-eq "L3 EVERY_K_REPLAY_GRAD(k=2) workspace" 5056
+             (ac4-plan-workspace-bytes 3 2 ac4-policy-every-k-replay-gradients 2))
+  (expect-eq "L3 EVERY_K_REPLAY_GRAD(k=2) peak" 3456
+             (ac4-plan-activation-peak-bytes 3 2 ac4-policy-every-k-replay-gradients 2))
+  (expect-eq "L3 EVERY_K_REPLAY_GRAD(k=2) replays" 8
+             (ac4-plan-replay-forwards 3 2 ac4-policy-every-k-replay-gradients 2))
+
+  ;; L=16, shape_row=2 (N=2, T=3, Hq=4, Hkv=2, Dh=2)
+  (expect-eq "L16 NONE workspace" 57472
+             (ac4-plan-workspace-bytes 16 2 ac4-policy-none 0))
+  (expect-eq "L16 NONE peak" 31872
+             (ac4-plan-activation-peak-bytes 16 2 ac4-policy-none 0))
+  (expect-eq "L16 NONE replays" 0
+             (ac4-plan-replay-forwards 16 2 ac4-policy-none 0))
+
+  (expect-eq "L16 EVERY_LAYER workspace" 31552
+             (ac4-plan-workspace-bytes 16 2 ac4-policy-every-layer 0))
+  (expect-eq "L16 EVERY_LAYER peak" 5952
+             (ac4-plan-activation-peak-bytes 16 2 ac4-policy-every-layer 0))
+  (expect-eq "L16 EVERY_LAYER replays" 16
+             (ac4-plan-replay-forwards 16 2 ac4-policy-every-layer 0))
+
+  (expect-eq "L16 SQRT workspace" 29824
+             (ac4-plan-workspace-bytes 16 2 ac4-policy-sqrt-segments 0))
+  (expect-eq "L16 SQRT peak" 4224
+             (ac4-plan-activation-peak-bytes 16 2 ac4-policy-sqrt-segments 0))
+  (expect-eq "L16 SQRT replays" 28
+             (ac4-plan-replay-forwards 16 2 ac4-policy-sqrt-segments 0))
+
+  (expect-eq "L16 EVERY_K(k=16) workspace" 28864
+             (ac4-plan-workspace-bytes 16 2 ac4-policy-every-k 16))
+  (expect-eq "L16 EVERY_K(k=16) peak" 3264
+             (ac4-plan-activation-peak-bytes 16 2 ac4-policy-every-k 16))
+  (expect-eq "L16 EVERY_K(k=16) replays" 136
+             (ac4-plan-replay-forwards 16 2 ac4-policy-every-k 16))
+
+  (expect-eq "L16 EVERY_K_REPLAY_GRAD(k=16) workspace" 4864
+             (ac4-plan-workspace-bytes 16 2 ac4-policy-every-k-replay-gradients 16))
+  (expect-eq "L16 EVERY_K_REPLAY_GRAD(k=16) peak" 3264
+             (ac4-plan-activation-peak-bytes 16 2 ac4-policy-every-k-replay-gradients 16))
+  (expect-eq "L16 EVERY_K_REPLAY_GRAD(k=16) replays" 272
+             (ac4-plan-replay-forwards 16 2 ac4-policy-every-k-replay-gradients 16))
+
+  ;; Verify all 4 verified AC4 shape rows (0..3) plan cleanly.
+  (do ((row 0 (+ row 1)))
+      ((= row 4))
+    (require-true "shape row workspace positive"
+                  (> (ac4-plan-workspace-bytes 3 row ac4-policy-none 0) 0))
+    (require-true "shape row replay smaller than none"
+                  (< (ac4-plan-workspace-bytes 3 row ac4-policy-every-k-replay-gradients 2)
+                     (ac4-plan-workspace-bytes 3 row ac4-policy-none 0))))
+
+  (display "AC4_ESHKOL PLAN L3=11712->5056 L16=57472->4864 policies=5 status=PASS")
+  (newline))
+
+;; ---------------------------------------------------------------------------
+;; (b) & (c) 4-step live training parity + activation-cap rejection & retry.
+;; ---------------------------------------------------------------------------
+(define (test-training-parity-and-cap)
+  (expect-eq "initial live handles" 0 (ac4-live-handles))
+  (let* ((seed 6273230270065647536)
+         (lr 0.035)
+         (sess-none (ac4-session-create 3 2 ac4-policy-none 0 0.2 seed))
+         (sess-replay (ac4-session-create 3 2 ac4-policy-every-k-replay-gradients
+                                          2 0.2 seed)))
+    (require-true "sess-none valid handle" (> sess-none 0))
+    (require-true "sess-replay valid handle" (> sess-replay 0))
+    (require-true "distinct handles" (not (= sess-none sess-replay)))
+    (expect-eq "live handles == 2" 2 (ac4-live-handles))
+
+    (let ((pcount-none (ac4-session-param-count sess-none))
+          (pcount-replay (ac4-session-param-count sess-replay))
+          (ws-none (ac4-session-workspace-bytes sess-none))
+          (ws-replay (ac4-session-workspace-bytes sess-replay))
+          (peak-none (ac4-session-activation-peak-bytes sess-none))
+          (peak-replay (ac4-session-activation-peak-bytes sess-replay)))
+      (expect-eq "param count none" 1200 pcount-none)
+      (expect-eq "param count replay" 1200 pcount-replay)
+      (expect-eq "workspace none" 11712 ws-none)
+      (expect-eq "workspace replay" 5056 ws-replay)
+      (expect-eq "peak none" 6912 peak-none)
+      (expect-eq "peak replay" 3456 peak-replay)
+      (verify-params-match-sessions "init param parity" sess-none sess-replay 1200)
+
+      (let ((init-params (snapshot-params sess-replay 1200)))
+        ;; Set tight caps equal to planned peaks.
+        (expect-eq "set cap none" 0 (ac4-session-set-cap! sess-none peak-none))
+        (expect-eq "set cap replay" 0 (ac4-session-set-cap! sess-replay peak-replay))
+
+        ;; (c1) Pre-step-0 cap rejection: cap = peak - 1 fails closed (-5).
+        (expect-eq "set tight-minus-1 pre-step" 0
+                   (ac4-session-set-cap! sess-replay (- peak-replay 1)))
+        (expect-eq "reject pre-step over cap" -5
+                   (ac4-session-step! sess-replay 0 lr))
+        (expect-eq "pre-step rejected loss untouched" 0
+                   (ac4-session-loss-bits sess-replay))
+        (expect-eq "pre-step rejected replays untouched" 0
+                   (ac4-session-last-replays sess-replay))
+        (verify-params-match-vector "pre-step rejected params untouched"
+                                    sess-replay init-params 1200)
+        (expect-eq "restore cap pre-step" 0
+                   (ac4-session-set-cap! sess-replay peak-replay))
+
+        ;; Run 4 live training steps (0..3), injecting a mid-run cap rejection before step 2.
+        (do ((step 0 (+ step 1)))
+            ((= step 4))
+          (when (= step 2)
+            ;; (c2) Mid-training cap rejection: loss bits, replays, and all 1,200 params untouched.
+            (let ((saved-loss (ac4-session-loss-bits sess-replay))
+                  (saved-replays (ac4-session-last-replays sess-replay))
+                  (saved-params (snapshot-params sess-replay 1200)))
+              (require-true "saved loss positive before mid-run reject" (> saved-loss 0))
+              (expect-eq "set tight-minus-1 mid-run" 0
+                         (ac4-session-set-cap! sess-replay (- peak-replay 1)))
+              (expect-eq "reject mid-run over cap" -5
+                         (ac4-session-step! sess-replay step lr))
+              (expect-eq "mid-run rejected loss untouched" saved-loss
+                         (ac4-session-loss-bits sess-replay))
+              (expect-eq "mid-run rejected replays untouched" saved-replays
+                         (ac4-session-last-replays sess-replay))
+              (verify-params-match-vector "mid-run rejected params untouched"
+                                          sess-replay saved-params 1200)
+              (expect-eq "restore cap mid-run" 0
+                         (ac4-session-set-cap! sess-replay peak-replay))))
+
+          (expect-eq "step none ok" 0 (ac4-session-step! sess-none step lr))
+          (expect-eq "step replay ok" 0 (ac4-session-step! sess-replay step lr))
+          (let ((loss-none (ac4-session-loss-bits sess-none))
+                (loss-replay (ac4-session-loss-bits sess-replay))
+                (rep-none (ac4-session-last-replays sess-none))
+                (rep-replay (ac4-session-last-replays sess-replay)))
+            (require-true "loss bits positive" (> loss-none 0))
+            (expect-eq "loss bits exact parity" loss-none loss-replay)
+            (expect-eq "none replays == 0" 0 rep-none)
+            (expect-eq "replay forwards == 8" 8 rep-replay)
+            (verify-params-match-sessions "step param exact parity"
+                                          sess-none sess-replay 1200)))
+
+        ;; Confirm parameters actually updated during training.
+        (let ((changed (count-changed-params sess-replay init-params 1200)))
+          (require-true "parameters updated" (> changed 0))
+          (display "AC4_ESHKOL TRAIN_PARITY steps=4 params=1200 changed=")
+          (display changed)
+          (display " ws_none=") (display ws-none)
+          (display " ws_replay=") (display ws-replay)
+          (display " replays=") (display (ac4-session-last-replays sess-replay))
+          (display " cap_reject_retry=PASS status=PASS")
+          (newline))))
+
+    ;; (d) Negative checks on live handle before destroy, then teardown & double-destroy.
+    (expect-eq "reject negative cap" -1 (ac4-session-set-cap! sess-replay -1))
+    (expect-eq "reject negative step" -1 (ac4-session-step! sess-replay -1 0.035))
+    (expect-eq "reject negative lr" -1 (ac4-session-step! sess-replay 4 -0.01))
+    (expect-eq "reject overflow-f32 lr" -1 (ac4-session-step! sess-replay 4 1.0e100))
+    (expect-eq "reject param idx -1" -1 (ac4-session-param-bits sess-replay -1))
+    (expect-eq "reject param idx 1200" -1 (ac4-session-param-bits sess-replay 1200))
+
+    ;; Numeric-overflow rejection (-7) fails closed atomically on a dedicated session,
+    ;; leaving loss bits and all 1,200 parameters untouched.
+    (let ((ovf-sess (ac4-session-create 3 2 ac4-policy-every-k-replay-gradients 2 0.0 13)))
+      (require-true "ovf-sess handle valid" (> ovf-sess 0))
+      (expect-eq "ovf-sess step 0 huge lr" 0 (ac4-session-step! ovf-sess 0 1.0e35))
+      (let ((pre-ovf-loss (ac4-session-loss-bits ovf-sess))
+            (pre-ovf-params (snapshot-params ovf-sess 1200)))
+        (expect-eq "reject numeric overflow step 1" -7
+                   (ac4-session-step! ovf-sess 1 0.035))
+        (expect-eq "overflow rejected loss untouched" pre-ovf-loss
+                   (ac4-session-loss-bits ovf-sess))
+        (verify-params-match-vector "overflow rejected params untouched"
+                                    ovf-sess pre-ovf-params 1200))
+      (expect-eq "destroy ovf-sess" 0 (ac4-session-destroy! ovf-sess)))
+
+    ;; Dropout seed sensitivity check: different seed with dropout=0.2 changes step-0 loss.
+    (let ((alt-seed (ac4-session-create 3 2 ac4-policy-every-k-replay-gradients 2 0.2 999)))
+      (require-true "alt-seed handle valid" (> alt-seed 0))
+      (expect-eq "alt-seed step 0 ok" 0 (ac4-session-step! alt-seed 0 lr))
+      (let ((ref-seed (ac4-session-create 3 2 ac4-policy-none 0 0.2 seed)))
+        (require-true "ref-seed handle valid" (> ref-seed 0))
+        (expect-eq "ref-seed step 0 ok" 0 (ac4-session-step! ref-seed 0 lr))
+        (require-true "different dropout seeds diverge"
+                      (not (= (ac4-session-loss-bits alt-seed)
+                              (ac4-session-loss-bits ref-seed))))
+        (expect-eq "destroy ref-seed" 0 (ac4-session-destroy! ref-seed)))
+      (expect-eq "destroy alt-seed" 0 (ac4-session-destroy! alt-seed)))
+
+    ;; Destroy both handles cleanly.
+    (expect-eq "destroy none" 0 (ac4-session-destroy! sess-none))
+    (expect-eq "live handles == 1" 1 (ac4-live-handles))
+    (expect-eq "destroy replay" 0 (ac4-session-destroy! sess-replay))
+    (expect-eq "live handles == 0" 0 (ac4-live-handles))
+
+    ;; Double-destroy and post-destroy operations fail closed (-10).
+    (expect-eq "double destroy none" -10 (ac4-session-destroy! sess-none))
+    (expect-eq "double destroy replay" -10 (ac4-session-destroy! sess-replay))
+    (expect-eq "post-destroy loss-bits" -10 (ac4-session-loss-bits sess-replay))
+    (expect-eq "post-destroy replays" -10 (ac4-session-last-replays sess-replay))
+    (expect-eq "post-destroy workspace" -10 (ac4-session-workspace-bytes sess-replay))
+    (expect-eq "post-destroy peak" -10 (ac4-session-activation-peak-bytes sess-replay))
+    (expect-eq "post-destroy param-count" -10 (ac4-session-param-count sess-replay))
+    (expect-eq "post-destroy param-bits" -10 (ac4-session-param-bits sess-replay 0))
+    (expect-eq "post-destroy set-cap" -10 (ac4-session-set-cap! sess-replay 0))
+    (expect-eq "post-destroy step" -10 (ac4-session-step! sess-replay 0 0.01))
+
+    ;; Slot reuse generation guard (also tests exact-int 0 dropout coercion).
+    (let ((fresh (ac4-session-create 3 2 ac4-policy-none 0 0 7)))
+      (require-true "fresh handle valid" (> fresh 0))
+      (require-true "fresh handle distinct from old slot-0 handle"
+                    (not (= fresh sess-none)))
+      (expect-eq "stale slot-0 handle rejected" -10
+                 (ac4-session-workspace-bytes sess-none))
+      (expect-eq "fresh handle readable" 11712
+                 (ac4-session-workspace-bytes fresh))
+      (expect-eq "destroy fresh" 0 (ac4-session-destroy! fresh))
+      (expect-eq "live handles == 0 after reuse" 0 (ac4-live-handles)))))
+
+;; ---------------------------------------------------------------------------
+;; (d) Standalone negative planner, session creation, and invalid handle checks.
+;; ---------------------------------------------------------------------------
+(define (test-negative-rejections)
+  ;; Invalid planner arguments.
+  (expect-eq "plan invalid policy -1" -1 (ac4-plan-workspace-bytes 3 2 -1 0))
+  (expect-eq "plan invalid policy 5" -1 (ac4-plan-workspace-bytes 3 2 5 0))
+  (expect-eq "plan invalid policy 99" -1 (ac4-plan-activation-peak-bytes 3 2 99 0))
+  (expect-eq "plan invalid layers 0" -1 (ac4-plan-workspace-bytes 0 2 ac4-policy-none 0))
+  (expect-eq "plan invalid layers 17" -1 (ac4-plan-workspace-bytes 17 2 ac4-policy-none 0))
+  (expect-eq "plan invalid shape -1" -1 (ac4-plan-workspace-bytes 3 -1 ac4-policy-none 0))
+  (expect-eq "plan invalid shape 4" -1 (ac4-plan-workspace-bytes 3 4 ac4-policy-none 0))
+  (expect-eq "plan EVERY_K stride 0" -1 (ac4-plan-workspace-bytes 3 2 ac4-policy-every-k 0))
+  (expect-eq "plan EVERY_K stride 4" -1 (ac4-plan-workspace-bytes 3 2 ac4-policy-every-k 4))
+  (expect-eq "plan EVERY_K_RG stride 0" -1
+             (ac4-plan-replay-forwards 3 2 ac4-policy-every-k-replay-gradients 0))
+  (expect-eq "plan EVERY_K_RG stride 4" -1
+             (ac4-plan-replay-forwards 3 2 ac4-policy-every-k-replay-gradients 4))
+  (expect-eq "plan NONE nonzero stride" -1 (ac4-plan-workspace-bytes 3 2 ac4-policy-none 1))
+  (expect-eq "plan EVERY_LAYER nonzero stride" -1
+             (ac4-plan-workspace-bytes 3 2 ac4-policy-every-layer 1))
+  (expect-eq "plan SQRT nonzero stride" -1
+             (ac4-plan-workspace-bytes 3 2 ac4-policy-sqrt-segments 2))
+
+  ;; Invalid session-create arguments must not leak handles.
+  (expect-eq "create invalid policy" -1 (ac4-session-create 3 2 9 0 0.0 1))
+  (expect-eq "create invalid stride" -1
+             (ac4-session-create 3 2 ac4-policy-every-k-replay-gradients 0 0.0 1))
+  (expect-eq "create dropout < 0" -1 (ac4-session-create 3 2 ac4-policy-none 0 -0.1 1))
+  (expect-eq "create dropout == 1" -1 (ac4-session-create 3 2 ac4-policy-none 0 1.0 1))
+  (expect-eq "create dropout > 1" -1 (ac4-session-create 3 2 ac4-policy-none 0 1.5 1))
+  (expect-eq "live handles still 0 after bad creates" 0 (ac4-live-handles))
+
+  ;; Invalid handle IDs (0, negative, bogus).
+  (expect-eq "invalid handle 0 step" -10 (ac4-session-step! 0 0 0.01))
+  (expect-eq "invalid handle -5 destroy" -10 (ac4-session-destroy! -5))
+  (expect-eq "invalid handle 999999 loss" -10 (ac4-session-loss-bits 999999))
+  (expect-eq "invalid handle 999999 cap" -10 (ac4-session-set-cap! 999999 1024))
+  (expect-eq "invalid handle 999999 param" -10 (ac4-session-param-bits 999999 0))
+
+  (expect-eq "final live handles == 0" 0 (ac4-live-handles))
+  (display "AC4_ESHKOL NEGATIVE_AND_TEARDOWN live_handles=0 status=PASS")
+  (newline))
+
+(test-planner)
+(test-training-parity-and-cap)
+(test-negative-rejections)
+(display "AC4_ESHKOL SUMMARY status=PASS")
+(newline)
