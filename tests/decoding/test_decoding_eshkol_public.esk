@@ -83,9 +83,13 @@
           (expect-eq "pkv-seq1-k0-t0" k0-t0 (pkv-seq-read-k0-bits pool seq1 0))
           (expect-eq "pkv-seq1-k0-t1" k0-t1 (pkv-seq-read-k0-bits pool seq1 1))
 
-          ;; Grow seq1 onto a 2nd block (len 5 -> used_blocks=3), then truncate back to 2.
-          (expect-eq "pkv-grow-4" decoding-ok (pkv-seq-append-token-pattern! pool seq1 201))
-          (expect-eq "pkv-grow-5" decoding-ok (pkv-seq-append-token-pattern! pool seq1 202))
+          ;; Grow seq1 onto a 2nd block (len 5 -> used_blocks=3) using extreme
+          ;; INT64_MAX and INT64_MIN pattern seeds (UBSan signed-overflow regression),
+          ;; then truncate back to 2.
+          (expect-eq "pkv-grow-4-i64max" decoding-ok
+                     (pkv-seq-append-token-pattern! pool seq1 9223372036854775807))
+          (expect-eq "pkv-grow-5-i64min" decoding-ok
+                     (pkv-seq-append-token-pattern! pool seq1 (- -9223372036854775807 1)))
           (expect-eq "pkv-seq1-len-5" 5 (pkv-seq-len pool seq1))
           (expect-eq "pkv-used-3" 3 (pkv-pool-used-blocks pool))
           (expect-eq "pkv-truncate-seq1" decoding-ok (pkv-seq-truncate! pool seq1 2))
@@ -225,6 +229,35 @@
         (expect-eq "cd-beam-double-free" decoding-err-invalid-handle (cd-beam-destroy! beam))
         (expect-eq "cd-beam-uaf" decoding-err-invalid-handle (cd-beam-active-count beam)))))
 
+  ;; Multi-byte UTF-8 regression: "éa" (3 UTF-8 bytes, 2 codepoints) and "éb".
+  ;; Verifies exact UTF-8 byte lengths without truncation in both compile-choices
+  ;; and find-token, plus embedded NUL rejection after multibyte codepoints.
+  (let ((utf8-dfa (cd-dfa-compile-choices '("éa" "éb"))))
+    (check "cd-utf8-dfa-handle" (> utf8-dfa 0))
+    (let ((eos (cd-dfa-eos-id utf8-dfa))
+          (tok-e (cd-dfa-find-token utf8-dfa "é"))
+          (tok-a (cd-dfa-find-token utf8-dfa "a"))
+          (tok-z (cd-dfa-find-token utf8-dfa "z")))
+      (check "cd-utf8-tok-e-merged" (>= tok-e 256))
+      (expect-eq "cd-utf8-tok-a-ascii" 97 tok-a)
+      (expect-eq "cd-utf8-find-nul-reject" decoding-err-invalid-arg
+                 (cd-dfa-find-token utf8-dfa
+                                    (string-append "é" (string (integer->char 0)))))
+      (let ((utf8-beam (cd-beam-create 2 eos utf8-dfa)))
+        (check "cd-utf8-beam-handle" (> utf8-beam 0))
+        (expect-eq "cd-utf8-step1" decoding-ok
+                   (cd-beam-step-pattern! utf8-beam tok-e tok-z 0))
+        (expect-eq "cd-utf8-step1-tok" tok-e (cd-beam-best-token-at utf8-beam 0))
+        (expect-eq "cd-utf8-step2" decoding-ok
+                   (cd-beam-step-pattern! utf8-beam tok-a eos 0))
+        (expect-eq "cd-utf8-step2-tok" tok-a (cd-beam-best-token-at utf8-beam 1))
+        (expect-eq "cd-utf8-step3" decoding-ok
+                   (cd-beam-step-pattern! utf8-beam eos tok-z 0))
+        (expect-eq "cd-utf8-done" 1 (cd-beam-is-done utf8-beam))
+        (expect-eq "cd-utf8-finalize-accept" 1 (cd-beam-finalize-check utf8-beam))
+        (expect-eq "cd-utf8-beam-destroy" decoding-ok (cd-beam-destroy! utf8-beam))))
+    (expect-eq "cd-utf8-dfa-destroy" decoding-ok (cd-dfa-destroy! utf8-dfa)))
+
   (expect-eq "cd-end-live-0" 0 (decoding-live-handles)))
 
 ;; ============================================================================
@@ -327,6 +360,12 @@
   (expect-eq "neg-pkv-bad-shape" decoding-err-invalid-arg (pkv-pool-create 0 4 4 2 4 1))
   (expect-eq "neg-pkv-bad-ctx" decoding-err-invalid-arg (pkv-pool-create 4 4 4 2 4 -1))
   (expect-eq "neg-pkv-float-handle" decoding-err-invalid-handle (pkv-pool-destroy! 1.5))
+  (expect-eq "neg-pkv-inexact-int-handle" decoding-err-invalid-handle (pkv-pool-destroy! 1.0))
+  (expect-eq "neg-pkv-posinf-handle" decoding-err-invalid-handle (pkv-pool-destroy! (/ 1.0 0.0)))
+  (expect-eq "neg-pkv-neginf-handle" decoding-err-invalid-handle (pkv-pool-destroy! (/ -1.0 0.0)))
+  (expect-eq "neg-pkv-nan-handle" decoding-err-invalid-handle (pkv-pool-destroy! (/ 0.0 0.0)))
+  (expect-eq "neg-pkv-inexact-arg" decoding-err-invalid-arg (pkv-pool-create 4.0 4 4 2 4 1))
+  (expect-eq "neg-pkv-posinf-arg" decoding-err-invalid-arg (pkv-pool-create (/ 1.0 0.0) 4 4 2 4 1))
   (expect-eq "neg-pkv-str-handle" decoding-err-invalid-handle (pkv-pool-destroy! "bad"))
   (expect-eq "neg-pkv-bool-handle" decoding-err-invalid-handle (pkv-pool-destroy! #f))
   (expect-eq "neg-dfa-not-list" decoding-err-invalid-arg (cd-dfa-compile-choices "ab1"))
@@ -334,8 +373,15 @@
   (expect-eq "neg-dfa-empty-list" decoding-err-invalid-arg (cd-dfa-compile-choices '()))
   (expect-eq "neg-dfa-empty-str" decoding-err-invalid-arg (cd-dfa-compile-choices '("")))
   (expect-eq "neg-dfa-pipe-char" decoding-err-invalid-arg (cd-dfa-compile-choices '("a|b")))
+  (expect-eq "neg-dfa-utf8-pipe" decoding-err-invalid-arg (cd-dfa-compile-choices '("é|a")))
+  (expect-eq "neg-dfa-ascii-nul" decoding-err-invalid-arg
+             (cd-dfa-compile-choices (list (string-append "a" (string (integer->char 0)) "b"))))
+  (expect-eq "neg-dfa-utf8-nul" decoding-err-invalid-arg
+             (cd-dfa-compile-choices (list (string-append "é" (string (integer->char 0))))))
   (expect-eq "neg-dfa-dup-choice" decoding-err-invalid-arg (cd-dfa-compile-choices '("ab" "ab")))
   (expect-eq "neg-spec-bad-prefix" decoding-err-invalid-arg (spec-round-create 2 2 10))
+  (expect-eq "neg-spec-inexact-arg" decoding-err-invalid-arg (spec-round-create 2.0 8 3))
+  (expect-eq "neg-spec-posinf-arg" decoding-err-invalid-arg (spec-round-create (/ 1.0 0.0) 8 3))
   (let ((s (spec-round-create 2 8 3)))
     (check "neg-spec-live" (> s 0))
     (expect-eq "neg-spec-horizon-0" decoding-err-invalid-arg (spec-round-step! s 0 0 0))

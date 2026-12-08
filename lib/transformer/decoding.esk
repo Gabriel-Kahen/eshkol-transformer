@@ -190,35 +190,52 @@
 (define (dec-int? x)
   (and (integer? x) (exact? x)))
 
-(define (dec-choice-string-valid? s)
+;; Returns exact UTF-8 byte length (> 0) of s if s is a non-empty string with
+;; zero embedded NUL bytes (and, when forbid-pipe? is #t, zero '|' bytes);
+;; otherwise returns -1. Verifies UTF-8 leading-byte count equals
+;; (string-length s) so embedded NULs cannot silently truncate (string->utf8 s),
+;; even after multibyte codepoints.
+(define (dec-utf8-byte-length s forbid-pipe?)
   (if (not (string? s))
-      #f
-      (let ((n (string-length s)))
-        (if (<= n 0)
-            #f
-            (let loop ((i 0))
-              (if (= i n)
-                  #t
-                  (let ((c (char->integer (string-ref s i))))
-                    (if (or (= c 0) (= c 124))
-                        #f
-                        (loop (+ i 1))))))))))
+      -1
+      (let ((cp-len (string-length s)))
+        (if (<= cp-len 0)
+            -1
+            (let* ((bv (string->utf8 s))
+                   (bv-len (bytevector-length bv)))
+              (if (<= bv-len 0)
+                  -1
+                  (let loop ((i 0) (lead-count 0))
+                    (if (= i bv-len)
+                        (if (= lead-count cp-len) bv-len -1)
+                        (let ((b (bytevector-u8-ref bv i)))
+                          (if (or (= b 0)
+                                  (and forbid-pipe? (= b 124)))
+                              -1
+                              (loop (+ i 1)
+                                    (if (or (< b 128) (>= b 192))
+                                        (+ lead-count 1)
+                                        lead-count))))))))))))
 
+;; Joins validated choices with '|' and returns (cons joined-str utf8-byte-len),
+;; or #f on any invalid list/element.
 (define (dec-join-choices choices)
   (if (not (pair? choices))
       #f
-      (let loop ((rest choices) (acc ""))
+      (let loop ((rest choices) (acc "") (acc-bytes 0))
         (if (null? rest)
-            acc
+            (cons acc acc-bytes)
             (if (not (pair? rest))
                 #f
-                (let ((item (car rest)))
-                  (if (not (dec-choice-string-valid? item))
+                (let* ((item (car rest))
+                       (item-bytes (dec-utf8-byte-length item #t)))
+                  (if (<= item-bytes 0)
                       #f
-                      (loop (cdr rest)
-                            (if (= (string-length acc) 0)
-                                item
-                                (string-append acc "|" item))))))))))
+                      (if (= acc-bytes 0)
+                          (loop (cdr rest) item item-bytes)
+                          (loop (cdr rest)
+                                (string-append acc "|" item)
+                                (+ acc-bytes 1 item-bytes))))))))))
 
 ;; ---- Global Handle Teardown Counter ----
 
@@ -310,8 +327,8 @@
 
 (define (cd-dfa-compile-choices choices)
   (let ((joined (dec-join-choices choices)))
-    (if (string? joined)
-        (et-dec-dfa-compile-choices joined (string-length joined))
+    (if (pair? joined)
+        (et-dec-dfa-compile-choices (car joined) (cdr joined))
         decoding-err-invalid-arg)))
 
 (define (cd-dfa-destroy! dfa)
@@ -330,8 +347,11 @@
       decoding-err-invalid-handle))
 
 (define (cd-dfa-find-token dfa token-str)
-  (if (and (dec-int? dfa) (string? token-str) (> (string-length token-str) 0))
-      (et-dec-dfa-find-token dfa token-str (string-length token-str))
+  (if (dec-int? dfa)
+      (let ((blen (dec-utf8-byte-length token-str #f)))
+        (if (> blen 0)
+            (et-dec-dfa-find-token dfa token-str blen)
+            decoding-err-invalid-arg))
       decoding-err-invalid-arg))
 
 (define (cd-beam-create beam-width eos-id dfa)

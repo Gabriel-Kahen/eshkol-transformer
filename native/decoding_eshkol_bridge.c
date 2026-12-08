@@ -170,8 +170,8 @@ static int32_t map_beam_status(et_beam_status st) {
   }
 }
 
-static float det_dyadic_f32(int64_t seed, size_t idx) {
-  const uint64_t u = ((uint64_t)seed * UINT64_C(37)) +
+static float det_dyadic_f32(uint64_t seed, size_t idx) {
+  const uint64_t u = (seed * UINT64_C(37)) +
                      ((uint64_t)idx * UINT64_C(19)) + (uint64_t)(idx / 3u);
   const int32_t bucket = (int32_t)(u % UINT64_C(41)) - 20;
   return (float)bucket * 0.0625f;
@@ -318,9 +318,10 @@ int32_t et_decoding_eshkol_pkv_seq_append_token_pattern(int64_t pool_handle,
   if (seq_id < 0 || seq_id > (int64_t)UINT32_MAX) {
     return ET_DEC_ERR_INVALID_ARG;
   }
+  const uint64_t seed_u = (uint64_t)pattern_seed;
   for (size_t i = 0u; i < obj->tok_floats; ++i) {
-    obj->k_scratch[i] = det_dyadic_f32(pattern_seed, i);
-    obj->v_scratch[i] = det_dyadic_f32(pattern_seed + 13, i);
+    obj->k_scratch[i] = det_dyadic_f32(seed_u, i);
+    obj->v_scratch[i] = det_dyadic_f32(seed_u + UINT64_C(13), i);
   }
   const et_paged_kv_status st = et_paged_kv_append_token(
       obj->pool, (uint32_t)seq_id, obj->k_scratch, obj->v_scratch);
@@ -974,7 +975,7 @@ int64_t et_decoding_eshkol_cd_beam_best_token_at(int64_t beam_handle,
     return ET_DEC_ERR_STATE;
   }
   const size_t gen_len = len - obj->beam.prompt_len;
-  if ((size_t)gen_index >= gen_len) {
+  if ((uint64_t)gen_index >= (uint64_t)gen_len) {
     return ET_DEC_ERR_INVALID_ARG;
   }
   return (int64_t)tokens[obj->beam.prompt_len + (size_t)gen_index];
