@@ -53,6 +53,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   at least 32 GiB free on the evidence filesystem. The remaining E3 §9 cuts
   and complete-call retention are open.
 
+- **E3 R1 Stage 8 CE preinvoke** has a guarded source candidate for site 5,
+  ordinal 0, occurrences 1 and 2. The existing native gate proves that the
+  denied CE dispatch is skipped and that occurrence 2 follows a completed
+  batch. The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-8-ce-preinvoke-candidate)
+  is pending qualified execution and result review.
+
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
   `e0dae2e168700c2416a8f7f32efd5f6801f9fe0c`. The executable SHA-256 is

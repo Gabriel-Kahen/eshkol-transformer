@@ -178,6 +178,8 @@ def main():
     parser.add_argument('expected_head', help='reviewed gate commit SHA-1')
     parser.add_argument('expected_tree', help='reviewed gate tree SHA-1')
     parser.add_argument('evidence', type=Path, help='fresh absolute evidence directory')
+    parser.add_argument('--stage8', action='store_true',
+                        help='run the Stage 8 CE one-shot matrix')
     args = parser.parse_args()
     if not all(re.fullmatch(r'[0-9a-f]{40}', value)
                for value in (args.expected_head, args.expected_tree)):
@@ -191,7 +193,8 @@ def main():
         parser.error('lock or pinned dependency mount is missing')
 
     run_id = secrets.token_hex(16)
-    name = f'e3-r1-stage3-{args.expected_head[:8]}-{run_id[:8]}'
+    stage = 'stage8' if args.stage8 else 'stage3'
+    name = f'e3-r1-{stage}-{args.expected_head[:8]}-{run_id[:8]}'
     source_digest = tracked_digest()
     with LOCK.open('a+b') as held:
         fcntl.flock(held, fcntl.LOCK_EX)
@@ -216,7 +219,7 @@ def main():
         (evidence / 'resource-observation.json').write_text(
             json.dumps(resources, indent=2) + '\n')
         if resources['scratch_free_bytes'] < 32 * 1024**3:
-            raise SystemExit('E3 stage-3 requires 32 GiB free on the scratch filesystem')
+            raise SystemExit('E3 R1 fault gate requires 32 GiB free on the scratch filesystem')
         create_argv = [
             'docker', 'create', '--pull', 'never', '--network', 'none', '--read-only',
             '--cpus=3', '--memory=6g', '--memory-swap=7g', '--pids-limit=256', '--ulimit', 'core=0',
@@ -238,6 +241,8 @@ def main():
             IMAGE, '/usr/bin/bash', 'scripts/test-e3-r1-stage3-compiled.sh',
             '/out/gate', args.expected_head, args.expected_tree,
         ]
+        if args.stage8:
+            create_argv.append(stage)
         (evidence / 'argv.json').write_text(json.dumps({
             'create': create_argv,
             'start_template': ['timeout', '--foreground', '--signal=TERM',
@@ -246,6 +251,7 @@ def main():
         }, indent=2) + '\n')
         (evidence / 'source.json').write_text(json.dumps({
             'head': args.expected_head, 'tree': args.expected_tree, 'base': BASE,
+            'stage': stage,
             'guest_script_sha256': hashlib.sha256(
                 (SOURCE / 'scripts/test-e3-r1-stage3-compiled.sh').read_bytes()).hexdigest(),
             'image': IMAGE, 'dependencies': str(DEPS),
@@ -331,7 +337,7 @@ def main():
             'container_custody': custody, 'eligible_for_result_review': eligible,
         }, indent=2) + '\n')
         if not eligible:
-            raise SystemExit('E3 R1 stage-3 gate or custody failed; inspect result.json')
+            raise SystemExit('E3 R1 fault gate or custody failed; inspect result.json')
 
 
 if __name__ == '__main__':

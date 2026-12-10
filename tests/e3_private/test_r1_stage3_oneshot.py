@@ -1,24 +1,26 @@
-"""Stage-3 report isolation from the separate 1,024-call retention gate."""
+"""One-shot report isolation from the separate 1,024-call retention gate."""
+from itertools import product
 from pathlib import Path
 import unittest
+
+from tests.e3_private import test_fault_tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / 'tests/e3_private/fault_driver.esk'
 RUNTIME = ROOT / 'tests/e3_private/r1_stage3_runtime.esk'
+STAGE8_RUNTIME = ROOT / 'tests/e3_private/r1_stage8_runtime.esk'
 
 
-def stage3_report(source: str) -> str:
-    start = source.index('(define (e3-test-fault-stage3-report ')
+def one_shot_report(source: str) -> str:
+    start = source.index('(define (e3-test-fault-one-shot-report ')
     return source[start:source.index('(define (e3-test-fault-dispatch ', start)]
 
 
 def isolated(source: str) -> bool:
-    report = stage3_report(source)
+    report = one_shot_report(source)
     dispatch = source[source.index('(define (e3-test-fault-dispatch '):]
-    return ("(= (vector-ref scenario 3) 4)" in dispatch and
-            "(= (vector-ref scenario 4) 7)" in dispatch and
-            "(= (vector-ref scenario 5) 1)" in dispatch and
-            '(e3-test-fault-stage3-report present?)' in dispatch and
+    return ("(e3-test-fault-one-shot? site ordinal occurrence)" in dispatch and
+            "(e3-test-fault-one-shot-report present? site occurrence)" in dispatch and
             '(e3-test-retention-report 1024 present?)' in dispatch and
             'e3-test-retention-reconcile!' not in report and
             'e3-test-retention-report' not in report and
@@ -26,7 +28,18 @@ def isolated(source: str) -> bool:
             report.index('(vector-set! record 18 #t)'))
 
 
-class Stage3OneShotSourceTest(unittest.TestCase):
+class FaultOneShotSourceTest(unittest.TestCase):
+    def test_routes_only_reached_one_shot_fault_cases(self):
+        parser = test_fault_tuple.FaultTupleTest
+        expression = parser.function_expression(DRIVER.read_text(), 'e3-test-fault-one-shot?')
+        actual = {
+            (site, ordinal, occurrence)
+            for site, ordinal, occurrence in product(range(6), range(21), range(4))
+            if parser.eval_probe(expression, {
+                'site': site, 'ordinal': ordinal, 'occurrence': occurrence})
+        }
+        self.assertEqual(actual, {(4, 7, 1), (5, 0, 1), (5, 0, 2)})
+
     def test_stage3_site4_ordinal7_uses_bounded_report(self):
         driver = DRIVER.read_text()
         self.assertTrue(isolated(driver))
@@ -38,7 +51,7 @@ class Stage3OneShotSourceTest(unittest.TestCase):
 
     def test_retention_reconciliation_mutant_is_rejected(self):
         original = DRIVER.read_text()
-        report = stage3_report(original)
+        report = one_shot_report(original)
         mutant = original.replace(report, report.replace(
             '(d2-token-dataset-close!',
             '(e3-test-retention-reconcile! before after)\n      (d2-token-dataset-close!', 1), 1)
@@ -48,9 +61,26 @@ class Stage3OneShotSourceTest(unittest.TestCase):
         original = DRIVER.read_text()
         dispatch_at = original.index('(define (e3-test-fault-dispatch ')
         mutant = original[:dispatch_at] + original[dispatch_at:].replace(
-            '(e3-test-fault-stage3-report present?)',
+            '(e3-test-fault-one-shot-report present? site occurrence)',
             '(e3-test-retention-report 1024 present?)', 1)
         self.assertFalse(isolated(mutant))
+
+    def test_stage8_checks_occurrence_and_teardown(self):
+        driver = DRIVER.read_text()
+        runtime = STAGE8_RUNTIME.read_text()
+        self.assertTrue(isolated(driver))
+        self.assertIn("(vector 'e3-r1-stage8-one-shot-v1 5 0 occurrence present? before after)",
+                      one_shot_report(driver))
+        self.assertIn("(check 'occurrence (or (string=? visit \"1\") (string=? visit \"2\")))",
+                      runtime)
+        self.assertIn("(define scenario (vector 'fault 'prepare present? 5 0 occurrence))", runtime)
+        self.assertIn("(define scenario-box (vector scenario))", runtime)
+        self.assertEqual(runtime.count("(e3-fault-run scenario-box input output)"), 3)
+        self.assertIn("(= (vector-ref report 3) occurrence)", runtime)
+        self.assertIn("(= (vector-length (vector-ref report 5)) 29)", runtime)
+        self.assertIn("(= (vector-length (vector-ref report 6)) 29)", runtime)
+        self.assertLess(runtime.index("(e3-retention-run teardown input output)"),
+                        runtime.index("(display \"E3-R1-STAGE8-PASS"))
 
 
 if __name__ == '__main__':

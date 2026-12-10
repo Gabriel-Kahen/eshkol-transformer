@@ -158,6 +158,38 @@ separate gates do not fill these stage cuts automatically. Preserve the
 accepted 156-cell first-error table and after-restoration ordinary raise
 semantics in [the error lifetime contract](E3_ERROR_LIFETIME_CONTRACT.md).
 
+### Bounded Stage 8 CE preinvoke candidate
+
+The existing Stage 8 selector reaches site 5, ordinal 0, at occurrences 1
+and 2 in the genuine three-batch packed corpus. The native witness counts a
+successful L2 dispatch on the first visit of the occurrence-2 case and zero
+L2 dispatches on the denied visit. The private AOT candidate requires the
+mapped E1 index 107 and captured tuple `(8,0,5,9)`, a consumed arm with
+the exact reach count, and exact preservation of cursor bytes, 17 modes,
+14 parameter/gradient images and metadata, initializer RNG and all six
+seeded publication words. The existing 29 native probes check live owners
+and reconcile borrow and retired-byte deltas. Retry uses the same
+model, frame, dataset and destinations and matches a separate fixed-seed
+twin. Reporting binds the selected occurrence and closes the dataset and
+frame after the checked retry.
+
+The run schedules 16 fresh processes across both occurrences, absent/present
+gradients, and normal, repeat, arena-poisoned, and ASan/UBSan/LSan modes.
+It requires byte-identical stdout within each occurrence/gradient pair,
+empty stderr, and an exact marker for the pair. The historical Stage 8
+preparations supplied no complete compiled result. The one-shot result
+covers these cuts only. The complete-call arena and retention rows remain
+separate.
+
+Launch from a reviewed linked worktree with the same [Stage 3 toolchain,
+custody, and resource guard](E3_STAGE3_ADMISSION_20261115.md#execution-contract).
+The scratch filesystem must have at least 32 GiB free:
+
+```sh
+flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
+  python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage8 COMMIT TREE /home/gabe/.cache/NEW_STAGE8_RECEIPT
+```
+
 ## Test-only seams and completion gate
 
 The present `driver.esk` cannot choose a model parameter state, initialize
