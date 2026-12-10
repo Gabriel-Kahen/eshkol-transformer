@@ -9,18 +9,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cpu4_transport"))
 import reference
 
 
-def transcript(path):
+def transcript(path, extra_planes=None, suite_marker="CPU4 T4 CALLER PASS"):
     widths = [math.prod(shape) for _, shape in reference.PARAMETERS]
-    expected = {}
-    for kind, rows in (
-        ("VALUE", widths), ("GRAD", widths), ("SEED", [1024]),
-        ("LOGIT", [1024]), ("LOGIT-DETACHED", [1024]),
-    ):
-        expected[kind] = [[None] * width for width in rows]
+    if extra_planes is None:
+        extra_planes = {"SEED": [1024], "LOGIT": [1024], "LOGIT-DETACHED": [1024]}
+    planes = {"VALUE": widths, "GRAD": widths, **extra_planes}
+    expected = {kind: [[None] * width for width in rows] for kind, rows in planes.items()}
+    marker = re.compile(re.escape(suite_marker) + r" (HOST|ESHKOL) checks=[1-9][0-9]*")
 
     seen_pass = False
     for line in Path(path).read_text().splitlines():
-        if re.fullmatch(r"CPU4 T4 CALLER PASS (HOST|ESHKOL) checks=[1-9][0-9]*", line):
+        if marker.fullmatch(line):
             if seen_pass:
                 raise ValueError("duplicate result marker")
             seen_pass = True

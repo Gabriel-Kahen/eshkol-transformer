@@ -1,0 +1,51 @@
+;;; Caller owns the authentic D2 batch. This frame publishes one gradient batch.
+(extern i64 cpu4-masked-native-batch-copy ptr ptr ptr i64
+        :real et_cpu4_private_batch_copy_v1)
+(extern i64 cpu4-masked-native-objective ptr ptr ptr ptr ptr
+        :real et_cpu4_private_objective_prepare_v1)
+
+(define (cpu4-masked-batch-profile! batch operation)
+  (let* ((capability (d2-current-capability batch 'batch operation))
+         (state (d2-dataset-state (vector-ref capability 1) operation))
+         (core (vector-ref state 6)))
+    (if (not (and (d2-core-state-valid? core 'd2-dataset-state)
+                  (= (vector-ref core 3) 256)
+                  (= (vector-ref core 4) 1)
+                  (= (vector-ref core 5) 4)
+                  (string=? (vector-ref core 2)
+                    "sha256:eshkol-byte-tokenizer-v1:aabb31f49216963582383a00fd2e85d7c20b658d5bef0e7945344ed6bfe50704")))
+        (cpu4-binding-fail 'unsupported operation "expected a raw-byte V256 N1/T4 D2 batch"))))
+(define (cpu4-masked-copy! lease tensor bytes kind operation)
+  (d2-token-tensor-with-view-internal tensor
+    (lambda (view)
+      (cpu4-t4-check (cpu4-masked-native-batch-copy lease view bytes kind) operation))))
+
+(define (cpu4-masked-microbatch-internal! binding batch ordinal)
+  (let ((operation 'cpu4-masked-microbatch!))
+    (if (not (and (m3t-exact-i64? ordinal) (>= ordinal 0)))
+        (cpu4-binding-fail 'invalid-argument operation "expected a nonnegative exact I2 ordinal"))
+    (let ((lease (cpu4-model-binding-native-lease-internal binding)))
+      (cpu4-masked-batch-profile! batch operation)
+      (let ((ids (make-bytevector 32 0))
+            (targets (make-bytevector 32 0))
+            (mask (make-bytevector 4 0))
+            (observation (make-bytevector 12 0))
+            (ledger (vector #f #f #f #f #f)))
+        (cpu4-masked-copy! lease (d2-token-batch-inputs batch) ids 0 operation)
+        (cpu4-masked-copy! lease (d2-token-batch-targets batch) targets 1 operation)
+        (cpu4-masked-copy! lease (d2-token-batch-loss-mask batch) mask 2 operation)
+        ;; The detached ID words are checked i64le in [0,255]. All D2
+        ;; borrows have ended before opening the sole native READ frame.
+        (guard (caught (#t (cpu4-t4-cleanup! ledger lease) (raise caught)))
+          (cpu4-t4-open-frame! ledger lease (bytevector-u8-ref ids 0) (bytevector-u8-ref ids 8)
+                               (bytevector-u8-ref ids 16) (bytevector-u8-ref ids 24) operation)
+          (let ((workspace (vector-ref ledger 2))
+                (logits (vector-ref ledger 3))
+                (seed (vector-ref ledger 4)))
+            (cpu4-t4-stage-logits! workspace logits operation)
+            (cpu4-t4-check (cpu4-masked-native-objective logits seed targets mask observation)
+                          operation)
+            (cpu4-t4-reverse-contribute! binding workspace seed
+              (d2-core-load-unsigned-le observation 4 4) ordinal operation)))
+        (cpu4-t4-cleanup! ledger lease)
+        observation))))

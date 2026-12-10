@@ -1,0 +1,30 @@
+(define (d2-token-tensor-with-view-internal tensor consumer)
+  (let ((operation 'd2-token-tensor-with-view-internal))
+    (if (not (procedure? consumer))
+        (d2-fail 'invalid-argument operation "expected a trusted view consumer"))
+    (let* ((capability (d2-current-tensor-capability tensor operation))
+           (state (d2-dataset-state (vector-ref capability 1) operation))
+           (generation (vector-ref capability 2))
+           (held (vector 0)))
+      (if (> (vector-ref state 15) 0)
+          (d2-fail 'invalid-state operation "batch already has an active borrow"))
+      ;; Handler installation can allocate. The empty ledger owns no borrow.
+      (let ((result
+             (guard (caught
+                      (#t
+                        (if (> (vector-ref held 0) 0)
+                            (d2-borrow-end! state generation (vector-ref held 0) operation))
+                        (raise caught)))
+               (let ((lease (d2-native-borrow-begin (vector-ref state 1) generation)))
+                 (if (= lease 0)
+                     (let ((status (d2-native-last-status)))
+                       (if (= status 6)
+                           (d2-native-fail operation status)
+                           (d2-fail 'internal operation
+                                    "trusted D2 borrow admission invariant failed"))))
+                 (vector-set! held 0 lease)
+                 (vector-set! state 15 1)
+                 (consumer (d2-borrow-view state capability lease operation))))))
+        ;; A failed end must never reenter the callback error cleanup.
+        (d2-borrow-end! state generation (vector-ref held 0) operation)
+        result))))

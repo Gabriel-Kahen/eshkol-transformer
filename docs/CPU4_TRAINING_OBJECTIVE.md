@@ -36,12 +36,38 @@ before fixed observation stores. A failure preserves both destinations
 and the canonical model. Workspace VJP and gradient contribution retain
 their existing lifecycle.
 
-The `[1,4]` L3S row comes from the separate provider workstream. The current
-branch returns K1 `unsupported` for a well-formed objective when linked
-with the T2-only provider. The host fixture exercises that refusal with
-`scripts/test-cpu4-training-objective.sh FRESH_EVIDENCE absent host`.
-Select `present host [L3S_SOURCE]` to test the positive path with the
-reviewed T4 provider. The positive fixture compares 1,024 seed values and
-1,192 contributed parameter derivatives with a binary64 finite-difference
-oracle. Pinned qualification and the Eshkol D2 microbatch caller are
-subsequent integration gates.
+The paired L3S provider supplies the reviewed `[1,4]` row. Run
+`scripts/test-cpu4-training-objective.sh FRESH_EVIDENCE present host`
+to check 1,024 seed values and 1,192 contributed parameter derivatives
+against a binary64 finite-difference oracle. The bridge also returns K1
+`unsupported` with a T2-only provider. Use `absent host L3S_SOURCE`
+with that historical source to exercise atomic refusal.
+
+## Eshkol masked microbatch
+
+`cpu4-masked-microbatch-internal!(binding, batch, ordinal)` takes the existing
+canonical CPU4 TRAIN binding and live caller-owned raw-byte V256 N1/T4 D2
+batch. It returns a fresh 12-byte observation in the format above. Load
+`native/cpu4_masked_microbatch_root.esk` with the generated CPU4 P1 and D2
+overlays. The CPU4-only D2 overlay installs the existing scoped callback's
+handler before native borrow acquisition. The ordinary D2 source and E3
+source variant retain their existing identities.
+
+The caller authenticates the batch and copies inputs, targets, and mask
+inside synchronous D2 callbacks. It ends all three borrows before opening
+one C4 READ frame, runs the shared Eshkol forward schedule, prepares the native
+L2/L3S objective, and runs VJP. The exact L3S normalization bits and supplied
+I2 ordinal go to one atomic gradient plan for the 14 canonical parameters.
+The original P1 binding is rechecked before publication. Recoverable errors
+drain acquired children and preserve the first condition. On success the
+detached observation is returned after teardown. The batch and dataset
+remain with the caller, including cursor movement and release.
+
+`scripts/test-cpu4-t4-caller.sh FRESH_EVIDENCE host masked` uses Guile to run
+the Scheme caller and guarded D2 callback over the actual native D2 lease,
+C4, L2/L3S, and I2 paths. Guile supplies the Scheme identity and E1 adapters
+and a handler-installation denial double. The host oracle checks a padded row
+with two active targets, all three observation words, and all 1,192 canonical
+derivatives. The `normal` and `sanitize` modes stage the genuine Eshkol D2
+dataset and P1 binding for the scheduled pinned qualification. Optimizer,
+checkpoint, and installed training are separate gates.

@@ -201,8 +201,10 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   copies scoped D2 tensors and stages the masked-loss seed and observation
   through L2/L3S. The paired [L3S T4 row](L3S_MASKED_OBJECTIVE.md#cpu4-t4-row)
   supplies exact `[1,4]` Boolean and f32 reductions and numerator/mean seeds.
-  The Eshkol D2 microbatch caller, genuine AOT qualification and trainer
-  integration remain separate gates.
+  The Eshkol D2 caller closes scoped borrows before its READ frame and uses
+  exact L3S weight bits to contribute all 14 gradients. Host execution
+  checks an independent masked-loss oracle and atomic failure recovery.
+  Genuine AOT qualification and trainer integration are separate gates.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
