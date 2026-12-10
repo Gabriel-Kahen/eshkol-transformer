@@ -232,3 +232,44 @@ int64_t et_g3c4_private_training_lease_commit_release_v1(void *candidate) {
   lease->phase = CPU4_LEASE_DEAD;
   return 0;
 }
+
+/* Call only after validating the input span. An unrepresentable owned
+ * extent cannot prove disjointness. */
+static int cpu4_control_overlap(const void *span, size_t bytes,
+                                const void *control, size_t extent) {
+  const uintptr_t start = (uintptr_t)span;
+  const uintptr_t owned = (uintptr_t)control;
+  return owned > UINTPTR_MAX - extent ||
+         (start < owned + extent && owned < start + bytes);
+}
+
+/* Includes retained controls. Child identities carry no payload extent. */
+static int cpu4_control_span_overlaps(const void *span, size_t bytes) {
+  if (span == NULL || bytes == 0 || (uintptr_t)span > UINTPTR_MAX - bytes)
+    return 1;
+  for (const et_g3c4_training_lease_internal *lease = cpu4_training_leases;
+       lease != NULL; lease = lease->next) {
+    if (cpu4_control_overlap(span, bytes, lease, sizeof(*lease)))
+      return 1;
+    for (const cpu4_training_child *child = lease->children;
+         child != NULL; child = child->next)
+      if (cpu4_control_overlap(span, bytes, child, sizeof(*child)))
+        return 1;
+  }
+  return 0;
+}
+
+int64_t et_g3c4_training_span_disjoint_internal(
+    void *candidate, const void *span, size_t bytes) {
+  et_g3c4_error_reset_internal();
+  et_g3c4_training_lease_internal *lease = cpu4_admit_lease(candidate);
+  if (lease == NULL || cpu4_lease_roster(lease))
+    return et_g3c4_error_state.category;
+  if (cpu4_control_span_overlaps(span, bytes))
+    return cpu4_lease_error(ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_ALIAS);
+  for (const et_g3c4_model_owner_internal *owner = et_g3c4_owner_registry;
+       owner != NULL; owner = owner->registry_next)
+    if (cpu4_control_overlap(span, bytes, owner, sizeof(*owner)))
+      return cpu4_lease_error(ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_ALIAS);
+  return 0;
+}

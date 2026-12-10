@@ -34,6 +34,16 @@ address reuse. The C4 terminal and copy-out carrier checks reject overlap
 with both live and retired lease/child allocations before using the span.
 Measure this retained control storage separately at integration.
 
+The native-only `et_g3c4_training_span_disjoint_internal(lease, span, bytes)`
+authenticates the current lease and its canonical roster before checking a
+nonempty, representable half-open byte span. Malformed spans and overlap with
+any registered owner, lease or child control return C4 `INVALID_ARGUMENT/ALIAS`.
+The query observes live and retained controls without reading the caller's
+span or changing lease state. The transport caller must separately query
+I2's existing `et_f32_tensor_private_owned_span_overlap_v1` and reject every
+nonzero result. The caller supplies readable or writable storage as required
+by its operation. This C4 query does not establish that property.
+
 The native transport is responsible for authenticating its own child registry
 before these native-only hooks. This leaf does not yet implement CPU4
 workspace/input/graph transport, P1 trainer enrollment, config/seed sideledger,
@@ -52,7 +62,10 @@ failures, foreign/mixed rosters, phase/child mismatches, borrowed value/gradient
 release rejection with retry, cancellation, idempotent commit and exact
 preservation of all fourteen parameter/gradient bytes and identities. The
 forward-port adds controls for a missing bound identity and for releasing one
-of two live contexts. The next source gate composes this lease with the
+of two live contexts. Span cases cover malformed ranges, owner and control
+overlap, live and retired child records, lease diagnostic precedence, and
+unchanged state and retry. The separate I2-enabled variant proves the two
+queries assess different owned regions. The next source gate composes this lease with the
 canonical X1/P1 binding and reviewed T4 training transport and proves same-owner
 updates. Installed trainer, C2 restore, and generation admission follow that
 path.

@@ -90,6 +90,10 @@ int64_t et_g3c4_training_child_acquire_internal(
     void *lease, const void *child, int64_t kind);
 int64_t et_g3c4_training_child_release_internal(
     void *lease, const void *child, int64_t kind);
+/* Authenticated C4 control-span query. The caller separately checks I2
+ * provenance and supplies genuinely readable/writable storage. */
+int64_t et_g3c4_training_span_disjoint_internal(
+    void *lease, const void *span, size_t bytes);
 #endif
 
 #endif
