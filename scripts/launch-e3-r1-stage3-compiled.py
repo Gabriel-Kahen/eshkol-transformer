@@ -185,6 +185,8 @@ def main():
                         help='run the Stage 9 L3S one-shot matrix')
     matrix.add_argument('--stage10', dest='stage', action='store_const', const='stage10',
                         help='run the Stage 10 correctness one-shot matrix')
+    matrix.add_argument('--stage11', dest='stage', action='store_const', const='stage11',
+                        help='run the Stage 11 accumulation one-shot matrix')
     matrix.add_argument('--stage12', dest='stage', action='store_const', const='stage12',
                         help='run the Stage 12 publication one-shot matrix')
     parser.set_defaults(stage='stage3')

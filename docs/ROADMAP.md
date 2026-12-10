@@ -71,6 +71,13 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-10-correctness-preinvoke-candidate)
   is pending qualified execution and result review.
 
+- **E3 R1 Stage 11 accumulation preinvoke** ports the independently reviewed
+  site 8, ordinal 0 selector for occurrences 1 and 2. The native witness
+  checks completed correctness, zero accumulation dispatch at denial, and
+  exact preservation of both sum banks and count pairs.
+  The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-11-accumulation-preinvoke-candidate)
+  is pending qualified execution and result review.
+
 - **E3 R1 Stage 12 publication precommit** has a guarded source candidate
   for site 2, ordinal 0, occurrence 1. The native predecessor exercises
   the denial before the first write and compares all six publication

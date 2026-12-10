@@ -25,7 +25,8 @@ def container(running=False, label='owned', exit_code=0):
 
 class Stage3LauncherCustodyTest(unittest.TestCase):
     def test_stage_flags_cannot_be_combined(self):
-        for first, second in combinations(('--stage8', '--stage9', '--stage10', '--stage12'), 2):
+        stages = ('--stage8', '--stage9', '--stage10', '--stage11', '--stage12')
+        for first, second in combinations(stages, 2):
             with self.subTest(first=first, second=second):
                 result = subprocess.run(
                     [sys.executable, str(SCRIPT), first, second,
