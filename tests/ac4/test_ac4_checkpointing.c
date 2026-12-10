@@ -128,6 +128,14 @@ static void execute(run *trial) {
   CHECK(status == ET_AC4_OK);
 }
 
+static et_ac4_stack_io_v1 stack_io(const run *trial) {
+  return (et_ac4_stack_io_v1){
+      .input = trial->io.input, .parameters = trial->io.parameters,
+      .output = trial->io.output, .d_input = trial->io.d_input,
+      .d_parameters = trial->io.d_parameters, .workspace = trial->io.workspace,
+      .workspace_bytes = trial->io.workspace_bytes};
+}
+
 static void check_stats(const run *trial) {
   const et_ac4_memory_v1 *p = &trial->plan;
   const et_ac4_memory_v1 *m = &trial->result.memory;
@@ -386,6 +394,80 @@ static void derivatives(void) {
   printf("AC4 central differences: PASS (%zu derivatives, max absolute error "
          "%.9g)\n",
          checked, max_absolute);
+}
+
+static double seeded_objective(run *primal, const float *seed) {
+  const et_ac4_stack_io_v1 io = stack_io(primal);
+  CHECK(et_ac4_stack_run_v1(&primal->config, &io, &primal->result.memory) ==
+        ET_AC4_OK);
+  double loss = 0.0;
+  for (size_t i = 0; i < io.output.count; ++i)
+    loss += (double)io.output.data[i] * seed[i];
+  return loss;
+}
+
+static void seeded_derivatives(void) {
+  fixture data;
+  fill_fixture(&data, shapes[0]);
+  float seed[MAX_X];
+  for (size_t i = 0; i < data.x; ++i)
+    seed[i] = (float)((int)i - 3) * 0x1p-4f;
+  seed[3] = -0.0f;
+
+  et_ac4_config_v1 cfg = config_for(shapes[0], ET_AC4_POLICY_NONE, 0.25f, 0);
+  cfg.step = 19;
+  run retained, primal;
+  init_run(&retained, cfg, &data);
+  cfg.mode = ET_AC4_FORWARD_ONLY;
+  init_run(&primal, cfg, &data);
+  (void)seeded_objective(&primal, seed);
+  check_stats(&primal);
+
+  et_ac4_stack_io_v1 io = stack_io(&retained);
+  io.d_output = (et_ac4_const_span_v1){seed, data.x};
+  CHECK(et_ac4_stack_run_v1(&retained.config, &io, &retained.result.memory) ==
+        ET_AC4_OK);
+  check_stats(&retained);
+  CHECK(memcmp(retained.output, primal.output, data.x * sizeof(float)) == 0);
+  for (size_t p = 1; p < COUNT(policies); ++p) {
+    run replay;
+    cfg = config_for(shapes[0], policies[p], 0.25f, p >= 3 ? 3 : 0);
+    cfg.step = retained.config.step;
+    init_run(&replay, cfg, &data);
+    io = stack_io(&replay);
+    io.d_output = (et_ac4_const_span_v1){seed, data.x};
+    CHECK(et_ac4_stack_run_v1(&replay.config, &io, &replay.result.memory) ==
+          ET_AC4_OK);
+    check_stats(&replay);
+    CHECK(memcmp(replay.output, retained.output, data.x * sizeof(float)) == 0);
+    CHECK(memcmp(replay.dx, retained.dx, data.x * sizeof(float)) == 0);
+    CHECK(memcmp(replay.grad, retained.grad, data.p * sizeof(float)) == 0);
+    close_run(&replay);
+  }
+
+  double max_error = 0.0;
+  for (size_t i = 0; i < data.p + data.x; ++i) {
+    float *slot = i < data.p ? &data.parameters[i] : &data.input[i - data.p];
+    const float value = *slot;
+    const float hi = value + 0x1p-9f;
+    const float lo = value - 0x1p-9f;
+    *slot = hi;
+    const double plus = seeded_objective(&primal, seed);
+    *slot = lo;
+    const double minus = seeded_objective(&primal, seed);
+    *slot = value;
+    const double estimate = (plus - minus) / ((double)hi - lo);
+    const double gradient =
+        i < data.p ? retained.grad[i] : retained.dx[i - data.p];
+    const double error = fabs(gradient - estimate);
+    CHECK(error <= 2e-5 + 0.003 * fabs(gradient));
+    if (error > max_error)
+      max_error = error;
+  }
+  close_run(&primal);
+  close_run(&retained);
+  printf("AC4 seeded short MQA: PASS (%zu derivatives, max absolute error "
+         "%.9g, five policies bitwise equal)\n", data.p + data.x, max_error);
 }
 
 static void mask_reference(void) {
@@ -713,6 +795,91 @@ static void errors(et_ac4_shape_v1 shape, et_ac4_policy policy, uint32_t k) {
   close_run(&trial);
 }
 
+static void expect_seeded_rejection(const run *trial,
+                                     const et_ac4_stack_io_v1 *io,
+                                     et_ac4_status expected, int untouched) {
+  et_ac4_memory_v1 memory;
+  memset(&memory, 0xa5, sizeof(memory));
+  CHECK(et_ac4_stack_run_v1(&trial->config, io, &memory) == expected);
+  const void *buffers[] = {&memory, trial->output, trial->dx, trial->grad,
+                          trial->workspace};
+  const size_t sizes[] = {sizeof(memory), sizeof(trial->output), sizeof(trial->dx),
+                          sizeof(trial->grad), trial->plan.workspace_bytes};
+  const size_t count = untouched ? COUNT(buffers) : COUNT(buffers) - 1;
+  for (size_t i = 0; i < count; ++i)
+    for (size_t j = 0; j < sizes[i]; ++j)
+      CHECK(((const unsigned char *)buffers[i])[j] == 0xa5);
+}
+
+static void seeded_errors(void) {
+  fixture data;
+  fill_fixture(&data, shapes[0]);
+  run trial;
+  init_run(&trial, config_for(shapes[0], ET_AC4_POLICY_EVERY_K_REPLAY_GRADIENTS,
+                             0.0f, 3), &data);
+  memset(trial.output, 0xa5, sizeof(trial.output));
+  memset(trial.dx, 0xa5, sizeof(trial.dx));
+  memset(trial.grad, 0xa5, sizeof(trial.grad));
+  memset(trial.workspace, 0xa5, trial.plan.workspace_bytes);
+  float seed[MAX_X];
+  for (size_t i = 0; i < data.x; ++i)
+    seed[i] = 2.0f;
+  et_ac4_stack_io_v1 io = stack_io(&trial);
+  io.d_output = (et_ac4_const_span_v1){seed, data.x - 1};
+  expect_seeded_rejection(&trial, &io, ET_AC4_SHAPE_MISMATCH, 1);
+  io.d_output = (et_ac4_const_span_v1){NULL, data.x};
+  expect_seeded_rejection(&trial, &io, ET_AC4_INVALID_ARGUMENT, 1);
+  io.d_output.data = trial.dx;
+  expect_seeded_rejection(&trial, &io, ET_AC4_ALIASING, 1);
+  io.d_output.data = trial.workspace + trial.plan.workspace_bytes / sizeof(float)
+                    - data.x;
+  expect_seeded_rejection(&trial, &io, ET_AC4_ALIASING, 1);
+  io.d_output.data = seed;
+  trial.config.shape.kv_heads = 2;
+  expect_seeded_rejection(&trial, &io, ET_AC4_UNSUPPORTED, 1);
+  trial.config.shape.kv_heads = 1;
+  const unsigned int mxcsr = _mm_getcsr();
+  _mm_setcsr(mxcsr | 0x0040u);
+  expect_seeded_rejection(&trial, &io, ET_AC4_UNSUPPORTED, 1);
+  CHECK(_mm_getcsr() == (mxcsr | 0x0040u));
+  _mm_setcsr(mxcsr);
+  trial.config.activation_limit_bytes = trial.plan.activation_peak_bytes - 1;
+  expect_seeded_rejection(&trial, &io, ET_AC4_ACTIVATION_LIMIT, 1);
+  trial.config.activation_limit_bytes = trial.plan.activation_peak_bytes;
+  --io.workspace_bytes;
+  expect_seeded_rejection(&trial, &io, ET_AC4_WORKSPACE_TOO_SMALL, 1);
+  ++io.workspace_bytes;
+  seed[data.x - 1] = INFINITY;
+  expect_seeded_rejection(&trial, &io, ET_AC4_NUMERIC_ERROR, 1);
+  seed[data.x - 1] = 2.0f;
+  trial.config.mode = ET_AC4_FORWARD_ONLY;
+  et_ac4_stack_io_v1 primal = io;
+  primal.d_input = primal.d_parameters = (et_ac4_span_v1){0};
+  primal.d_output.count = 0;
+  expect_seeded_rejection(&trial, &primal, ET_AC4_INVALID_ARGUMENT, 1);
+
+  /* Identity forward, followed by overflow in the first Wdown after later
+   * layers have staged gradients. */
+  memset(data.parameters, 0, data.p * sizeof(float));
+  const size_t wdown = data.per_layer - 4 * 4;
+  data.parameters[wdown] = FLT_MAX;
+  primal.d_output = (et_ac4_const_span_v1){0};
+  CHECK(et_ac4_stack_run_v1(&trial.config, &primal, &trial.result.memory) ==
+        ET_AC4_OK);
+  CHECK(memcmp(trial.output, data.input, data.x * sizeof(float)) == 0);
+  memset(trial.output, 0xa5, sizeof(trial.output));
+  trial.config.mode = ET_AC4_FORWARD_BACKWARD;
+  expect_seeded_rejection(&trial, &io, ET_AC4_NUMERIC_ERROR, 0);
+
+  data.parameters[wdown] = 0.0f;
+  CHECK(et_ac4_stack_run_v1(&trial.config, &io, &trial.result.memory) == ET_AC4_OK);
+  check_stats(&trial);
+  CHECK(memcmp(trial.output, data.input, data.x * sizeof(float)) == 0);
+  CHECK(memcmp(trial.dx, seed, data.x * sizeof(float)) == 0);
+  close_run(&trial);
+  puts("AC4 seeded failure atomicity: PASS (11 rejections, scratch reuse)");
+}
+
 static double seconds(void) {
   struct timespec ts;
   CHECK(clock_gettime(CLOCK_MONOTONIC, &ts) == 0);
@@ -785,6 +952,8 @@ int main(int argc, char **argv) {
   train_parity();
   schedules();
   derivatives();
+  seeded_derivatives();
+  seeded_errors();
   masks_and_causality();
   errors(shapes[0], ET_AC4_POLICY_EVERY_K, 3);
   const et_ac4_shape_v1 large = {16, 2, 3, 4, 2, 2};

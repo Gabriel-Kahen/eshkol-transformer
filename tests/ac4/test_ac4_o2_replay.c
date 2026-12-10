@@ -24,11 +24,13 @@ typedef struct image {
   uint64_t updates;
 } image;
 
-static void describe(const fixture *data, span spans[TENSORS]) {
+static void describe(et_ac4_shape_v1 shape, const fixture *data,
+                     span spans[TENSORS]) {
   /* AC4's packed order, with the actual rank for each gamma or projection. */
-  static const uint64_t dims[][2] = {
-      {WIDTH, 0}, {WIDTH, WIDTH}, {KV_WIDTH, WIDTH}, {KV_WIDTH, WIDTH},
-      {WIDTH, WIDTH}, {WIDTH, 0}, {WIDTH, WIDTH}, {WIDTH, WIDTH}, {WIDTH, WIDTH}};
+  const uint64_t w = shape.query_heads * shape.head_dim;
+  const uint64_t kv = shape.kv_heads * shape.head_dim;
+  const uint64_t dims[][2] = {
+      {w, 0}, {w, w}, {kv, w}, {kv, w}, {w, w}, {w, 0}, {w, w}, {w, w}, {w, w}};
   size_t offset = 0;
   for (size_t i = 0; i < TENSORS; ++i) {
     const uint64_t *shape = dims[i % COUNT(dims)];
@@ -39,7 +41,7 @@ static void describe(const fixture *data, span spans[TENSORS]) {
     if ((i + 1u) % COUNT(dims) == 0)
       CHECK(offset == ((i + 1u) / COUNT(dims)) * data->per_layer);
   }
-  CHECK(offset == data->p && offset == WEIGHT_WORDS);
+  CHECK(offset == data->p && offset <= WEIGHT_WORDS);
 }
 
 static et_f32_tensor *tensor_from(const span *entry, const float *data) {
@@ -109,8 +111,35 @@ static void copy_values(const model *live, const span spans[TENSORS],
   }
 }
 
-static et_ac4_status step(model *live, const span spans[TENSORS], run *trial) {
-  const et_ac4_status status = et_ac4_run_v1(&trial->config, &trial->io, &trial->result);
+static et_ac4_status seeded_mse(run *trial, run *primal) {
+  primal->config.step = trial->config.step;
+  const et_ac4_stack_io_v1 input = stack_io(primal);
+  CHECK(et_ac4_stack_run_v1(&primal->config, &input, &primal->result.memory) ==
+        ET_AC4_OK);
+  float seed[MAX_X];
+  const size_t count = input.output.count;
+  double sum = 0.0;
+  for (size_t i = 0; i < count; ++i) {
+    const double delta = (double)primal->output[i] - trial->io.target.data[i];
+    seed[i] = (float)(delta / (double)count);
+    sum += delta * delta;
+  }
+  et_ac4_stack_io_v1 io = stack_io(trial);
+  io.d_output = (et_ac4_const_span_v1){seed, count};
+  const et_ac4_status status =
+      et_ac4_stack_run_v1(&trial->config, &io, &trial->result.memory);
+  if (status == ET_AC4_OK) {
+    trial->result.loss = 0.5 * sum / (double)count;
+    CHECK(memcmp(primal->output, trial->output, count * sizeof(float)) == 0);
+  }
+  return status;
+}
+
+static et_ac4_status step(model *live, const span spans[TENSORS], run *trial,
+                          run *primal) {
+  const et_ac4_status status = primal != NULL
+      ? seeded_mse(trial, primal)
+      : et_ac4_run_v1(&trial->config, &trial->io, &trial->result);
   if (status != ET_AC4_OK)
     return status;
   if (live->optimizer == NULL)
@@ -151,7 +180,8 @@ static void capture(const model *live, const span spans[TENSORS], image *saved) 
   CHECK(et_o2_optimizer_state_release_v1(state, NULL) == 0);
 }
 
-static void cap_rejection(model *live, const span spans[TENSORS], run *trial) {
+static void cap_rejection(model *live, const span spans[TENSORS], run *trial,
+                          run *primal) {
   uint32_t values[WEIGHT_WORDS];
   et_o2_test_live_counts_v1 before = {.struct_size = sizeof(before)};
   et_o2_test_live_counts_v1 after = {.struct_size = sizeof(after)};
@@ -164,7 +194,7 @@ static void cap_rejection(model *live, const span spans[TENSORS], run *trial) {
   memset(&trial->result, 0xa1, sizeof(trial->result));
   memset(trial->workspace, 0xa1, trial->plan.workspace_bytes);
   trial->config.activation_limit_bytes = cap - 1u;
-  CHECK(step(live, spans, trial) == ET_AC4_ACTIVATION_LIMIT);
+  CHECK(step(live, spans, trial, primal) == ET_AC4_ACTIVATION_LIMIT);
   trial->config.activation_limit_bytes = cap;
 
   const void *buffers[] = {trial->output, trial->dx, trial->grad,
@@ -178,56 +208,86 @@ static void cap_rejection(model *live, const span spans[TENSORS], run *trial) {
   CHECK(live->optimizer == NULL && memcmp(&before, &after, sizeof(before)) == 0);
   CHECK(memcmp(&original, &live->data, sizeof(original)) == 0);
   copy_values(live, spans, values);
-  CHECK(memcmp(values, original.parameters, sizeof(values)) == 0);
+  CHECK(memcmp(values, original.parameters, original.p * sizeof(float)) == 0);
   check_gradient_count(live, 0);
 }
 
 static void write_step(FILE *trace, const run *trial, const image *saved) {
+  const size_t words = trial->io.d_parameters.count;
   CHECK(fwrite(&trial->result.loss, sizeof(double), 1, trace) == 1);
   CHECK(fwrite(trial->output, sizeof(float), trial->io.output.count, trace) ==
         trial->io.output.count);
   CHECK(fwrite(trial->dx, sizeof(float), trial->io.d_input.count, trace) ==
         trial->io.d_input.count);
-  CHECK(fwrite(trial->grad, sizeof(float), WEIGHT_WORDS, trace) == WEIGHT_WORDS);
-  CHECK(fwrite(saved->values, sizeof(uint32_t), WEIGHT_WORDS, trace) == WEIGHT_WORDS);
-  CHECK(fwrite(saved->first, sizeof(uint32_t), WEIGHT_WORDS, trace) == WEIGHT_WORDS);
-  CHECK(fwrite(saved->second, sizeof(uint32_t), WEIGHT_WORDS, trace) == WEIGHT_WORDS);
+  CHECK(fwrite(trial->grad, sizeof(float), words, trace) == words);
+  CHECK(fwrite(saved->values, sizeof(uint32_t), words, trace) == words);
+  CHECK(fwrite(saved->first, sizeof(uint32_t), words, trace) == words);
+  CHECK(fwrite(saved->second, sizeof(uint32_t), words, trace) == words);
 }
 
-int main(int argc, char **argv) {
-  CHECK(argc == 2);
-  FILE *trace = fopen(argv[1], "wb");
-  CHECK(trace != NULL);
-  const et_ac4_shape_v1 shape = shapes[2];
-  CHECK(shape.layers == LAYERS && shape.batch == 2 && shape.tokens == 3 &&
-        shape.query_heads == 4 && shape.kv_heads == 2 && shape.head_dim == 2 &&
-        shape.query_heads * shape.head_dim == WIDTH &&
-        shape.kv_heads * shape.head_dim == KV_WIDTH);
+static void restore_replay(model *receiver, const model *source,
+                           const span spans[TENSORS]) {
+  et_o2_optimizer_state *state = NULL;
+  CHECK(et_o2_optimizer_state_snapshot_v1(source->optimizer, &state, NULL) == 0);
+  receiver->data = source->data;
+  allocate_parameters(receiver, spans);
+  enroll_optimizer(receiver);
+  CHECK(receiver->optimizer != source->optimizer);
+  CHECK(et_o2_optimizer_load_state_v1(receiver->optimizer, state, NULL) == 0);
+  CHECK(et_o2_optimizer_state_release_v1(state, NULL) == 0);
+  check_gradient_count(receiver, 0);
+}
+
+static void trajectory(FILE *trace, et_ac4_shape_v1 shape, int seeded) {
+  CHECK(shape.layers == LAYERS);
   model retained = {0}, replay = {0};
   fill_fixture(&retained.data, shape);
   replay.data = retained.data;
+  model receiver = {0};
+  model *active = &replay;
   span spans[TENSORS];
-  describe(&retained.data, spans);
+  describe(shape, &retained.data, spans);
   allocate_parameters(&retained, spans);
   allocate_parameters(&replay, spans);
   for (size_t i = 0; i < TENSORS; ++i)
     CHECK(retained.parameters[i] != replay.parameters[i]);
 
-  run a = {0}, b = {0};
+  run a = {0}, b = {0}, primal = {0};
   init_run(&a, config_for(shape, ET_AC4_POLICY_NONE, 0.2f, 0), &retained.data);
   init_run(&b, config_for(shape, ET_AC4_POLICY_EVERY_K_REPLAY_GRADIENTS, 0.2f, 2), &replay.data);
   a.config.activation_limit_bytes = a.plan.activation_peak_bytes;
   b.config.activation_limit_bytes = b.plan.activation_peak_bytes;
   CHECK(a.workspace != b.workspace && b.plan.workspace_bytes < a.plan.workspace_bytes);
-  CHECK(a.plan.gradient_staging_bytes == WEIGHT_WORDS * sizeof(float) &&
+  const size_t bytes = retained.data.p * sizeof(float);
+  CHECK(a.plan.gradient_staging_bytes == bytes &&
         b.plan.gradient_staging_bytes == replay.data.per_layer * sizeof(float));
-  cap_rejection(&replay, spans, &b);
+  if (seeded) {
+    et_ac4_config_v1 cfg = config_for(shape, ET_AC4_POLICY_NONE, 0.2f, 0);
+    cfg.mode = ET_AC4_FORWARD_ONLY;
+    init_run(&primal, cfg, &replay.data);
+  }
+  run *external = seeded ? &primal : NULL;
+  cap_rejection(active, spans, &b, external);
 
   for (uint64_t i = 0; i < UPDATES; ++i) {
+    if (seeded && i == 2) {
+      restore_replay(&receiver, active, spans);
+      active = &receiver;
+      uint64_t completed = 0;
+      CHECK(et_o2_optimizer_completed_updates_v1(active->optimizer, &completed,
+                                                NULL) == 0);
+      CHECK(completed == i);
+      const et_ac4_config_v1 resumed = b.config;
+      const et_ac4_config_v1 forward = primal.config;
+      close_run(&b);
+      close_run(&primal);
+      init_run(&b, resumed, &active->data);
+      init_run(&primal, forward, &active->data);
+    }
     a.config.step = b.config.step = i;
-    CHECK(step(&replay, spans, &b) == ET_AC4_OK);
-    CHECK(step(&retained, spans, &a) == ET_AC4_OK);
-    CHECK(replay.optimizer != retained.optimizer);
+    CHECK(step(active, spans, &b, external) == ET_AC4_OK);
+    CHECK(step(&retained, spans, &a, NULL) == ET_AC4_OK);
+    CHECK(active->optimizer != retained.optimizer);
     check_stats(&a);
     check_stats(&b);
     CHECK(a.result.memory.rematerialized_layers == 0 &&
@@ -236,25 +296,38 @@ int main(int argc, char **argv) {
     check_parity(&a, &b);
     image left, right;
     capture(&retained, spans, &left);
-    capture(&replay, spans, &right);
+    capture(active, spans, &right);
     CHECK(left.updates == i + 1u && right.updates == left.updates);
-    CHECK(memcmp(left.values, right.values, sizeof(left.values)) == 0);
-    CHECK(memcmp(left.first, right.first, sizeof(left.first)) == 0);
-    CHECK(memcmp(left.second, right.second, sizeof(left.second)) == 0);
-    CHECK(memcmp(left.values, retained.data.parameters, sizeof(left.values)) != 0);
-    memcpy(retained.data.parameters, left.values, sizeof(left.values));
-    memcpy(replay.data.parameters, right.values, sizeof(right.values));
+    CHECK(memcmp(left.values, right.values, bytes) == 0);
+    CHECK(memcmp(left.first, right.first, bytes) == 0);
+    CHECK(memcmp(left.second, right.second, bytes) == 0);
+    CHECK(memcmp(left.values, retained.data.parameters, bytes) != 0);
+    memcpy(retained.data.parameters, left.values, bytes);
+    memcpy(active->data.parameters, right.values, bytes);
     write_step(trace, &b, &right);
   }
 
-  CHECK(fclose(trace) == 0);
+  if (seeded)
+    close_run(&primal);
   close_run(&a);
   close_run(&b);
-  printf("AC4/O2 replay PASS: %d GQA layers, %d tensor destinations, %d AdamW steps, "
+  printf("AC4/O2 %s PASS: %d layers, %d tensor destinations, %d AdamW steps, "
          "exact predictions/loss/gradients/weights/moments, cap rejection and retry\n",
+         seeded ? "short MQA seeded replay and detached restore" : "GQA replay",
          LAYERS, TENSORS, UPDATES);
   printf("AC4/O2 retained/replay workspace bytes %zu/%zu, replay forwards %u\n",
          a.result.memory.workspace_bytes, b.result.memory.workspace_bytes,
          b.result.memory.rematerialized_layers);
+}
+
+int main(int argc, char **argv) {
+  CHECK(argc == 2);
+  FILE *trace = fopen(argv[1], "wb");
+  CHECK(trace != NULL);
+  trajectory(trace, shapes[2], 0);
+  et_ac4_shape_v1 short_mqa = shapes[0];
+  short_mqa.layers = LAYERS;
+  trajectory(trace, short_mqa, 1);
+  CHECK(fclose(trace) == 0);
   return EXIT_SUCCESS;
 }

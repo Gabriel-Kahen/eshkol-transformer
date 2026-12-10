@@ -70,6 +70,40 @@ masked exceptions and FTZ/DAZ disabled. Calls may set sticky FP exception
 flags or change `errno`. Each concurrent call needs distinct mutable
 storage and stable inputs and floating-point controls.
 
+## Caller-seeded stack forward and VJP
+
+ABI 1.2 adds `et_ac4_stack_run_v1` with the existing AC4 configuration and
+workspace plan. In `ET_AC4_FORWARD_ONLY`, it returns the final residual
+stream and memory statistics. All three gradient spans must be empty.
+In `ET_AC4_FORWARD_BACKWARD`, the caller supplies finite binary32
+`d_output[N,T,D]`, the derivative of its objective at that residual
+stream. The stack consumes those words directly and returns
+`d_input[N,T,D]` and `d_parameters[L,P]` in the packed parameter order
+above. The caller owns objective reduction and any gradient weighting.
+
+A decoder can run the stack forward, compute its head and masked objective,
+and pass the head's residual-stream derivative into the stack VJP.
+The VJP repeats the primal forward with the same inputs, parameter bits,
+epsilon, dropout rate, RNG seed and step. Both checked and publication
+passes start from the same output derivative. The caller can reuse one
+scratch buffer sized for the VJP. Descriptor and payload disjointness,
+failure-atomic publication, and scratch lifetime follow the AC4 run
+contract above. The MSE entry remains available through `et_ac4_run_v1`.
+
+The native gate checks all five policies on short MQA
+`(N,T,Hq,Hkv,Dh) = (1,2,2,1,2)`, including 424 input and parameter central
+differences and a late backward overflow with same-scratch retry. The
+AC4/O2 gate checks exact four-step short-MQA parity against uninterrupted
+retained MSE when the caller derives the same seed from the stack forward.
+The replay side restores detached O2 state and model values into fresh
+owners after step two. The reported AC4 workspace covers the VJP call.
+
+The installed CLI3/TR3 trainer uses the width-four, one-layer M3T byte
+decoder with two KV heads and a D2-masked cross-entropy objective. A
+trainer integration still needs an admitted short-MQA decoder and its
+parameter roster, plus a head VJP feeding the residual derivative into
+AC4 through the TR3 transaction.
+
 ## Replay and arena accounting
 
 Each layer derives a key from `seed`, `step`, and zero-based layer index

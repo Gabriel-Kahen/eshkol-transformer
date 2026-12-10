@@ -223,22 +223,26 @@ et_ac4_status et_ac4_plan_v1(const et_ac4_config_v1 *config,
 }
 
 static et_ac4_status validate_io(const et_ac4_config_v1 *config,
-                                 const et_ac4_io_v1 *io,
-                                 et_ac4_result_v1 *result,
+                                 const et_ac4_stack_io_v1 *io,
+                                 const et_ac4_const_span_v1 *target,
+                                 span descriptor, span result,
                                  const et_ac4_memory_v1 *memory) {
   const size_t x = memory->activation_floats;
   const size_t p = memory->parameter_floats;
   const int backward = config->mode == ET_AC4_FORWARD_BACKWARD;
-  if (io->input.count != x || io->target.count != x || io->output.count != x ||
+  const et_ac4_const_span_v1 condition = target != NULL ? *target : io->d_output;
+  if (io->input.count != x || io->output.count != x ||
+      condition.count != (target != NULL || backward ? x : 0) ||
       io->parameters.count != p || io->d_input.count != (backward ? x : 0) ||
       io->d_parameters.count != (backward ? p : 0))
     return ET_AC4_SHAPE_MISMATCH;
-  if (!backward && (io->d_input.data != NULL || io->d_parameters.data != NULL))
+  if (!backward && (io->d_output.data != NULL || io->d_input.data != NULL ||
+                    io->d_parameters.data != NULL))
     return ET_AC4_INVALID_ARGUMENT;
 
   const span payloads[] = {
       {io->input.data, x * sizeof(float)},
-      {io->target.data, x * sizeof(float)},
+      {condition.data, condition.count * sizeof(float)},
       {io->output.data, x * sizeof(float)},
       {io->parameters.data, p * sizeof(float)},
       {io->d_input.data, io->d_input.count * sizeof(float)},
@@ -246,14 +250,15 @@ static et_ac4_status validate_io(const et_ac4_config_v1 *config,
       {io->workspace, io->workspace_bytes}};
   for (size_t i = 0; i < COUNT(payloads); ++i) {
     const span payload = payloads[i];
-    if (payload.data == NULL && payload.bytes == 0 && (i == 4 || i == 5))
+    if (payload.data == NULL && payload.bytes == 0 &&
+        i != COUNT(payloads) - 1)
       continue;
     if (!valid_span(payload, _Alignof(float)))
       return ET_AC4_INVALID_ARGUMENT;
   }
   const span all[] = {{config, sizeof(*config)},
-                      {io, sizeof(*io)},
-                      {result, sizeof(*result)},
+                      descriptor,
+                      result,
                       payloads[0],
                       payloads[1],
                       payloads[2],
@@ -271,7 +276,8 @@ static et_ac4_status validate_io(const et_ac4_config_v1 *config,
     return ET_AC4_ACTIVATION_LIMIT;
   if (io->workspace_bytes < memory->workspace_bytes)
     return ET_AC4_WORKSPACE_TOO_SMALL;
-  if (!finite_values(io->input.data, x) || !finite_values(io->target.data, x) ||
+  if (!finite_values(io->input.data, x) ||
+      !finite_values(condition.data, condition.count) ||
       !finite_values(io->parameters.data, p))
     return ET_AC4_NUMERIC_ERROR;
   return ET_AC4_OK;
@@ -606,13 +612,14 @@ static et_ac4_status layer_backward(const stack *model, uint32_t layer,
              : ET_AC4_NUMERIC_ERROR;
 }
 
-static const float *layer_parameters(const stack *model, const et_ac4_io_v1 *io,
+static const float *layer_parameters(const stack *model,
+                                     const et_ac4_stack_io_v1 *io,
                                      uint32_t layer) {
   return io->parameters.data +
          layer * model->dims->memory.parameter_floats_per_layer;
 }
 
-static et_ac4_status forward(const stack *model, const et_ac4_io_v1 *io,
+static et_ac4_status forward(const stack *model, const et_ac4_stack_io_v1 *io,
                              arena *storage, float *checkpoints, float *tapes,
                              float *output) {
   const layout *dims = model->dims;
@@ -645,7 +652,7 @@ static et_ac4_status forward(const stack *model, const et_ac4_io_v1 *io,
   return ET_AC4_OK;
 }
 
-static et_ac4_status replay(const stack *model, const et_ac4_io_v1 *io,
+static et_ac4_status replay(const stack *model, const et_ac4_stack_io_v1 *io,
                             uint32_t layer, const float *input, tape a,
                             float *tmp, float *out, uint32_t *replayed) {
   ++*replayed;
@@ -654,7 +661,7 @@ static et_ac4_status replay(const stack *model, const et_ac4_io_v1 *io,
 }
 
 static et_ac4_status
-backward_segment(const stack *model, const et_ac4_io_v1 *io, uint32_t begin,
+backward_segment(const stack *model, const et_ac4_stack_io_v1 *io, uint32_t begin,
                  uint32_t end, const float *initial_input, float *tapes,
                  float *carry, float *staged, float *published,
                  const backward_workspace *work, uint32_t *replayed) {
@@ -734,16 +741,21 @@ static et_ac4_status prepare_backward(const layout *dims, arena *storage,
              : ET_AC4_WORKSPACE_TOO_SMALL;
 }
 
-static et_ac4_status backward(const stack *model, const et_ac4_io_v1 *io,
+static et_ac4_status backward(const stack *model, const et_ac4_stack_io_v1 *io,
                               const float *checkpoints, float *tapes,
-                              const float *output, float *carry, float *staged,
+                              const float *output, const float *target,
+                              float *carry, float *staged,
                               float *published, const backward_workspace *work,
                               uint32_t *replayed) {
   const layout *dims = model->dims;
   const uint32_t stride = dims->stride;
   const size_t x = dims->elements;
-  for (size_t i = 0; i < x; ++i)
-    carry[i] = (float)(((double)output[i] - io->target.data[i]) / (double)x);
+  if (target == NULL) {
+    memcpy(carry, io->d_output.data, x * sizeof(float));
+  } else {
+    for (size_t i = 0; i < x; ++i)
+      carry[i] = (float)(((double)output[i] - target[i]) / (double)x);
+  }
 
   uint32_t end = model->config->shape.layers;
   while (end != 0) {
@@ -760,23 +772,26 @@ static et_ac4_status backward(const stack *model, const et_ac4_io_v1 *io,
   return ET_AC4_OK;
 }
 
-et_ac4_status et_ac4_run_v1(const et_ac4_config_v1 *config,
-                            const et_ac4_io_v1 *io, et_ac4_result_v1 *result) {
+static et_ac4_status prepare_run(const et_ac4_config_v1 *config, span io,
+                                 size_t io_alignment, span result,
+                                 size_t result_alignment, layout *dims) {
   const span config_span = {config, sizeof(*config)};
-  const span io_span = {io, sizeof(*io)};
-  const span result_span = {result, sizeof(*result)};
   if (!valid_span(config_span, _Alignof(et_ac4_config_v1)) ||
-      !valid_span(io_span, _Alignof(et_ac4_io_v1)) ||
-      !valid_span(result_span, _Alignof(et_ac4_result_v1)))
+      !valid_span(io, io_alignment) || !valid_span(result, result_alignment))
     return ET_AC4_INVALID_ARGUMENT;
-  if (overlaps(config_span, io_span) || overlaps(config_span, result_span) ||
-      overlaps(io_span, result_span))
+  if (overlaps(config_span, io) || overlaps(config_span, result) ||
+      overlaps(io, result))
     return ET_AC4_ALIASING;
-  layout dims;
-  et_ac4_status status = make_layout(config, &dims);
-  if (status != ET_AC4_OK)
-    return status;
-  status = validate_io(config, io, result, &dims.memory);
+  return make_layout(config, dims);
+}
+
+static et_ac4_status run_stack(const et_ac4_config_v1 *config, const layout *dims,
+                               const et_ac4_stack_io_v1 *io,
+                               const et_ac4_const_span_v1 *target,
+                               span descriptor, span result,
+                               et_ac4_result_v1 *completed) {
+  et_ac4_status status =
+      validate_io(config, io, target, descriptor, result, &dims->memory);
   if (status != ET_AC4_OK)
     return status;
   if (!supported_fenv())
@@ -785,57 +800,99 @@ et_ac4_status et_ac4_run_v1(const et_ac4_config_v1 *config,
   /* The plan's upper bound caps the activation arena even when the caller
    * supplies a larger buffer. The staging region begins after that bound. */
   arena storage = {io->workspace,
-                   dims.memory.activation_peak_bytes / sizeof(float), 0, 0};
+                   dims->memory.activation_peak_bytes / sizeof(float), 0, 0};
   float *checkpoints =
-      take(&storage, dims.memory.retained_checkpoints * dims.elements);
-  float *tapes = take(&storage, dims.memory.retained_tapes * dims.tape_floats);
-  float *output = take(&storage, dims.elements);
+      take(&storage, dims->memory.retained_checkpoints * dims->elements);
+  float *tapes = take(&storage, dims->memory.retained_tapes * dims->tape_floats);
+  float *output = take(&storage, dims->elements);
   if (checkpoints == NULL || tapes == NULL || output == NULL)
     return ET_AC4_WORKSPACE_TOO_SMALL;
-  stack model = {config, &dims, et_mod5_kernel_provider_v1(), 1};
+  stack model = {config, dims, et_mod5_kernel_provider_v1(), 1};
   status = forward(&model, io, &storage, checkpoints, tapes, output);
   if (status != ET_AC4_OK)
     return status;
 
-  double sum = 0.0;
-  for (size_t i = 0; i < dims.elements; ++i) {
-    const double delta = (double)output[i] - io->target.data[i];
-    sum += delta * delta;
+  *completed = (et_ac4_result_v1){.memory = dims->memory};
+  completed->memory.rematerialized_layers = 0;
+  if (target != NULL) {
+    double sum = 0.0;
+    for (size_t i = 0; i < dims->elements; ++i) {
+      const double delta = (double)output[i] - target->data[i];
+      sum += delta * delta;
+    }
+    completed->loss = 0.5 * sum / (double)dims->elements;
   }
-  et_ac4_result_v1 completed = {.loss = 0.5 * sum / (double)dims.elements,
-                                .memory = dims.memory};
-  completed.memory.rematerialized_layers = 0;
   if (config->mode == ET_AC4_FORWARD_BACKWARD) {
-    float *carry = take(&storage, dims.elements);
+    float *carry = take(&storage, dims->elements);
     if (carry == NULL)
       return ET_AC4_WORKSPACE_TOO_SMALL;
     backward_workspace work;
-    status = prepare_backward(&dims, &storage, &work);
+    status = prepare_backward(dims, &storage, &work);
     if (status != ET_AC4_OK)
       return status;
     float *staged = storage.data + storage.capacity;
-    status = backward(&model, io, checkpoints, tapes, output, carry, staged,
-                      NULL, &work, &completed.memory.rematerialized_layers);
+    const float *targets = target != NULL ? target->data : NULL;
+    status = backward(&model, io, checkpoints, tapes, output, targets, carry,
+                      staged, NULL, &work, &completed->memory.rematerialized_layers);
     if (status != ET_AC4_OK)
       return status;
-    if (dims.replay_gradients) {
-      /* Replay starts from the same final output and retained boundaries.
+    if (dims->replay_gradients) {
+      /* Replay starts with the same output cotangent and retained boundaries.
        * Every pass initializes carry, each rematerialized tape and each
        * layer's gradient before use. All reservations and fallible checks are
        * complete, so replay can publish the scratch gradient after each layer.
        */
       model.checked = 0;
-      (void)backward(&model, io, checkpoints, tapes, output, carry, staged,
-                     io->d_parameters.data, &work,
-                     &completed.memory.rematerialized_layers);
+      (void)backward(&model, io, checkpoints, tapes, output, targets, carry,
+                     staged, io->d_parameters.data, &work,
+                     &completed->memory.rematerialized_layers);
     } else {
-      memcpy(io->d_parameters.data, staged, dims.memory.gradient_staging_bytes);
+      memcpy(io->d_parameters.data, staged, dims->memory.gradient_staging_bytes);
     }
-    memcpy(io->d_input.data, carry, dims.elements * sizeof(float));
+    memcpy(io->d_input.data, carry, dims->elements * sizeof(float));
   }
 
-  memcpy(io->output.data, output, dims.elements * sizeof(float));
-  completed.memory.activation_peak_bytes = storage.peak * sizeof(float);
-  *result = completed;
+  memcpy(io->output.data, output, dims->elements * sizeof(float));
+  completed->memory.activation_peak_bytes = storage.peak * sizeof(float);
   return ET_AC4_OK;
+}
+
+et_ac4_status et_ac4_run_v1(const et_ac4_config_v1 *config,
+                            const et_ac4_io_v1 *io, et_ac4_result_v1 *result) {
+  const span descriptor = {io, sizeof(*io)};
+  const span result_span = {result, sizeof(*result)};
+  layout dims;
+  et_ac4_status status =
+      prepare_run(config, descriptor, _Alignof(et_ac4_io_v1), result_span,
+                   _Alignof(et_ac4_result_v1), &dims);
+  if (status != ET_AC4_OK)
+    return status;
+  const et_ac4_stack_io_v1 stack_io = {
+      .input = io->input, .parameters = io->parameters, .output = io->output,
+      .d_input = io->d_input, .d_parameters = io->d_parameters,
+      .workspace = io->workspace, .workspace_bytes = io->workspace_bytes};
+  et_ac4_result_v1 completed;
+  status = run_stack(config, &dims, &stack_io, &io->target, descriptor,
+                     result_span, &completed);
+  if (status == ET_AC4_OK)
+    *result = completed;
+  return status;
+}
+
+et_ac4_status et_ac4_stack_run_v1(const et_ac4_config_v1 *config,
+                                  const et_ac4_stack_io_v1 *io,
+                                  et_ac4_memory_v1 *memory) {
+  const span descriptor = {io, sizeof(*io)};
+  const span result = {memory, sizeof(*memory)};
+  layout dims;
+  et_ac4_status status =
+      prepare_run(config, descriptor, _Alignof(et_ac4_stack_io_v1), result,
+                   _Alignof(et_ac4_memory_v1), &dims);
+  if (status != ET_AC4_OK)
+    return status;
+  et_ac4_result_v1 completed;
+  status = run_stack(config, &dims, io, NULL, descriptor, result, &completed);
+  if (status == ET_AC4_OK)
+    *memory = completed.memory;
+  return status;
 }
