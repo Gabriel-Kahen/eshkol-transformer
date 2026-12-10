@@ -128,10 +128,21 @@ static void check_training_control_alias(
 
 static void training_control_aliases(et_g3c4_model_owner_internal *owner) {
   static unsigned char child_identity;
+  static unsigned char generation_identities[14];
   et_g3c4_output_internal *output = published_terminal(owner, 1, NULL);
   void *clone = et_g3c4_private_p2g2_terminal_ids_clone_v1(output);
   CHECK(clone != NULL);
-  et_g3c4_context_internal *context = create_generator(create_owner());
+  et_g3c4_model_owner_internal *generation_owner =
+      et_g3c4_private_model_owner_create_seeded_v1(1729);
+  CHECK(generation_owner != NULL);
+  for (int64_t index = 0; index < 14; ++index)
+    OK(et_g3c4_private_model_owner_bind_v1(
+        generation_owner, index, &generation_identities[index]));
+  for (int64_t index = 0; index < 14; ++index)
+    OK(et_g3c4_private_model_owner_initialize_v1(generation_owner, index));
+  OK(et_g3c4_private_model_owner_prepare_seal_v1(generation_owner));
+  OK(et_g3c4_private_model_owner_commit_seal_v1(generation_owner));
+  et_g3c4_context_internal *context = create_generator(generation_owner);
   et_g3c4_training_lease_internal *lease =
       et_g3c4_private_training_lease_create_v1(owner);
   CHECK(lease != NULL);
