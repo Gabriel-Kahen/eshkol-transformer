@@ -59,13 +59,18 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   batch. The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-8-ce-preinvoke-candidate)
   is pending qualified execution and result review.
 
+- **E3 R1 Stage 9 L3S preinvoke** ports the historically reviewed site 6,
+  ordinal 0 selector for occurrences 1 and 2. The native witness checks
+  completed CE, zero L3S dispatch at denial, and a completed prior batch for
+  occurrence 2. The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-9-l3s-preinvoke-candidate)
+  is pending qualified execution and result review.
+
 - **E3 R1 Stage 12 publication precommit** has a guarded source candidate
   for site 2, ordinal 0, occurrence 1. The native predecessor exercises
   the denial before the first write and compares all six publication
   sentinels. The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-12-publication-precommit-candidate)
   adds independent-twin retry and is pending qualified execution and result
-  review. Stage 9 still needs the reviewed site-6 selector ported onto the
-  current branch.
+  review.
 
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
