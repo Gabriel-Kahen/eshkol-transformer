@@ -43,13 +43,17 @@ nonaccepting at `failure-arena-bytes`; this stage-3 gate cannot discharge it.
 
 ## Execution contract
 
-After source review, freeze a clean commit/tree and invoke:
+After source review, freeze a clean commit/tree descended from the PR #314
+merge (`ef91ac71`) in a linked Git worktree. In that worktree, invoke with a
+fresh evidence directory under an existing `/home` parent:
 
 ```sh
-python3 scripts/launch-e3-r1-stage3-compiled.py COMMIT TREE /home/gabe/.cache/et-e3-admission-20261115-evidence/stage3
+flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
+  python3 -B scripts/launch-e3-r1-stage3-compiled.py COMMIT TREE /home/gabe/.cache/NEW_STAGE3_RECEIPT
 ```
 
-The launcher serializes on `/tmp/eshkol-transformer-heavy-build.lock`.
+The command takes the orchestration lock first. The launcher then takes
+`/tmp/eshkol-transformer-heavy-build.lock` and holds it through container cleanup.
 Only the lock resides under `/tmp`; `TMPDIR=/out/tmp` and every generated
 artifact reside in the `/home` evidence directory. A lock-time check requires
 at least 32 GiB free on that actual scratch filesystem. The source/common Git,
@@ -86,13 +90,10 @@ MemAvailable was 10,201,616,384 bytes and SwapFree 836,075,520 bytes; `/home`
 had 99,443,806,208 free bytes and `/tmp` 1,955,311,616 free bytes. The explicit
 orchestrator instruction is to start no further memory-heavy phase until
 headroom recovers.
-Attempt 3 therefore remains **NOT RUN / HOLD**, with an exact byte-valued
-checkpoint in `et-e3-admission-20261115-evidence/headroom-hold.json`.
-This is an execution hold under the orchestrator's instruction, not a newly
-invented RAM/swap admission minimum or a compiler/numerical verdict. No
-package, AOT, rollback runtime, poison runtime or sanitizer runtime has run
-in these two attempts. After headroom recovery, freeze the reviewed launcher
-fix and run a fresh evidence directory; retain independent result review.
+Attempt 3 was held at that checkpoint, recorded in
+`et-e3-admission-20261115-evidence/headroom-hold.json`. The first two attempts
+stopped before any package, AOT or runtime command. Attempt 3 ran after headroom
+recovered, as recorded below.
 
 A separate read-only authentication probe on the corrected mount/environment
 recipe passed `verify_toolchain` and printed distinct project `b4adb72e` and
