@@ -2,6 +2,7 @@
 (load "t2_wave2_root.esk")
 (load "data4_corpus.esk")
 (load "data4_quality_corpus.esk")
+(load "data4_quality_receipt.esk")
 
 (extern void quality-test-fault i32 :real et_data4_quality_test_fault)
 (extern i32 quality-test-live :real et_data4_quality_test_live)
@@ -105,10 +106,90 @@
     (display "DATA4-Q invalid inputs and tampered staging rejected before publication")
     (newline)))
 
+(define (quality-test-read path limit)
+  (t2-d1-read-exact path (t2-d1-file-size path 'quality-test-read)
+                    limit 'quality-test-read))
+
+(define (quality-test-read-manifest directory)
+  (quality-test-read (t2-d1-path directory "manifest.etm")
+                     data4-quality-receipt-manifest-limit))
+
+(define (quality-test-bound-tokenizer)
+  (t2-private-register-core
+   (t2-bpe-train-core (list (list (string->utf8 "aaaabbbb"))) 2 2 'raw '() '() '())))
+
+(define (quality-test-bound mode directory)
+  (let* ((tokenizer (quality-test-bound-tokenizer))
+         (documents
+          (cond ((string=? mode "bound-empty") '())
+                ((string=? mode "bound-all-rejected")
+                 (list (quality-test-doc "source" "??")))
+                ((string=? mode "bound-b")
+                 (list (quality-test-doc "source" "bbbb")))
+                (else (list (quality-test-doc "source" "aaaa")))))
+         (reads 0))
+    (define (manifest-reader path)
+      (set! reads (+ reads 1))
+      (quality-test-check "reader runs after D1 commit" (file-exists? (t2-d1-path path "manifest.etm")))
+      (if (string=? mode "bound-read-fail")
+          (t1-core-fail 'io 'quality-test-read "injected post-commit manifest read failure"))
+      (quality-test-read-manifest path))
+    (cond
+      ((string=? mode "bound-read-fail")
+       (quality-test-reject "post-commit manifest reader failure" 'io
+         (lambda ()
+           (data4-quality-corpus-write-bound! tokenizer directory 2
+                                              documents quality-test-config manifest-reader)))
+       (quality-test-check "one failing post-commit read" (= reads 1))
+       (et-d1-private-token-corpus-validate directory 1048576 1048576 65536))
+      ((string=? mode "bound-existing")
+       (quality-test-reject "preexisting manifest" 'invalid-argument
+         (lambda ()
+           (data4-quality-corpus-write-bound! tokenizer directory 2
+                                              documents quality-test-config manifest-reader)))
+       (quality-test-check "reader never runs on D1 failure" (= reads 0)))
+      (else
+       (let* ((result (data4-quality-corpus-write-bound!
+                       tokenizer directory 2 documents quality-test-config manifest-reader))
+              (summary (vector-ref result 0))
+              (receipt (vector-ref result 3))
+              (report (data4-quality-receipt-validate receipt summary
+                                                      (quality-test-read-manifest directory))))
+         (quality-test-check "one manifest read and exact native report"
+                             (and (= reads 1) (data4-bytes=? report (vector-ref result 1))))
+         (display (utf8->string receipt)))))))
+
+(define (quality-test-check-receipt directory path expected)
+  (let ((summary (et-d1-private-token-corpus-validate directory 1048576 1048576 65536))
+        (manifest (quality-test-read-manifest directory))
+        (receipt (quality-test-read path 131072)))
+    (let ((validate (lambda () (data4-quality-receipt-validate receipt summary manifest))))
+      (cond ((string=? expected "ok") (validate))
+            ((string=? expected "version")
+             (quality-test-reject "unsupported bound receipt" 'version-mismatch validate))
+            ((string=? expected "fp")
+             (quality-test-fault 3)
+             (quality-test-reject "unsupported native verifier FP environment" 'unsupported validate))
+            ((string=? expected "nomem")
+             (quality-test-fault 4)
+             (quality-test-reject "native verifier allocation failure" 'internal validate))
+            (else (quality-test-reject "invalid bound receipt" 'corrupt-data validate))))))
+
 (define quality-test-args (cdr (command-line)))
-(quality-test-check "expected MODE DIRECTORY" (equal? (data4-bounded-length quality-test-args 2) 2))
+(define quality-test-check-mode
+  (and (pair? quality-test-args) (string=? (car quality-test-args) "receipt-check")))
+(define quality-test-arity (if quality-test-check-mode 4 2))
+(quality-test-check "invalid test arguments"
+                    (equal? (data4-bounded-length quality-test-args quality-test-arity)
+                            quality-test-arity))
 (let ((mode (car quality-test-args)) (directory (cadr quality-test-args)))
   (cond
+   (quality-test-check-mode
+    (quality-test-check-receipt directory (caddr quality-test-args) (cadddr quality-test-args)))
+   ((or (string=? mode "bound-a") (string=? mode "bound-b")
+        (string=? mode "bound-empty") (string=? mode "bound-all-rejected")
+        (string=? mode "bound-existing") (string=? mode "bound-read-fail"))
+    (quality-test-bound mode directory))
    ((string=? mode "mixed")
     (quality-test-write
      directory

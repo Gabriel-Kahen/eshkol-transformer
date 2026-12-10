@@ -50,6 +50,7 @@ objcopy \
   --redefine-sym et_data4_aot_session_destroy=et_data4_quality_test_real_destroy \
   --redefine-sym et_data4_aot_copy_report=et_data4_quality_test_real_copy_report \
   --redefine-sym et_data4_aot_copy_report_sha256=et_data4_quality_test_real_copy_digest \
+  --redefine-sym et_data4_aot_verify_report=et_data4_quality_test_real_verify \
   "${evidence}/build/bridge.o"
 "${cc}" -std=c11 -Wall -Wextra -Werror -Wpedantic \
   -I "${PROJECT_ROOT}/include" -I "${PROJECT_ROOT}/native" \
@@ -134,7 +135,7 @@ PYTHON
 (
   cd -- "${evidence}"
   sha256sum build/quality-corpus mixed/* reordered/* all-rejected/* empty/* \
-    mixed.stdout reordered.stdout all-rejected.stdout empty.stdout invalid.stdout > SHA256SUMS
+    mixed.stdout reordered.stdout all-rejected.stdout empty.stdout invalid.stdout > baseline.sha256
 )
 "${evidence}/build/quality-corpus" existing "${evidence}/mixed" \
   >"${evidence}/existing.stdout" 2>"${evidence}/existing.stderr"
@@ -142,6 +143,26 @@ PYTHON
   die "unexpected output for existing D1 target"
 (
   cd -- "${evidence}"
-  sha256sum -c SHA256SUMS
+  sha256sum -c baseline.sha256
 ) >"${evidence}/verify.log"
+
+for run in bound-a bound-a-repeat bound-b bound-empty bound-all-rejected bound-read-fail; do
+  mkdir -- "${evidence}/${run}"
+  "${evidence}/build/quality-corpus" "${run%-repeat}" "${evidence}/${run}" \
+    >"${evidence}/${run}.stdout" 2>"${evidence}/${run}.stderr"
+  [[ ! -s "${evidence}/${run}.stderr" ]] || die "unexpected stderr in ${run}"
+done
+"${evidence}/build/quality-corpus" bound-existing "${evidence}/bound-a" \
+  >"${evidence}/bound-existing.stdout" 2>"${evidence}/bound-existing.stderr"
+[[ ! -s "${evidence}/bound-existing.stdout" && ! -s "${evidence}/bound-existing.stderr" ]] || \
+  die "unexpected output for existing bound target"
+python3 "${PROJECT_ROOT}/tests/data4/check_quality_receipt.py" "${evidence}" \
+  >"${evidence}/bound-oracle.log"
+cat "${evidence}/bound-oracle.log"
+(
+  cd -- "${evidence}"
+  find . -maxdepth 2 -type f ! -name SHA256SUMS -print0 | \
+    LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
+  sha256sum -c SHA256SUMS >/dev/null
+)
 printf 'DATA4-Q corpus adapter passed; evidence: %s\n' "${evidence}"
