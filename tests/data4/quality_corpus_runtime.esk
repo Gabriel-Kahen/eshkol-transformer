@@ -116,7 +116,7 @@
 
 (define (quality-test-bound-tokenizer)
   (t2-private-register-core
-   (t2-bpe-train-core (list (string->utf8 "aaaabbbb")) 2 2 'raw '() '() '())))
+   (t2-bpe-train-core (list (list (string->utf8 "aaaabbbb"))) 2 2 'raw '() '() '())))
 
 (define (quality-test-bound mode directory)
   (let* ((tokenizer (quality-test-bound-tokenizer))
