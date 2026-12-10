@@ -29,7 +29,9 @@ tests.e3_private.parse_target_offset_observation` using `--stdout`, `--corpus`,
 `--corpus`, `--report`, and `--stdout-CASE`, `--observed-CASE`, `--roles-CASE`,
 `--result-CASE` for both `CASE=target-zero` and `CASE=target-seven`.
 The verifier requires the pinned Q0 Python/PyTorch oracle environment. It
-checks the genuine D2 row, all 21 roles and shapes against independent M3
+rebuilds the two-case reference from the validated corpus with the independent
+seed-1729 initializer and requires exact reference equality. It checks the
+genuine D2 row, all 21 roles and shapes against independent M3
 values, observed logits and per-position CE, exact reductions and state,
 six final outputs, restored cursor, corpus/reference/stream provenance and the
 paired equal-logit/different-second-target CE witness. It writes a versioned
@@ -43,5 +45,22 @@ gate for this contract. Its independent result review is
 The gate exercised two authentic D2 corpora, pinned Q0 comparison, real private
 AOT normal/repeat/poison/sanitized observations and wrong-target rejection.
 Failed A–E raw and decisions remain preserved. This is one target-offset leaf
-on that exact source. The current-main integration union requires independent
-review and hosted checks; the other N3 cases and full E3 §9 remain open.
+on that exact source. [PR #209](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/209)
+merged the independently reviewed source union. A second bounded compiled
+result passed on `b482c9b491614dce0e8d495cf1428b53036aa4d9` / tree
+`039d1b2c52c7fe78e8ade21bae4dec949dae37b2`. Its independent result review in
+`finish-20261022/e3/n3-target-offset-b482c9b-v3-independent-result-review-20261025/REVIEW.md`
+verified the 324-file seal
+`51a5df8b9f486dcf92eeaacb24e0dec368c6abf947f1e4a3c4b72ba34ab8cc12`.
+
+The current-stack replay uses retained raw outputs from those compiled gates.
+The consumed `checkpoint_internal.esk` and frame/native source closure
+differ from the accepted trees. Fresh current-source qualification requires
+a reviewed source and dependency freeze and the four numerical package
+variants (A/B, wrong-target and sanitized), plus canonical observer-absence
+and exact import/closure checks.
+Run both corpora in normal, repeat, poisoned and ASan/UBSan/LSan modes and
+compare all four reports. The compiled wrong-target mutation must emit both
+complete frames, then fail at the independent CE comparison without producing
+a report. The current stack uses the [orchestration and heavy-build lock order
+and 32 GiB scratch launch precondition](E3_STAGE3_ADMISSION_20261115.md#execution-contract).

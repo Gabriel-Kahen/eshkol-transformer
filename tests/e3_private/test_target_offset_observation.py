@@ -10,10 +10,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tests.e3_private.parse_target_offset_observation import parse_target
 from tests.e3_private.test_numerical_tuple import frame_lines
-from tests.e3_private.verify_target_offset import _paired_witness
+from tests.e3_private.verify_target_offset import _paired_witness, verify
 from tests.e3_reference.target_offset import materialize
 from tests.e3_reference.transcript import canonical
 
@@ -32,6 +33,17 @@ def sample(case: str, cursor: str) -> bytes:
 
 
 class TargetOffsetObservationTests(unittest.TestCase):
+    def test_comparison_rejects_a_reference_with_wrong_model(self) -> None:
+        oracle = {"model": {"initializer_seed": 1729, "parameter_f32_sha256": "a" * 64}}
+        for key, value in (("initializer_seed", 1730), ("parameter_f32_sha256", "b" * 64)):
+            changed = copy.deepcopy(oracle)
+            changed["model"][key] = value
+            with self.subTest(field=key), patch(
+                "tests.e3_private.verify_target_offset.build_reference", return_value=oracle,
+            ) as build, self.assertRaisesRegex(ValueError, "independent seed-1729 oracle"):
+                verify(changed, {}, [], [], [], [], "0" * 64)
+            build.assert_called_once_with({})
+
     def test_pair_comparison_rejects_wrong_target_and_same_ce(self) -> None:
         pair = [{"batches": [{"inputs": [3, 197], "targets": [197, target],
                               "mask": [True, True], "logits_f32": ["3f800000"] * 512,

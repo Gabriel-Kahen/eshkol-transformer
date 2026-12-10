@@ -1468,9 +1468,13 @@ private AOT normal/repeat/poison and sanitized runs, complete one-row numerical
 observations, and wrong-target rejection. The independent F result review is
 `e3-n3-f-independent-gate-result-review-20261014.md` (SHA-256
 `825ed5cc7fe3b44e16915e3716ef76b3ccf4454eb01aad749388689057b8f1db`).
-This evidence proves only the fixed target-offset leaf on that exact source;
-the current-main source union needs its own review and hosted checks. Other N3
-cases and full E3 §9 acceptance remain open.
+[PR #209](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/209)
+merged the independently reviewed source union. The later exact
+`b482c9b4` / tree `039d1b2c` gate independently passed the same bounded
+compiled target-offset witness, with a 324-file seal `51a5df8b...`. The
+current stack replays retained observations through its oracle and parser.
+Fresh compiled qualification still requires the current E3/C1/native
+closure and the guarded scratch floor.
 
 The separate [N3 target-offset observation contract](e3/E3_N3_TARGET_OFFSET_OBSERVATION.md)
 now specifies the one-row numerical frame, all 21 M3 roles, CE, reductions,
@@ -1483,8 +1487,7 @@ the reference cursor used the 1,048,576 default. The `7bb38a56c` fixture
 aligns that limit with the unchanged driver and tests cursor configuration
 parity. Its fresh F gate passed and was independently accepted for the bounded
 target-offset witness. Failed A–E raw and decisions remain preserved. Neither
-that result nor this current-main integration candidate admits all of N3 or
-E3 §9.
+that result nor the current-stack replay admits all of N3 or E3 §9.
 
 A separate noninstalled E3 overflow tuple is a source candidate for a genuine
 stage-12 finalization boundary. It loads a checksummed C1 state into one fresh
