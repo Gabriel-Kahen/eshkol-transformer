@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define ET_AC4_ABI_MAJOR 1u
-#define ET_AC4_ABI_MINOR 1u
+#define ET_AC4_ABI_MINOR 2u
 #define ET_AC4_MAX_LAYERS 16u
 
 typedef uint32_t et_ac4_status;
@@ -96,6 +96,17 @@ typedef struct et_ac4_result_v1 {
   et_ac4_memory_v1 memory;
 } et_ac4_result_v1;
 
+typedef struct et_ac4_stack_io_v1 {
+  et_ac4_const_span_v1 input;
+  et_ac4_const_span_v1 parameters;
+  et_ac4_const_span_v1 d_output; /* {NULL, 0} for FORWARD_ONLY. */
+  et_ac4_span_v1 output;
+  et_ac4_span_v1 d_input;        /* {NULL, 0} for FORWARD_ONLY. */
+  et_ac4_span_v1 d_parameters;   /* {NULL, 0} for FORWARD_ONLY. */
+  float *workspace;
+  size_t workspace_bytes;
+} et_ac4_stack_io_v1;
+
 /*
  * CPU binary32 only. Input, target, output and d_input are dense [N,T,D],
  * D = query_heads * head_dim. Verified (N,T,Hq,Hkv,Dh) rows are (1,2,2,1,2),
@@ -122,6 +133,22 @@ et_ac4_status et_ac4_plan_v1(const et_ac4_config_v1 *config,
                              et_ac4_memory_v1 *memory);
 et_ac4_status et_ac4_run_v1(const et_ac4_config_v1 *config,
                             const et_ac4_io_v1 *io, et_ac4_result_v1 *result);
+
+/*
+ * Objective-free stack forward and caller-seeded VJP (ABI 1.2). Uses the
+ * same plan, supported shapes, policy, FP and publication rules as run_v1.
+ * In FORWARD_BACKWARD, d_output is the finite dense [N,T,D] derivative of
+ * the caller's objective with respect to output. It is consumed verbatim
+ * without weighting or normalization. d_input and d_parameters receive the
+ * VJP of the stack in the same layouts as run_v1.
+ * A caller can compute its objective after FORWARD_ONLY, then reuse scratch
+ * for FORWARD_BACKWARD. The latter recomputes the primal with the supplied
+ * input, parameters, seed and step, which must describe the same forward.
+ * All outputs, including memory, remain unchanged on failure.
+ */
+et_ac4_status et_ac4_stack_run_v1(const et_ac4_config_v1 *config,
+                                  const et_ac4_stack_io_v1 *io,
+                                  et_ac4_memory_v1 *memory);
 
 #ifdef __cplusplus
 }

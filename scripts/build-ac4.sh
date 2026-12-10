@@ -22,7 +22,7 @@ fi
 
 exports="$(nm -g --defined-only "${archive}" |
   awk 'NF > 1 {print $(NF-1), $NF}' | LC_ALL=C sort)"
-if [[ "${exports}" != $'T et_ac4_plan_v1\nT et_ac4_run_v1' ]]; then
+if [[ "${exports}" != $'T et_ac4_plan_v1\nT et_ac4_run_v1\nT et_ac4_stack_run_v1' ]]; then
   printf 'unexpected AC4 exports:\n%s\n' "${exports}" >&2
   exit 1
 fi
@@ -50,6 +50,7 @@ fi
 static_assert(std::is_standard_layout_v<et_ac4_config_v1>);
 static_assert(std::is_standard_layout_v<et_ac4_io_v1>);
 static_assert(std::is_standard_layout_v<et_ac4_result_v1>);
+static_assert(std::is_standard_layout_v<et_ac4_stack_io_v1>);
 CPP
 
 mv -f "${archive}" "${artifact}/"
