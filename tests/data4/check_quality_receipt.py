@@ -69,6 +69,8 @@ def check_files(evidence):
         ("receipt-symlink", name, good / name, "io"),
         ("manifest-symlink", "manifest.etm", good / "manifest.etm", "io"),
         ("shard-corrupt", "shard-0000000000000000.ets", b"invalid", "corrupt"),
+        ("shard-missing", "shard-0000000000000000.ets", None, "io"),
+        ("shard-oversized", "shard-0000000000000000.ets", b"X" * 1048577, "corrupt"),
     ):
         corrupt = evidence / f"file-validate-{label}"
         copytree(good, corrupt)
@@ -79,7 +81,7 @@ def check_files(evidence):
         elif isinstance(replacement, Path):
             target.symlink_to(replacement)
         command("file-validate", corrupt, expected)
-    print("DATA4-Q receipt files: canonical publication, one manifest read, 8 validation rejections, 5 publication controls")
+    print("DATA4-Q receipt files: canonical publication, one manifest read, 10 validation rejections, 5 publication controls")
 
 
 def check(evidence):

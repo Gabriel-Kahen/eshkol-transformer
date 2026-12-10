@@ -17,7 +17,13 @@
 (define (data4-quality-receipt-read-file path maximum operation)
   (if (not (t2-wave2-valid-file-path? path))
       (t2-wave2-fail 'invalid-argument operation "invalid corpus artifact path"))
-  (t2-d1-read-exact path (t2-d1-file-size path operation) maximum operation))
+  ;; D1's shard region preserves registered transformer conditions.
+  (guard (caught
+          ((t1-core-error? caught)
+           (t2-wave2-fail (t1-core-error-category caught) operation
+                          (t1-core-error-message caught)))
+          (else (raise caught)))
+    (t2-d1-read-exact path (t2-d1-file-size path operation) maximum operation)))
 
 (define (data4-quality-receipt-publish-fail category message receipt-visible? status)
   (let ((failure
