@@ -197,8 +197,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   gradients through one I2 plan. Its Eshkol caller takes an explicit
   `[1,4,256]` cotangent and owns the READ frame through teardown. The Guile
   host gate exercises that caller over real native dispatch and an independent
-  finite-difference oracle. Genuine Eshkol AOT qualification, the D2
-  masked-objective bridge, and trainer integration remain pending.
+  finite-difference oracle. The [D2 masked-objective bridge](CPU4_TRAINING_OBJECTIVE.md)
+  copies scoped D2 tensors and stages the masked-loss seed and observation
+  through L2/L3S. The host fixture checks atomic refusal on the current L3S
+  provider and numerical parity with the reviewed historical T4 row. The
+  paired provider composition, genuine Eshkol AOT, and trainer integration
+  remain pending.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
