@@ -178,8 +178,12 @@ def main():
     parser.add_argument('expected_head', help='reviewed gate commit SHA-1')
     parser.add_argument('expected_tree', help='reviewed gate tree SHA-1')
     parser.add_argument('evidence', type=Path, help='fresh absolute evidence directory')
-    parser.add_argument('--stage8', action='store_true',
+    matrix = parser.add_mutually_exclusive_group()
+    matrix.add_argument('--stage8', dest='stage', action='store_const', const='stage8',
                         help='run the Stage 8 CE one-shot matrix')
+    matrix.add_argument('--stage12', dest='stage', action='store_const', const='stage12',
+                        help='run the Stage 12 publication one-shot matrix')
+    parser.set_defaults(stage='stage3')
     args = parser.parse_args()
     if not all(re.fullmatch(r'[0-9a-f]{40}', value)
                for value in (args.expected_head, args.expected_tree)):
@@ -193,7 +197,7 @@ def main():
         parser.error('lock or pinned dependency mount is missing')
 
     run_id = secrets.token_hex(16)
-    stage = 'stage8' if args.stage8 else 'stage3'
+    stage = args.stage
     name = f'e3-r1-{stage}-{args.expected_head[:8]}-{run_id[:8]}'
     source_digest = tracked_digest()
     with LOCK.open('a+b') as held:
@@ -241,7 +245,7 @@ def main():
             IMAGE, '/usr/bin/bash', 'scripts/test-e3-r1-stage3-compiled.sh',
             '/out/gate', args.expected_head, args.expected_tree,
         ]
-        if args.stage8:
+        if stage != 'stage3':
             create_argv.append(stage)
         (evidence / 'argv.json').write_text(json.dumps({
             'create': create_argv,

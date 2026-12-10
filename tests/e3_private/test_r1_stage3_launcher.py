@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -22,6 +23,14 @@ def container(running=False, label='owned', exit_code=0):
 
 
 class Stage3LauncherCustodyTest(unittest.TestCase):
+    def test_stage8_and_stage12_flags_cannot_be_combined(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), '--stage8', '--stage12',
+             'a' * 40, 'b' * 40, '/home/unused-stage-matrix'],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('argument --stage12: not allowed with argument --stage8', result.stderr)
+
     def test_gate_baseline_is_in_the_current_checkout_history(self):
         if LAUNCHER.git('rev-parse', '--is-shallow-repository') == 'true':
             self.skipTest('requires full Git history')

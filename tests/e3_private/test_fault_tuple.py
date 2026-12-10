@@ -272,7 +272,8 @@ printf '%s\n' "$e3_tuple_kind"
         self.assertLess(frame.index("frame->fault_state = 2; /* Consume before M3 admission"),
                         frame.index("pin_status = et_g3t_model_pins_begin_fail_before_internal"))
         self.assertIn("(if (= site 3) 42\n                    (if (= site 4) 47", driver)
-        self.assertIn("(if (or (= site 3) (= site 4) (= site 5))\n        (e3-test-fault-check 'independent-twin", driver)
+        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5))\n"
+                      "        (e3-test-fault-check 'independent-twin", driver)
         self.assertIn("if (fail_before >= M3_CALL_PIN_COUNT)", pins)
         self.assertIn("m3_call_drain(pins, i)", pins)
         self.assertIn("for(size_t n=0;n<14;++n)", (ROOT / "tests/m3cg/test_pins.c").read_text())
@@ -528,7 +529,8 @@ e3_reject_unresolved_private fault "$3" "$3"
                         execute.index("(e3-test-retention-call! model dataset frame"))
         self.assertLess(execute.index("(e3-test-retention-call! model dataset frame"),
                         execute.index("'independent-twin"))
-        self.assertIn("(twin (if (or (= (vector-ref scenario 3) 3)", source)
+        self.assertIn("(twin (if (or (= (vector-ref scenario 3) 2)\n"
+                      "                               (= (vector-ref scenario 3) 3)", source)
         self.assertIn("(e3-test-fault-make-twin present? corpus-path)", source)
         self.assertLess(source.index("(e3-test-fault-make-twin present? corpus-path)",
                                      source.index("(define (e3-test-fault-dispatch")),
@@ -594,6 +596,7 @@ e3_reject_unresolved_private fault "$3" "$3"
         self.assertIn("e3_scope_end(&destinations[--destination_count])",
                       publish[cut:publish.index("memcpy(destinations[i].view.data")])
         self.assertIn("et_e3_test_fault_seed_publication_v1", native)
+        self.assertIn("(twin (if (or (= (vector-ref scenario 3) 2)", driver)
         self.assertIn("(equal? publication e3-test-fault-sentinels)", driver)
         self.assertIn("(e3-test-fault-all-distinct?", driver)
         self.assertIn("(if (= site 2) 155 (if (= site 5) 107 95))", driver)

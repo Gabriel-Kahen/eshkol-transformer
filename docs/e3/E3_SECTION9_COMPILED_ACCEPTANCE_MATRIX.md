@@ -190,6 +190,38 @@ flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
   python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage8 COMMIT TREE /home/gabe/.cache/NEW_STAGE8_RECEIPT
 ```
 
+### Bounded Stage 12 publication precommit candidate
+
+The merged selector accepts site 2, ordinal 0, occurrence 1. It denies
+publication after finalization, cleanup preflight, native drain, D2 cursor
+and P1 mode restoration, and publication view/count validation. It consumes
+the arm and releases the four destination guards before the first scalar or
+counter write. The wrapper captures the error before native finish. The
+fault driver asserts mapped E1 index 155 and native tuple `(12,0,5,9)` for
+`e3-evaluate-into!`.
+
+The matrix compares the six seeded publication words before and after the
+denial. Each sentinel differs from its corresponding successful value.
+The existing cursor, 17-mode, 14-parameter/gradient, RNG, and 29-probe
+checks run before reset and retry. Retry uses the same model, frame, dataset,
+and destinations and must match an independent fixed-seed twin's publication
+and cursor. One-shot reporting requires the exact reached selector and
+closes the dataset before teardown. The eight fresh processes cover both
+gradient states and normal, repeat, arena-poisoned, and ASan/UBSan/LSan modes.
+Stdout must match byte for byte across the four modes for each gradient state,
+and every process must exit zero with empty stderr.
+
+This source candidate covers publication precommit. Pre-finalizer denial
+and the Stage 9 L3S site-6 selector require separate ports from their reviewed
+historical branches. Complete-call retention remains a separate gate.
+The [shared launch contract](E3_STAGE3_ADMISSION_20261115.md#execution-contract)
+requires a reviewed linked worktree and 32 GiB free on the scratch filesystem.
+
+```sh
+flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
+  python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage12 COMMIT TREE /home/gabe/.cache/NEW_STAGE12_RECEIPT
+```
+
 ## Test-only seams and completion gate
 
 The present `driver.esk` cannot choose a model parameter state, initialize
