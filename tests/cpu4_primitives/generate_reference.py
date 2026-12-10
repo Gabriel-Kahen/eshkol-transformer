@@ -123,9 +123,9 @@ def make_cases():
 
     q, k, v = values(16, 12), values(16, 13), values(16, 14)
     positions = [0, 1, 2, 3]
-    # A hole exercises the actual mask together with the positional causal cut.
+    # Exercise a mask hole and leave the final query all four causal keys.
     mask = [1] * 16
-    mask[3 * 4 + 1] = 0
+    mask[2 * 4 + 1] = 0
     inputs = [tensor([1, 2, 4, 2], a) for a in (q, k, v)]
     inputs += [tensor([1, 4], positions[:], "i64"),
                tensor([1, 4], positions[:], "i64"), tensor([1, 4, 4], mask, "bool")]

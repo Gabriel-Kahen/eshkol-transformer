@@ -69,6 +69,7 @@ static void test(et_kernel_runtime *runtime, test_case *c) {
     c->ni, sizeof(*inputs), c->ni * sizeof(*inputs), inputs,
     c->no, sizeof(*outputs), c->no * sizeof(*outputs), outputs};
   et_kernel_error error;
+  fill_outputs(c);
   if (et_kernel_runtime_dispatch(runtime, &call, &error)) {
     fprintf(stderr, "%s: %s\n", c->operation, error.message);
     CHECK(0);

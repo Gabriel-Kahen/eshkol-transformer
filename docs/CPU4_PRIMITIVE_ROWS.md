@@ -36,7 +36,9 @@ differentiable input element. Native binary32 outputs/gradients must differ by
 at most `3e-5 + 3e-4 * abs(reference)`, fixed before execution. Generated tensor
 data are not checked into Git. Cases include repeated embedding IDs, every
 position row, four linear shapes, nonuniform upstream gradients, asymmetric
-T4/H2 layouts, and causal attention with a mask hole.
+T4/H2 layouts, and causal attention with a mask hole and a four-key final query.
+The gate prefills each destination before invoking the positive case so it can
+detect missing writes to elements whose expected value is zero.
 
 Each call checks unchanged output bytes on adjacent request shapes, truncated
 or aliased output, and wrong dtype/device. Additional cases cover nonfinite
