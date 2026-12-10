@@ -493,3 +493,4 @@ identical package and sibling AdamW inputs.
 | V256 C2 gate (333 files) | `2908f4cfcc6a8d6655fcadf838ca6f55b61fb3d6315dccff9cadc8bfc1ddc0ac` |
 | V256 C2 outer receipt | `f485f0be9efe61e3b5ffb4b1f99d32eeeb58537f46c86d9dfc9381084daee3d5` |
 | Canonical K2, V256 profile package and sibling AdamW replay | `107eead4f1ecc383e0d73cd93c8faa1579b52ceeeb6774d46658b113f187d098` |
+| Canonical C2 format and public package replay | `e26844147f7461418c2b7943cbb8db87d42b37007f433220b4a03179ff8f263f` |
