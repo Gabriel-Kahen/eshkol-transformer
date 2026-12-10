@@ -60,6 +60,50 @@ sealed executable and reproduced the reports and D1 files byte for byte for
 both batches, empty and all-rejected batches, and the invalid-input controls.
 The existing-target control preserved the original D1 directory.
 
+## Private manifest-bound quality receipt
+
+The installed DATA4-C report and the native quality report have separate
+formats. The native report carries quality decisions and their provenance.
+The private quality receipt embeds that report verbatim and binds it to every
+byte of the committed D1 manifest, including the manifest checksum trailer.
+
+Load `data4_quality_receipt.esk` after the existing quality adapter.
+`(data4-quality-corpus-write-bound! tokenizer directory shard-token-limit
+documents config read-manifest)` uses the existing adapter and D1 writer.
+It returns `#(d1-summary quality-report-bytes kept-source-ids receipt-bytes)`.
+The supplied checked reader takes the directory and returns the complete
+`manifest.etm` bytes. It runs once after D1 commits. If the read fails, the
+error propagates and the committed D1 corpus remains available. The caller
+owns receipt persistence and any publication status it exposes.
+
+The canonical LF-terminated ASCII TSV envelope is
+`eshkol-data4-quality-receipt` v1.0. In order, it records the tokenizer
+fingerprint, vocabulary size, shard token limit, shard count, total token
+count, SHA-256 of the complete manifest, byte length and SHA-256 of the
+embedded native report, and the report between `quality-report-begin` and
+`quality-report-end` lines. A final SHA-256 covers every preceding byte
+including `checksum-algorithm<TAB>sha256<LF>`. The receipt is bounded to a
+1 KiB header and 64 KiB embedded report, plus the fixed trailer. The
+manifest limit covers the D1 v1 fixed header, maximum fingerprint and up to
+65,536 shard records. Registered T2 fingerprints use printable ASCII.
+
+`(data4-quality-receipt-validate receipt-bytes d1-summary manifest-bytes)`
+requires a D1-validated summary and the corresponding complete manifest
+buffer. It verifies the native report, reconstructs the canonical envelope,
+and requires exact byte equality before returning the embedded report.
+Callers must pair the manifest from validation with its summary. The
+receipt detects a swap even between corpora with identical summary fields
+when their manifests differ. D1 stores a flat token stream. Identical
+manifests can correspond to distinct source reports, and the unkeyed
+checksums cannot authenticate source provenance against a deliberate
+replacement with recomputed checksums.
+
+The focused `make test-data4-quality-t2-d1` gate also exercises the receipt
+with same-aggregate raw T2 BPE, independent byte checks, equal-summary
+receipt swaps, and D1 preservation on post-commit reader failure. CLI3
+package linkage, receipt file publication, and installed command admission
+are subsequent gates.
+
 ## Public C11/C++17 ABI and Eshkol AOT Bridge
 
 - Core ABI: `include/eshkol_transformer/data4_pipeline_abi.h` and `native/data4_pipeline.c`

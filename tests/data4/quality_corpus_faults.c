@@ -7,6 +7,7 @@ int32_t et_data4_quality_test_real_copy_report(const void *session, void *out,
                                               int64_t capacity);
 int32_t et_data4_quality_test_real_copy_digest(const void *session, void *out,
                                               int64_t capacity);
+int32_t et_data4_quality_test_real_verify(const void *report, int64_t size);
 
 static int32_t fault;
 static int32_t live;
@@ -37,4 +38,10 @@ int32_t et_data4_aot_copy_report_sha256(const void *session, void *out,
   const int32_t status = et_data4_quality_test_real_copy_digest(session, out, capacity);
   if (status == ET_DATA4_OK && fault == 2) ((uint8_t *)out)[0] ^= 1u;
   return status;
+}
+
+int32_t et_data4_aot_verify_report(const void *report, int64_t size) {
+  if (fault == 3) return ET_DATA4_ERR_FP_ENV;
+  if (fault == 4) return ET_DATA4_ERR_NOMEM;
+  return et_data4_quality_test_real_verify(report, size);
 }
