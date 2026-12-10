@@ -85,9 +85,35 @@ independent binary64 finite-difference oracle. It checks the default symbol and 
 closure, all 14 identities and gradients, error domains for the separate span
 checks, late-borrow retry, and gradient-plan allocation rollback. Run
 `scripts/test-cpu4-training-transport.sh <new-evidence-directory>` with the
-supported toolchain for normal, repeat, and ASan/UBSan/LSan coverage. The next
-integration gate is an Eshkol training smoke test with actual P1/O2 and
-same-owner SAVE, restore, evaluation, and generation.
+supported toolchain for normal, repeat, and ASan/UBSan/LSan coverage.
+
+## Eshkol seeded VJP caller
+
+Load `native/cpu4_t4_caller_extension.esk` after the canonical CPU4 binding.
+`cpu4-t4-contribute-internal!(binding, ids, cotangent, weight-bits, ordinal)`
+takes the authenticated TRAIN binding, a vector of four exact byte IDs, and
+a 4,096-byte little-endian f32 cotangent for logits `[1,4,256]`. The cotangent
+is the derivative of the caller's weighted numerator. The caller passes the
+positive finite binary32 normalization weight as bits and the nonnegative
+I2 contribution ordinal. Success returns a fresh logits bytevector with the
+same layout and contributes once to all 14 canonical gradients.
+
+The Eshkol caller installs cleanup before acquiring READ and rechecks the
+original P1 roster before contribution. It stages the detached logits before
+the atomic I2 write. On failure it drains its children, leaves only the READ
+phase it acquired, and rethrows the captured error. Model value buffers and
+the caller's cotangent remain unchanged. All tensor arithmetic is in the
+existing native providers.
+
+Run `scripts/test-cpu4-t4-caller.sh FRESH_EVIDENCE host` for the Guile host
+fixture, real native dispatch, and independent binary64 checks. The host
+fixture adapts the binding and E1 conditions. The same script's `normal`
+and `sanitize` modes use the genuine X1/P1/C4 Eshkol AOT root and checked
+P1 overlay under the scheduled build slot.
+
+The D2 masked-objective microbatch requires the checked D2 batch-copy and
+CPU4 objective-prepare entry points and the exact T4 L3S row. The optimizer
+update, checkpoint and installed training gates run in their own aggregates.
 
 Native-only support declaration, same serialized trust boundary:
 `int64_t et_g3c4_training_span_disjoint_internal(void *lease, const void *span, size_t bytes);`
