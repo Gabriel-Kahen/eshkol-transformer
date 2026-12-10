@@ -17,7 +17,8 @@ LOCK = Path('/tmp/eshkol-transformer-heavy-build.lock')
 DEPS = Path('/home/gabe/.codex/evidence/eshkol-transformer/e3-r1-stage8-ce-gate-124cb36c-20261014-b/deps')
 VENV = Path('/home/gabe/.codex/venvs/eshkol-oracle-py3146')
 IMAGE = 'sha256:f31d1db76958339e6ebd2a2f667052cdb85aeb5229914ffb10ac4fcdc6db22e6'
-BASE = '70220bbe0d27a9a8110deeedaf873055f11ca9a6'
+# PR #314 ported the reviewed gate onto main with new Git ancestry.
+BASE = 'ef91ac713d7682b6e1f3cf394ed196957b3946b5'
 LABEL = 'codex.e3.r1.stage3.run'
 
 
@@ -200,7 +201,7 @@ def main():
                 subprocess.run(['git', '-C', str(SOURCE), 'merge-base',
                                 '--is-ancestor', BASE, args.expected_head],
                                check=False).returncode != 0):
-            raise SystemExit('locked source differs from reviewed gate HEAD/tree or PR216 base')
+            raise SystemExit('locked source differs from reviewed gate HEAD/tree or PR #314 base')
         (SOURCE / '.deps').mkdir(exist_ok=True)
         if inspect_container(name) is not None:
             raise SystemExit('generated container name is occupied')
