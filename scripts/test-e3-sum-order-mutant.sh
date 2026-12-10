@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Noninstalled compiled-private M2 sum-order gate.
+# Noninstalled compiled-private M2 gates on the frozen sum-order corpus.
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 source "${PROJECT_ROOT}/scripts/e3-m2-numerical-controls.sh"
 for command in cmp diff env grep python3 realpath strings tail timeout; do require_command "${command}"; done
-[[ $# -le 1 ]] || die "usage: $0 [FRESH_OUTPUT_DIRECTORY]"
-out="$(realpath -m -- "${1:-$(project_build_dir)/e3-sum-order-mutant}")"
-[[ ! -e "${out}" ]] || die "sum-order output directory must be fresh"
+mutation=sum-order
+case "${1:-}" in
+  --capacity-denominator|--exp-before-global) mutation=${1#--}; shift ;;
+  --*) die "unknown M2 mutation: $1" ;;
+esac
+[[ $# -le 1 ]] || die "usage: $0 [--capacity-denominator|--exp-before-global] [FRESH_OUTPUT_DIRECTORY]"
+out="$(realpath -m -- "${1:-$(project_build_dir)/e3-${mutation}-mutant}")"
+[[ ! -e "${out}" ]] || die "M2 output directory must be fresh"
 require_m2_scratch "${out}"
 verify_toolchain
 mkdir -p "${out}"
@@ -19,9 +24,13 @@ print(platform.python_version())
 print(torch.__version__)
 PY
 )"
-[[ "${versions}" == $'3.14.6\n2.13.0+cpu' ]] || die "sum-order Q0 versions differ"
+[[ "${versions}" == $'3.14.6\n2.13.0+cpu' ]] || die "M2 Q0 versions differ"
+source_tests=(tests.e3_reference.test_sum_order_witness)
+if [[ "${mutation}" != sum-order ]]; then
+  source_tests+=(tests.e3_private.test_m2_capacity_exp)
+fi
 ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE "${q0_python}" -B \
-  -m unittest tests.e3_reference.test_sum_order_witness \
+  -m unittest "${source_tests[@]}" \
   >"${out}/source.stdout" 2>"${out}/source.stderr"
 for copy in a b; do
   python3 -B -m tests.e3_private.sum_order_corpus \
@@ -43,9 +52,9 @@ variants=(normal-a normal-b mutant-a mutant-b normal-sanitize mutant-sanitize)
 for variant in "${variants[@]}"; do
   mode=normal
   case "${variant}" in
-    mutant-a|mutant-b) mode=sum-order ;;
+    mutant-a|mutant-b) mode="${mutation}" ;;
     normal-sanitize) mode=sanitize ;;
-    mutant-sanitize) mode=sum-order-sanitize ;;
+    mutant-sanitize) mode="${mutation}-sanitize" ;;
   esac
   "${PROJECT_ROOT}/scripts/build-e3-numerical-test.sh" \
     "${out}/package-${variant}" "${mode}" \
@@ -106,17 +115,22 @@ for name in normal mutant; do
 done
 
 run_case() {
-  local variant=$1 poison=$2 key=$3
+  local variant=$1 poison=$2 key=$3 case_name=sum-order
+  local parse_args=()
+  if [[ "${mutation}" == capacity-denominator && "${variant}" == mutant-* ]]; then
+    case_name=sum-order-capacity
+    parse_args=(--capacity-mutant)
+  fi
   if [[ "${variant}" == *-sanitize ]]; then
     ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
       UBSAN_OPTIONS=halt_on_error=1 ESHKOL_ARENA_POISON=1 \
       timeout --foreground --signal=TERM --kill-after=5s 900s \
-      "${out}/runtime-${variant}" sum-order "${out}/corpus-a" \
+      "${out}/runtime-${variant}" "${case_name}" "${out}/corpus-a" \
       >"${out}/run-${key}.stdout" 2>"${out}/run-${key}.stderr"
   else
     ESHKOL_ARENA_POISON="${poison}" \
       timeout --foreground --signal=TERM --kill-after=5s 900s \
-      "${out}/runtime-${variant}" sum-order "${out}/corpus-a" \
+      "${out}/runtime-${variant}" "${case_name}" "${out}/corpus-a" \
       >"${out}/run-${key}.stdout" 2>"${out}/run-${key}.stderr"
   fi
   grep -Fx 'E3-NUMERICAL-RUNTIME-PASS' "${out}/run-${key}.stdout" >/dev/null ||
@@ -125,7 +139,7 @@ run_case() {
   python3 -B -m tests.e3_private.parse_numerical_observation \
     --stdout "${out}/run-${key}.stdout" --batch-count 3 \
     --observed "${out}/observed-${key}.json" \
-    --roles "${out}/roles-${key}.tsv"
+    --roles "${out}/roles-${key}.tsv" "${parse_args[@]}"
 }
 for variant in "${variants[@]}"; do
   run_case "${variant}" 0 "${variant}"
@@ -156,7 +170,18 @@ cmp "${out}/transcript-normal-a.json" "${out}/transcript-normal-poison.json"
 for pair in mutant-a:normal-a mutant-b:normal-b \
             mutant-poison:normal-poison mutant-sanitize:normal-sanitize; do
   mutant=${pair%%:*}; baseline=${pair#*:}
-  verify_m2_mutant tests.e3_private.verify_sum_order_mutant "${mutant}" "${baseline}" \
-    'batches[2].state_f32: exact accumulation mismatch'
+  case "${mutation}" in
+    sum-order)
+      verify_m2_mutant tests.e3_private.verify_sum_order_mutant "${mutant}" "${baseline}" \
+        'batches[2].state_f32: exact accumulation mismatch' ;;
+    capacity-denominator)
+      verify_m2_mutant tests.e3_private.verify_m2_capacity_exp "${mutant}" "${baseline}" \
+        'batches[2].reduction_f32: exact rational reduction mismatch' \
+        --mutation "${mutation}" ;;
+    exp-before-global)
+      verify_m2_mutant tests.e3_private.verify_m2_capacity_exp "${mutant}" "${baseline}" \
+        'final.metrics_f32: exponential exceeds two binary32 ULP' \
+        --mutation "${mutation}" ;;
+  esac
 done
-printf 'E3 genuine sum-order compiled-private mutant gate passed\n'
+printf 'E3 genuine %s compiled-private mutant gate passed\n' "${mutation}"

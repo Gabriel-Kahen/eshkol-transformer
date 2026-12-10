@@ -174,6 +174,30 @@ precondition](E3_STAGE3_ADMISSION_20261115.md#execution-contract).
 Each gate checks for 32 GiB free at the temporary and output paths before
 building.
 
+### Bounded M2 capacity denominator and exp-before-global gates
+
+Run `scripts/test-e3-sum-order-mutant.sh` with `--capacity-denominator` or
+`--exp-before-global` and a fresh output directory. Both modes use the
+same frozen packed-single rows as the sum-order gate. They verify 21 roles
+per batch and require each mutant's role bytes to match its normal run.
+Normal A/B, arena-poisoned and sanitized runs publish verified transcripts.
+
+| Mode | First changed word | Required terminal error |
+|---|---|---|
+| Capacity denominator | Third reduction weight `3f800000` → `40000000` with the numerator, masked correctness and emitted `10` mask preserved. The token count becomes 6. | `batches[2].reduction_f32: exact rational reduction mismatch` |
+| Exp before global | Final perplexity `43815d49` → `438160e2`. All three batch records, other final metrics and counters agree. | `final.metrics_f32: exponential exceeds two binary32 ULP` |
+
+The independent oracle checks all mutation-specific downstream fields.
+The verifier must exit 1 with empty stdout and no mutant transcript.
+The frozen capacity witness has zero correct predictions. The exp mutant
+allows the historical four-ULP bound for the weighted per-batch exponential.
+
+The accepted historical producers are `248f56c8` and `af8cde45`
+respectively. Their sealed executable replays cover those source closures.
+Fresh current-tree qualification requires a clean linked worktree and
+the same toolchain, pinned Q0 environment, lock order and 32 GiB scratch
+preflight as the other M2 modes.
+
 ## Failure and rollback matrix
 
 For every recoverable injected cut, snapshot **before** the call: exact D2
@@ -416,7 +440,7 @@ The named next gates keep each still-open obligation visible:
 | N4 `01`, masked invalid, fenv, subnormal/signed-zero | Provider-only unless independent model reachability is shown | Retained direct K1 provider numeric/admission gate; leave private requirement explicitly unsupported or open after reachability review. |
 | N5 empty/singleton/EOS/one-token/8,192/8,193/resources | Horizon proves only a subset and lacks compiled 8,193 preflight | Authentic D2 private edge/cap and measured resource gate. |
 | M1 wrong target/mean of means | Historical F compiled result independently passed both mutations on `44c0418d`. Focused gate requires exact first errors and full mutation arithmetic. | Fresh linked current-tree compilation and independent result review. |
-| M2 denominator/batch/normalization/axis/padding/tie/exp/overflow/reorder | The [bounded M2 gates](#bounded-m2-sum-order-and-padded-position-gates) use the independently accepted sum-order `ad4ad9ac` and padded-position `aa3fbd41` compiled results. The earlier `df9546cc` C mathematical witness failed and remains preserved. | Fresh linked current-tree qualification and the remaining one-at-a-time mutations. |
+| M2 denominator/batch/normalization/axis/padding/tie/exp/overflow/reorder | Independently accepted compiled results cover [sum-order and padded-position](#bounded-m2-sum-order-and-padded-position-gates) and [capacity denominator and exp-before-global](#bounded-m2-capacity-denominator-and-exp-before-global-gates). The earlier `df9546cc` C mathematical witness failed and remains preserved. | Fresh linked current-tree qualification and the remaining one-at-a-time mutations. |
 | M3 equivalent controls and native malformed/atomicity | Provider-level evidence only | Preserve compiled provider equivalence/admission plus source/IR review in full matrix evidence. |
 | R1 allocation/copy/pin/provider-preflight/read/final cuts and full rollback | Open; late D2 fault is a partial witness | Reviewed one-shot test-only cuts and complete private failure/retry matrix. |
 | R2 modes/grad/RNG/owners/graph/event/resource horizons | Mode B and retention G prepared but unrun; no complete failure matrix | Supported B/G verdicts, then stage-by-stage matrix and normal/poison/LSan horizons. |

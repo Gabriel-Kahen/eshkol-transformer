@@ -98,6 +98,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   no mutant transcript. Fresh linked current-tree qualification and the
   rest of the M2 matrix remain open.
 
+- **E3 M2 capacity denominator and early exponential** has
+  [two test-only modes](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-m2-capacity-denominator-and-exp-before-global-gates)
+  on the same three real packed-single batches. Their archived witnesses
+  isolate the final-row weight and final perplexity respectively. Fresh
+  linked current-tree qualification remains subject to the 32 GiB guard.
+
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
   `e0dae2e168700c2416a8f7f32efd5f6801f9fe0c`. The executable SHA-256 is
