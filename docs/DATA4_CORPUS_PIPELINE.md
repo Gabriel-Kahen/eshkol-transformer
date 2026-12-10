@@ -100,9 +100,34 @@ replacement with recomputed checksums.
 
 The focused `make test-data4-quality-t2-d1` gate also exercises the receipt
 with same-aggregate raw T2 BPE, independent byte checks, equal-summary
-receipt swaps, and D1 preservation on post-commit reader failure. CLI3
-package linkage, receipt file publication, and installed command admission
-are subsequent gates.
+receipt swaps, and D1 preservation on post-commit reader failure.
+
+### CLI3 package file owner
+
+The production CLI3 aggregate links the quality adapter, receipt codec, and
+private file owner. `(data4-quality-corpus-publish! tokenizer directory
+shard-token-limit documents config)` returns the same values as the in-memory
+bound writer and publishes `data4-quality-receipt.tsv` through C1's checked
+atomic no-replace writer. It reads the complete committed manifest through
+the checked no-follow reader. An existing sidecar, including a dangling symlink,
+fails before D1 publication. The no-replace writer also preserves a competing
+sidecar that appears after this check.
+
+After D1 commits, a manifest-read or pre-rename receipt failure leaves D1
+available and reports that this invocation did not publish a receipt. A
+post-rename sync or close failure reports that the receipt is visible with
+uncertain durability. These are two publication units. Keep the trusted
+output directory stable during publication and validation.
+
+`(data4-quality-corpus-validate-receipt directory tokenizer)` verifies every
+D1 shard with the trusted metadata validator and uses the exact manifest
+buffer from that pass to validate the checked no-follow sidecar read. It
+requires the registered T2 tokenizer's fingerprint and vocabulary to match
+and returns the verified native report bytes. The focused gate checks
+canonical file bytes, one manifest read, sidecar preservation and visibility,
+equal-summary receipt swaps, malformed files and an equal-vocabulary
+tokenizer mismatch. The next gate is a reviewed opt-in command contract and
+its installed command replay.
 
 ## Public C11/C++17 ABI and Eshkol AOT Bridge
 

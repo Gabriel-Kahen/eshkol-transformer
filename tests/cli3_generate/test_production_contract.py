@@ -115,8 +115,9 @@ class ProductionGenerateContract(unittest.TestCase):
                          sorted(set(errors) | set(exports)))
         self.assertEqual((NATIVE / 'cli3_generate_public_strings.txt').read_bytes(),
                          (NATIVE / 'cli3_public_strings.txt').read_bytes())
-        self.assertEqual((NATIVE / 'cli3_generate_undefined_symbols.txt').read_bytes(),
-                         (FIXTURE / 'aggregate_undefined_symbols.txt').read_bytes())
+        fixture_imports = (FIXTURE / 'aggregate_undefined_symbols.txt').read_text().splitlines()
+        self.assertEqual((NATIVE / 'cli3_generate_undefined_symbols.txt').read_text().splitlines(),
+                         sorted([*fixture_imports, 'eshkol_builtin_file_stat']))
         source = (FIXTURE / 'aggregate_source_closure.txt').read_text()
         for old, new in (
             ('tests/cli3_generate/aggregate_root.esk',
@@ -131,7 +132,10 @@ class ProductionGenerateContract(unittest.TestCase):
         source = source.replace(anchor, anchor +
             'internal/data4/lib/data4_corpus.esk\n'
             'internal/data4/lib/data4_report_reader.esk\n'
-            'native/cli3_data4_extension.esk\n')
+            'native/cli3_data4_extension.esk\n'
+            'internal/data4/lib/data4_quality_corpus.esk\n'
+            'internal/data4/lib/data4_quality_receipt.esk\n'
+            'internal/data4/lib/data4_quality_receipt_file.esk\n')
         self.assertEqual((NATIVE / 'cli3_generate_source_closure.txt').read_text(),
                          source)
         native = (FIXTURE / 'aggregate_native_source_closure.txt').read_text()
@@ -141,6 +145,13 @@ class ProductionGenerateContract(unittest.TestCase):
             ('tests/cli3_generate/aggregate_native_owner.c',
              'native/cli3_generate_native_owner.c')):
             native = native.replace(old, new)
+        anchor = 'native/a2_kv_cache.c\n'
+        self.assertEqual(native.count(anchor), 1)
+        native = native.replace(anchor, anchor +
+            'native/data4_pipeline.c\n'
+            'include/eshkol_transformer/data4_pipeline_abi.h\n'
+            'native/data4_pipeline_eshkol_bridge.c\n'
+            'native/data4_pipeline_eshkol_bridge.h\n')
         self.assertEqual((NATIVE / 'cli3_generate_native_source_closure.txt').read_text(),
                          native)
         bridge = (NATIVE / 'cli3_generate_package_bridge.c').read_text()

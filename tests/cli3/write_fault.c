@@ -16,6 +16,8 @@ typedef int (*openat_fn)(int, const char *, int, ...);
 
 int openat(int directory, const char *name, int flags, ...) {
   static openat_fn real_openat;
+  static unsigned int manifest_reads;
+  const char *manifest_mode;
   mode_t mode = 0;
 
   if (real_openat == NULL) {
@@ -26,9 +28,11 @@ int openat(int directory, const char *name, int flags, ...) {
       return -1;
     }
   }
-  if (getenv("CLI3_TEST_MANIFEST_READ_FAIL") != NULL &&
+  manifest_mode = getenv("CLI3_TEST_MANIFEST_READ_FAIL");
+  if (manifest_mode != NULL &&
       (flags & O_NOFOLLOW) != 0 && (flags & O_ACCMODE) == O_RDONLY &&
-      strcmp(name, "manifest.etm") == 0) {
+      strcmp(name, "manifest.etm") == 0 &&
+      (strcmp(manifest_mode, "after-first") != 0 || manifest_reads++ != 0)) {
     errno = EIO;
     return -1;
   }

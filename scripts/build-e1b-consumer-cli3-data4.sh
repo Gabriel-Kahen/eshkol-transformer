@@ -727,6 +727,12 @@ elif [[ "${private_root}" == "${cli3_private_root}" || \
         "${PROJECT_ROOT}/native/a2_kv_cache.c"
       )
     fi
+    if [[ "${cli3_production_generate}" == 1 ]]; then
+      package_native_sources+=(
+        "${PROJECT_ROOT}/native/data4_pipeline.c"
+        "${PROJECT_ROOT}/native/data4_pipeline_eshkol_bridge.c"
+      )
+    fi
 elif [[ "${private_root}" == "${c2_private_root}" ]]; then
     [[ "${raw_private_root}" == "${c2_lexical_root}" && \
        "${raw_package_bridge}" == "${c2_lexical_bridge}" && \

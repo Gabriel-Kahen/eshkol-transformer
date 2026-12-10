@@ -27,20 +27,29 @@
 (define (data4-quality-receipt-digest bytes)
   (t1-core-hex (t1-core-sha256 bytes)))
 
-;; The summary comes from D1 and the caller supplies the matching complete
-;; writer/validator manifest buffer. No new D1 parser or writer is involved.
-(define (data4-quality-receipt-format summary manifest report)
-  (if (not (and (bytevector? manifest)
-                (data4-quality-int-in? (bytevector-length manifest)
-                                       129 data4-quality-receipt-manifest-limit)))
-      (data4-quality-receipt-fail "invalid D1 manifest bytes"))
-  (let* ((fingerprint (et-d1-private-token-corpus-summary-tokenizer-fingerprint summary))
-         (vocab (et-d1-private-token-corpus-summary-vocab-size summary))
-         (limit (et-d1-private-token-corpus-summary-shard-token-limit summary))
-         (shards (et-d1-private-token-corpus-summary-shard-count summary))
-         (tokens (et-d1-private-token-corpus-summary-total-tokens summary))
+(define (data4-quality-receipt-summary-metadata summary manifest)
+  ;; Same field order as D1's trusted validated metadata tuple.
+  (vector (et-d1-private-token-corpus-summary-shard-count summary)
+          (et-d1-private-token-corpus-summary-total-tokens summary)
+          (et-d1-private-token-corpus-summary-vocab-size summary)
+          (et-d1-private-token-corpus-summary-shard-token-limit summary)
+          (et-d1-private-token-corpus-summary-tokenizer-fingerprint summary)
+          (et-d1-private-token-corpus-summary-total-shard-bytes summary)
+          manifest))
+
+(define (data4-quality-receipt-format-metadata metadata report)
+  (let* ((manifest (vector-ref metadata 6))
+         (fingerprint (vector-ref metadata 4))
+         (vocab (vector-ref metadata 2))
+         (limit (vector-ref metadata 3))
+         (shards (vector-ref metadata 0))
+         (tokens (vector-ref metadata 1))
          (report-size (bytevector-length report))
          (fp-size (string-length fingerprint)))
+    (if (not (and (bytevector? manifest)
+                  (data4-quality-int-in? (bytevector-length manifest)
+                                         129 data4-quality-receipt-manifest-limit)))
+        (data4-quality-receipt-fail "invalid D1 manifest bytes"))
     ;; This TSV only admits printable ASCII. Registered T2 fingerprints
     ;; satisfy this narrower encoding within D1's 1..192-byte bound.
     (let check ((index 0))
@@ -82,9 +91,15 @@
                      (string-append data4-quality-receipt-checksum-key
                                     (data4-quality-receipt-digest prefix) "\n")))))))
 
+;; The summary comes from D1 and the caller supplies the matching complete
+;; writer/validator manifest buffer.
+(define (data4-quality-receipt-format summary manifest report)
+  (data4-quality-receipt-format-metadata
+   (data4-quality-receipt-summary-metadata summary manifest) report))
+
 ;; Return the exact verified native report. Reconstructing the canonical
 ;; envelope checks all fields, both digests and the framing byte for byte.
-(define (data4-quality-receipt-validate receipt summary manifest)
+(define (data4-quality-receipt-validate-metadata receipt metadata)
   (if (not (bytevector? receipt))
       (t1-core-fail 'invalid-argument 'data4-quality-receipt "expected receipt bytes"))
   (let* ((size (bytevector-length receipt))
@@ -113,9 +128,13 @@
            (data4-quality-require-status
             (data4-quality-verify-report (data4-quality-pointer buffer) report-size)
             "verify embedded native quality report")))
-        (if (not (data4-bytes=? receipt (data4-quality-receipt-format summary manifest report)))
+        (if (not (data4-bytes=? receipt (data4-quality-receipt-format-metadata metadata report)))
             (data4-quality-receipt-fail "receipt differs from canonical report and D1 binding"))
         report))))
+
+(define (data4-quality-receipt-validate receipt summary manifest)
+  (data4-quality-receipt-validate-metadata
+   receipt (data4-quality-receipt-summary-metadata summary manifest)))
 
 ;; As with DATA4-C, the caller owns the checked post-commit manifest read and
 ;; any sidecar write. A callback failure after D1 commits leaves D1 published.
