@@ -104,6 +104,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   isolate the final-row weight and final perplexity respectively. Fresh
   linked current-tree qualification remains subject to the 32 GiB guard.
 
+- **E3 M2 missing batch and second normalization** has
+  [two bounded gates](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-m2-missing-batch-and-second-normalization-gates)
+  for a dropped third K1 update and a second division by global weight.
+  The historical evidence covers both individual mutations on genuine
+  packed-single inputs. Fresh linked current-tree qualification remains open.
+
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
   `e0dae2e168700c2416a8f7f32efd5f6801f9fe0c`. The executable SHA-256 is

@@ -198,6 +198,27 @@ Fresh current-tree qualification requires a clean linked worktree and
 the same toolchain, pinned Q0 environment, lock order and 32 GiB scratch
 preflight as the other M2 modes.
 
+### Bounded M2 missing-batch and second-normalization gates
+
+Use `scripts/test-e3-sum-order-mutant.sh --missing-batch` for the frozen
+sum-order corpus and `scripts/test-e3-numerical-transcript.sh --second-normalization`
+for the numerical F packed-single corpus. Both use genuine D1/D2 inputs,
+three masks `11,11,10` and 21 role records per batch. Both require the
+mutant to complete all three rows with role bytes equal to normal.
+
+| Mutant | First changed value | Required terminal error |
+|---|---|---|
+| Missing batch | Third accumulated numerator `41de3b31` → `41b195f4`. The third reduction is present. K1 retains the second batch's state and counters `[4,2]`. | `batches[2].state_f32: exact accumulation mismatch` |
+| Second normalization | Final loss `40b16271` → `3f8de85a`. All batches, counts, total weight and accuracy match normal. Final perplexity uses the twice-divided loss. | `final.metrics_f32: loss/weight/accuracy mismatch` |
+
+The effect checks derive both publications from the retained state and
+require the subsequent independent verifier to exit 1 with empty stdout
+and no mutant transcript. Historical producer `b396761a` covers normal,
+repeat, poison and sanitizer for missing-batch. Producer `44c0418d` covers
+one second-normalization mutant run with all four normal controls. Fresh
+linked current-tree runs use the same toolchain, lock order and 32 GiB
+scratch preflight as the other M2 gates.
+
 ## Failure and rollback matrix
 
 For every recoverable injected cut, snapshot **before** the call: exact D2
@@ -440,7 +461,7 @@ The named next gates keep each still-open obligation visible:
 | N4 `01`, masked invalid, fenv, subnormal/signed-zero | Provider-only unless independent model reachability is shown | Retained direct K1 provider numeric/admission gate; leave private requirement explicitly unsupported or open after reachability review. |
 | N5 empty/singleton/EOS/one-token/8,192/8,193/resources | Horizon proves only a subset and lacks compiled 8,193 preflight | Authentic D2 private edge/cap and measured resource gate. |
 | M1 wrong target/mean of means | Historical F compiled result independently passed both mutations on `44c0418d`. Focused gate requires exact first errors and full mutation arithmetic. | Fresh linked current-tree compilation and independent result review. |
-| M2 denominator/batch/normalization/axis/padding/tie/exp/overflow/reorder | Independently accepted compiled results cover [sum-order and padded-position](#bounded-m2-sum-order-and-padded-position-gates) and [capacity denominator and exp-before-global](#bounded-m2-capacity-denominator-and-exp-before-global-gates). The earlier `df9546cc` C mathematical witness failed and remains preserved. | Fresh linked current-tree qualification and the remaining one-at-a-time mutations. |
+| M2 denominator/batch/normalization/axis/padding/tie/exp/overflow/reorder | Independently accepted compiled results cover [sum-order and padded-position](#bounded-m2-sum-order-and-padded-position-gates), [capacity denominator and exp-before-global](#bounded-m2-capacity-denominator-and-exp-before-global-gates), and [missing-batch and second-normalization](#bounded-m2-missing-batch-and-second-normalization-gates). The earlier `df9546cc` C mathematical witness failed and remains preserved. | Fresh linked current-tree qualification and the remaining one-at-a-time mutations. |
 | M3 equivalent controls and native malformed/atomicity | Provider-level evidence only | Preserve compiled provider equivalence/admission plus source/IR review in full matrix evidence. |
 | R1 allocation/copy/pin/provider-preflight/read/final cuts and full rollback | Open; late D2 fault is a partial witness | Reviewed one-shot test-only cuts and complete private failure/retry matrix. |
 | R2 modes/grad/RNG/owners/graph/event/resource horizons | Mode B and retention G prepared but unrun; no complete failure matrix | Supported B/G verdicts, then stage-by-stage matrix and normal/poison/LSan horizons. |

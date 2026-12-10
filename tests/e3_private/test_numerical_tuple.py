@@ -302,7 +302,8 @@ printf '%s\\n' "$e3_tuple_kind"
                                  ("sum-order", "sum-orders"),
                                  ("padded-position", "padded-positions"),
                                  ("capacity-denominator", "capacity-denominators"),
-                                 ("exp-before-global", "exp-before-globals")):
+                                 ("exp-before-global", "exp-before-globals"),
+                                 ("missing-batch", "missing-batches")):
             with self.subTest(value=value):
                 accepted = select("e3-private-aggregate", "numerical", value)
                 self.assertEqual((accepted.returncode, accepted.stdout),
