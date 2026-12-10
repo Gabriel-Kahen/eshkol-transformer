@@ -1,0 +1,869 @@
+;;; Opt-in width-16 V=256 MOD5 tied and untied Eshkol C2 LOAD/SAVE continuation
+;;; witness over the canonical C2 composition, explicit K2 V256 profile, and
+;;; MOD5 V256 staging policy. Never install this test source.
+(load "k2_mod5_v256_extension.esk")
+(load "c2_mod5_v256_stage_policy.esk")
+
+(extern void c2-test-store-loss ptr f64 :real et_mod5_v256_c2_test_store_loss_v1)
+(extern void c2-test-drop-v256 :real et_k2_test_mod5_v256_drop_v1)
+(extern i64 c2-test-v256-matches :real et_k2_test_mod5_v256_match_count_v1)
+(extern i64 c2-test-default-matches :real et_k2_test_require_count_v1)
+
+(define checks 0)
+(define (check label condition)
+  (if condition
+      (set! checks (+ checks 1))
+      (begin
+        (display "MOD5/V256-C2 FAIL ")
+        (display label)
+        (newline)
+        (exit 1))))
+
+(define (throws? category operation thunk)
+  (guard (caught
+           (#t (and (transformer-error? caught)
+                    (eq? (transformer-error-category caught) category)
+                    (eq? (transformer-error-operation caught) operation))))
+    (thunk)
+    #f))
+
+(define (read-file path)
+  (let* ((port (open-binary-input-file path))
+         (size (file-size path))
+         (bytes (read-bytevector size port)))
+    (close-port port)
+    (check "exact binary file read" (= (bytevector-length bytes) size))
+    bytes))
+
+(define (write-bytes! path bytes)
+  (let ((port (open-binary-output-file path)))
+    (write-bytevector bytes port)
+    (close-port port)))
+
+(define (bytes=? a b)
+  (and (= (bytevector-length a) (bytevector-length b))
+       (let loop ((i 0))
+         (or (= i (bytevector-length a))
+             (and (= (bytevector-u8-ref a i) (bytevector-u8-ref b i))
+                  (loop (+ i 1)))))))
+
+(define (copy-bytes bytes)
+  (bytevector-copy bytes 0 (bytevector-length bytes)))
+
+(define (active-moment? bytes)
+  ;; Ignore the sign bit so negative zero alone cannot pass the check.
+  (let loop ((i 0))
+    (and (< i (bytevector-length bytes))
+         (or (not (= 0
+                    (bitwise-and (bytevector-u8-ref bytes i)
+                                 (if (= (modulo i 4) 3) 127 255))))
+             (loop (+ i 1))))))
+
+(define (list-length-bounded values limit)
+  (let loop ((remaining values) (count 0))
+    (cond ((null? remaining) count)
+          ((or (not (pair? remaining)) (> count limit)) #f)
+          (else (loop (cdr remaining) (+ count 1))))))
+
+(define (list-reverse values)
+  (let loop ((remaining values) (acc '()))
+    (if (null? remaining) acc
+        (loop (cdr remaining) (cons (car remaining) acc)))))
+
+(define (list-take values n)
+  (let loop ((remaining values) (k n) (acc '()))
+    (if (= k 0) (list-reverse acc)
+        (loop (cdr remaining) (- k 1) (cons (car remaining) acc)))))
+
+;;; Canonical C1/O2 V256 roster metadata matching c2-mod5-v256-roster.
+(define all-paths (map car roster))
+(define all-shapes (map cadr roster))
+(define all-counts (map (lambda (shape) (adamw-count (tensor-dimensions shape))) all-shapes))
+(define tokens-per-row tokens)
+(define operation 'trainer-state)
+(define split-updates 2)
+(define total-updates 6)
+
+;;; O2 linear warmup/decay factors (warmup=4, total=6, min_ratio=0.25f):
+;;; 0.25, 0.50, 0.75, 1.00, 0.625, 0.25, 0.25.
+(define schedule-factors
+  (vector #x3e800000 #x3f000000 #x3f400000 #x3f800000
+          #x3f200000 #x3e800000 #x3e800000))
+
+;;; Multi-group AdamW config: matrices with weight decay 0.015625f and
+;;; RMSNorm vectors with zero weight decay, global-L2 clip 0.5f, linear schedule.
+(define (optimizer-paths selected)
+  (let loop ((paths selected) (shapes all-shapes) (matrix '()) (norm '()))
+    (cond ((null? paths) (vector (i2-reverse matrix) (i2-reverse norm)))
+          ((pair? (cdar shapes))
+           (loop (cdr paths) (cdr shapes) (cons (car paths) matrix) norm))
+          (else
+           (loop (cdr paths) (cdr shapes) matrix (cons (car paths) norm))))))
+
+(define (make-optimizer-config selected)
+  (let* ((groups (optimizer-paths selected))
+         (matrix-paths (vector-ref groups 0))
+         (norm-paths (vector-ref groups 1)))
+    (list 'transformer-optimizer-config 1 0 '() 'adamw 'f32 'cpu
+          '(global-l2 "3f000000")
+          '(linear 4 6 "3e800000")
+          (list (list 'group matrix-paths
+                      "3c800000" "3f600000" "3f780000" "35800000" "3c800000")
+                (list 'group norm-paths
+                      "3c800000" "3f600000" "3f780000" "35800000" "00000000")))))
+
+(define (make-receiver-config selected)
+  (list 'transformer-optimizer-config 1 0 '() 'adamw 'f32 'cpu
+        '(none) '(constant)
+        (list (list 'group selected
+                    "3c23d70a" "3e800000" "3f000000" "3c23d70a" "00000000"))))
+
+;;; Explicit V256 C2 LOAD combining K2 V256 capability admission and MOD5 V256
+;;; staging policy before any I2/O2 reconstruction.
+(define (c2-mod5-v256-admit-one report descriptor)
+  (guard (caught
+           (#t
+             (if (transformer-error? caught)
+                 (let ((unreachable
+                         (et-e1b-private-raise
+                           (transformer-error-category caught)
+                           'checkpoint-load
+                           "MOD5 V256 checkpoint capability admission failed"
+                           (transformer-error-details caught) caught)))
+                   unreachable)
+                 (let ((unreachable
+                         (et-e1b-private-raise
+                           'internal 'checkpoint-load
+                           "MOD5 V256 capability admission raised a foreign value"
+                           '() caught)))
+                   unreachable))))
+    (let* ((dtype (vector-ref descriptor 0))
+           (device (vector-ref descriptor 1))
+           (shape (vector-ref descriptor 2))
+           (request
+             (k2-mod5-v256-request 'storage.copy dtype device shape #t))
+           (entry
+             (k2-mod5-v256-require report 'tensor.f32 request))
+           (desc (k2-mod5-v256-entry-description entry)))
+      (if (and entry
+               (eq? (vector-ref desc 0) 'tensor.f32)
+               (eq? (vector-ref desc 1) 'verified)
+               (string=? (vector-ref desc 3) "1.3"))
+          #t
+          (let ((unreachable
+                  (et-e1b-private-raise
+                    'internal 'checkpoint-load
+                    "MOD5 V256 K2 admitted an unexpected entry" '() #f)))
+            unreachable)))))
+
+(define (c2-mod5-v256-admit-all report descriptors)
+  (if (null? descriptors) #t
+      (begin
+        (c2-mod5-v256-admit-one report (car descriptors))
+        (c2-mod5-v256-admit-all report (cdr descriptors)))))
+
+;;; Parse command-line arguments:
+;;;   FIXTURE MODEL OUTPUT VARIANT MODE [ARG...]
+(define args (cdr (command-line)))
+(define arg-count (list-length-bounded args 10))
+(check "fixture argument count" (and arg-count (>= arg-count 5)))
+(define fixture-dir (car args))
+(define model-path (cadr args))
+(define output-dir (caddr args))
+(define variant (cadddr args))
+(check "variant is untied or tied"
+       (or (string=? variant "untied") (string=? variant "tied")))
+(define tied? (string=? variant "tied"))
+(define mode-args (cdr (cdddr args)))
+(define mode (if (null? mode-args) "live" (car mode-args)))
+(define mode-parameters (if (null? mode-args) '() (cdr mode-args)))
+(define corpus-dir (string-append fixture-dir "/train"))
+(define foreign? (string=? mode "produce-foreign"))
+(define seed (if foreign? 1730 1729))
+
+(define c2-witness-policy (c2-public-persistence-policy 1048576 1048576 1048576 36 'cpu))
+(define ordinary-report (k2-public-capability-discover))
+(define v256-report (k2-mod5-v256-discover))
+
+;;; Resolve X1 from fixture config.json (or foreign seed 1730 for produce-foreign)
+;;; and verify exact match against expected-x1.json in normal modes.
+(define resolved
+  (if foreign?
+      (x1-private-config-resolve
+        (x1-private-config-parse
+          (string-append
+            "{\"config-schema-major\":1,\"config-schema-minor\":0,"
+            "\"model.context-length\":8,\"model.device\":\"cpu\","
+            "\"model.dtype\":\"f32\",\"model.head-size\":4,"
+            "\"model.hidden-size\":16,\"model.kv-head-count\":2,"
+            "\"model.layer-count\":1,\"model.query-head-count\":4,"
+            "\"model.vocabulary-size\":256,\"run.deterministic\":true,"
+            "\"run.seed\":1730,\"training.accumulation-steps\":1}"))
+        '())
+      (let* ((source-bytes (read-file (string-append fixture-dir "/config.json")))
+             (expected-bytes
+               (read-file (string-append fixture-dir "/expected-x1.json")))
+             (config
+               (x1-private-config-resolve
+                 (x1-private-config-parse (utf8->string source-bytes)) '()))
+             (canonical (string->utf8 (x1-private-config-canonical config))))
+        (check "X1 resolution matches expected-x1.json"
+               (bytes=? canonical expected-bytes))
+        config)))
+
+(define expected-x1-bytes (string->utf8 (x1-private-config-canonical resolved)))
+(define expected-x1-fingerprint (x1-private-config-fingerprint resolved))
+
+;;; Load canonical T1 byte tokenizer artifact via trusted T2 loader.
+(define tokenizer
+  (adamw-load-tokenizer (string-append fixture-dir "/tokenizer.etok")))
+(define tokenizer-identity (d2-tokenizer-identity tokenizer))
+(check "T1 tokenizer vocabulary is 256"
+       (= (vector-ref tokenizer-identity 1) 256))
+
+;;; Doc 0 bytes from fixture for deterministic split and final evaluation.
+(define doc0-bytes (read-file (string-append corpus-dir "/doc-0.bin")))
+(check "doc-0 length is 9 bytes" (= (bytevector-length doc0-bytes) 9))
+(define doc0-inputs (bytevector-copy doc0-bytes 0 tokens-per-row))
+(define doc0-targets (bytevector-copy doc0-bytes 1 (+ tokens-per-row 1)))
+
+(define (open-dataset)
+  (d2-token-dataset-open
+    (list ':directory corpus-dir ':batch-size 1 ':sequence-length tokens-per-row
+          ':maximum-manifest-bytes 1024 ':maximum-shard-bytes 1024
+          ':maximum-total-tokens 54 ':maximum-batch-bytes 136
+          ':shuffle-seed #f ':shuffle-window-rows 1 ':packing? #f)
+    tokenizer))
+
+;;; Hierarchical P1 module builder matching c2-mod5-v256-roster.
+(define (c2-mod5-v256-checkpoint-load path policy report tied? expected-epoch)
+  (c2-checkpoint-load-with-admission-internal path policy (stage descriptors)
+    (begin
+      (c2-mod5-v256-admit-all report descriptors)
+      (c2-mod5-v256-check-stage! stage tied?)
+      (let* ((controls (vector-ref (c2-load-find-stage stage) 5))
+             (cursor-pair (vector-ref controls 2))
+             (x1 (vector-ref controls 3))
+             (current (c2-d2-decode (vector-ref cursor-pair 0) 'checkpoint-load)))
+        (unless (equal? (vector-ref controls 1) tokenizer-identity)
+          (c2-load-fail 'invalid-state 'checkpoint-load "foreign T1 tokenizer" '()))
+        (unless (and (bytes=? (vector-ref x1 0) expected-x1-bytes)
+                     (string=? (vector-ref x1 1) expected-x1-fingerprint))
+          (c2-load-fail 'invalid-state 'checkpoint-load "foreign X1 run identity" '()))
+        (unless (bytes=? (vector-ref cursor-pair 1) expected-epoch)
+          (c2-load-fail 'invalid-state 'checkpoint-load "foreign D2 epoch-start cursor" '()))
+        (unless (and (= (vector-ref current 15) split-updates)
+                     (equal? (vector-ref controls 4)
+                             (vector (* tokens-per-row split-updates) split-updates 0)))
+          (c2-load-fail 'invalid-state 'checkpoint-load "unexpected split progress" '()))
+        #t))))
+
+(define (load-resume-owner path epoch)
+  (let* ((v256-before (c2-test-v256-matches))
+         (default-before (c2-test-default-matches))
+         (owner (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch)))
+    (check "all staged descriptors reached only the V256 K1 matcher"
+           (and (= (- (c2-test-v256-matches) v256-before) (if tied? 34 36))
+                (= (c2-test-default-matches) default-before)))
+    owner))
+
+(define (make-live make-config image)
+  (let* ((count (if tied? 11 12))
+         (weights
+           (if image
+               (let ((weights (make-vector parameters #f)))
+                 (do ((rows roster (cdr rows)) (slot 0 (+ slot 1))) ((= slot count))
+                   (vector-set! weights slot
+                                (f32-bytes->tensor (vector-ref image slot) (cadar rows))))
+                 (when tied? (vector-set! weights wembedding (vector-ref weights whead)))
+                 weights)
+               (vector-ref (load-checked-weights
+                             model-path (if tied? expected-tied-sha expected-model-sha)) 0)))
+         (slots (checked-allocate (* 8 count)))
+         (packed (checked-allocate (* 4 (if tied? 6448 10544))))
+         (enrolled (adamw-register/config weights tied? slots make-config))
+         (native (vector-ref enrolled 0)))
+    (adamw-refresh weights native count tied? #t #f)
+    (vector (vector-ref enrolled 2) (vector-ref enrolled 1) weights native slots packed count)))
+
+(define (close-live! live)
+  (release (vector-ref live 4))
+  (release (vector-ref live 5)))
+
+(define (decoder-evidence result)
+  (c2-test-store-loss (ffi-pointer input-a) (vector-ref result 0))
+  (let ((loss (buffer->bytes input-a 8)))
+    (vector loss (tensor->f32-bytes (vector-ref result 1)))))
+
+(define (eval-doc0 live)
+  (decoder-evidence
+    (decoder (vector-ref live 2) (adamw-row-tensor doc0-inputs)
+             (adamw-row-tensor doc0-targets) #f #f)))
+
+(define (advance! live dataset)
+  (let ((batch (d2-token-dataset-next-batch dataset))
+        (optimizer (vector-ref live 1))
+        (weights (vector-ref live 2))
+        (native (vector-ref live 3))
+        (slots (vector-ref live 4))
+        (packed (vector-ref live 5))
+        (count (vector-ref live 6)))
+    (check "obtain valid D2 training row"
+           (and (not (d2-token-dataset-end? batch))
+                (d2-token-batch-validate batch)))
+    (adamw-read-row (d2-token-batch-loss-mask batch) #t packed)
+    (let* ((ids (adamw-read-row (d2-token-batch-inputs batch) #f packed))
+           (labels (adamw-read-row (d2-token-batch-targets batch) #f packed))
+           (released (d2-token-batch-release! batch))
+           (input (adamw-row-tensor ids))
+           (target (adamw-row-tensor labels))
+           (gradients (make-vector parameters #f))
+           (result (decoder weights input target gradients tied?)))
+      (check "release D2 batch" released)
+      (when tied?
+        (let* ((separate (make-vector parameters #f))
+               (other (decoder weights input target separate #f)))
+          (check "tied backward preserves loss" (= (vector-ref result 0) (vector-ref other 0)))
+          (canonicalize-tied! gradients separate)))
+      (adamw-assert-cleared native count)
+      (adamw-stage-gradients gradients slots native count tied? packed #f)
+      (check "native AdamW step" (o2-public-optimizer-step! optimizer))
+      (check "clear gradients" (o2-public-optimizer-zero-grad! optimizer))
+      (adamw-assert-cleared native count)
+      (adamw-refresh weights native count tied? #f #f)
+      (decoder-evidence result))))
+
+;;; Context slots: RNG, tokenizer identity, epoch-start cursor, and X1.
+(define (initial-context start-cursor)
+  (vector (vector 'philox4x32-10 1 seed -1 42)
+          tokenizer-identity
+          start-cursor
+          (vector expected-x1-bytes expected-x1-fingerprint)))
+
+(define (checkpoint-owner live dataset context)
+  (let* ((optimizer (vector-ref live 1))
+         (updates (o2-optimizer-completed-updates-internal optimizer))
+         (controls
+           (vector (vector-ref context 0)
+                   (vector-ref context 1)
+                   (vector (d2-token-dataset-cursor dataset)
+                           (vector-ref context 2))
+                   (vector-ref context 3)
+                   (vector (* tokens-per-row updates) updates 0)))
+         (request
+           (vector c2-training-state-compose-tag
+                   (module-state-dict (vector-ref live 0))
+                   (o2-public-optimizer-state optimizer)
+                   controls operation #f)))
+    (c2-training-state-compose-internal request)
+    (check "C2 consumes exact P1 and O2 snapshots"
+           (and (not (vector-ref request 1))
+                (not (vector-ref request 2))
+                (vector-ref request 5)))
+    (vector-ref request 5)))
+
+(define (save-owner! owner path)
+  (check "public C2 save" (c2-public-checkpoint-save! owner path c2-witness-policy '()))
+  (check "release exact C2 owner" (c2-public-trainer-state-release! owner)))
+
+(define (save-live! live dataset context label)
+  (let ((path (string-append output-dir "/" label ".c2")))
+    (save-owner! (checkpoint-owner live dataset context) path)
+    path))
+
+(define (p1-entry-bytes p1 access entry shape)
+  (let* ((tensor
+           (state-dict-c2-owned-tensor-borrow-begin-internal
+             p1 access entry operation))
+         (bytes
+           (i2-checkpoint-encode
+             (vector tensor 'parameter shape 'f32 'cpu
+                     'dense-row-major-contiguous operation))))
+    (state-dict-c2-owned-tensor-borrow-end-internal p1 access entry operation)
+    bytes))
+
+;;; Reconstitute separate live component owners from the authorized C2 borrow.
+;;; The guarded load admitted the fixture identity before reconstruction.
+(define (restore-live owner dataset)
+  (let* ((borrow (c2-training-state-borrow-begin-internal owner operation))
+         (projection (c2-training-state-borrow-projection-internal borrow))
+         (access (c2-training-state-borrow-owner-token-internal borrow operation))
+         (p1 (vector-ref projection 0))
+         (o2 (vector-ref projection 1))
+         (controls (vector-ref projection 2))
+         (topology (vector-ref projection 3))
+         (o2-projection (vector-ref projection 4))
+         (cursor-pair (vector-ref controls 2))
+         (x1 (vector-ref controls 3))
+         (p1-proj (state-dict-c2-owned-projection-internal p1 access operation))
+         (entries (vector-ref p1-proj 4))
+         (p1-aliases (vector-ref p1-proj 5))
+         (canonical-count (if tied? 11 12))
+         (canonical-paths (if tied? (list-take all-paths 11) all-paths))
+         (canonical-shapes (if tied? (list-take all-shapes 11) all-shapes))
+         (expected-aliases (if tied? tied-aliases '()))
+         (weights (make-vector parameters #f))
+         (moments (make-vector canonical-count #f))
+         (extracted
+           (guard (caught
+                    (#t
+                      (c2-training-state-borrow-end-internal borrow)
+                      (raise caught)))
+             (check "checkpoint topology matches MOD5 V256 variant"
+                    (and (equal? (vector-ref topology 0) canonical-paths)
+                         (equal? (vector-ref topology 1) canonical-shapes)
+                         (equal? (vector-ref topology 2) expected-aliases)
+                         (equal? p1-aliases expected-aliases)))
+             (let copy-weights ((i 0) (remaining entries) (paths all-paths) (shapes all-shapes))
+               (if (null? remaining)
+                   (check "all 12 logical C1 entries present" (= i parameters))
+                   (let ((entry (car remaining)))
+                     (check "logical C1 entry path and shape match roster"
+                            (and (equal? (state-entry-path-internal entry) (car paths))
+                                 (equal? (state-entry-shape-internal entry) (car shapes))))
+                     (vector-set! weights i (p1-entry-bytes p1 access entry (car shapes)))
+                     (copy-weights (+ i 1) (cdr remaining) (cdr paths) (cdr shapes)))))
+             (if tied?
+                 (check "tied head.weight and token_embedding.weight bits match"
+                        (bytes=? (vector-ref weights whead)
+                                 (vector-ref weights wembedding))))
+             (let copy-moments ((i 0) (paths canonical-paths) (shapes canonical-shapes)
+                                (elements all-counts))
+               (if (< i canonical-count)
+                   (let* ((count (car elements))
+                          (avg (make-bytevector (* 4 count) 0))
+                          (sq (make-bytevector (* 4 count) 0)))
+                     (o2-state-copy-moment-bits-c2-owned-internal
+                       (vector o2 i 0 avg count access operation))
+                     (o2-state-copy-moment-bits-c2-owned-internal
+                       (vector o2 i 1 sq count access operation))
+                     (check "saved O2 moments contain nonzero data"
+                            (and (active-moment? avg) (active-moment? sq)))
+                     (vector-set! moments i (vector (car paths) (car shapes) avg sq))
+                     (copy-moments (+ i 1) (cdr paths) (cdr shapes) (cdr elements)))))
+             (let* ((current (copy-bytes (vector-ref cursor-pair 3)))
+                    (rng (vector-ref controls 0))
+                    (identity (vector-ref controls 1))
+                    (context
+                      (vector (vector (vector-ref rng 0) (vector-ref rng 1)
+                                      (vector-ref rng 2) (vector-ref rng 3)
+                                      (vector-ref rng 4))
+                              (vector (string-copy (vector-ref identity 0))
+                                      (vector-ref identity 1))
+                              (copy-bytes (vector-ref cursor-pair 4))
+                              (vector (copy-bytes (vector-ref x1 0))
+                                      (string-copy (vector-ref x1 1)))))
+                    (request
+                      (vector o2-c2-reconstruct-tag
+                              (o2-copy-config-data operation (vector-ref o2-projection 0))
+                              canonical-paths expected-aliases
+                              (vector-ref o2-projection 3) moments operation #f)))
+               (vector current context request)))))
+    (c2-training-state-borrow-end-internal borrow)
+    (let ((current (vector-ref extracted 0))
+          (context (vector-ref extracted 1))
+          (request (vector-ref extracted 2)))
+      (check "seek independent D2 reader from loaded cursor"
+             (d2-token-dataset-seek! dataset current))
+      (o2-state-reconstruct-internal request)
+      (let* ((live (make-live make-receiver-config weights))
+             (optimizer (vector-ref live 1))
+             (state (vector-ref request 7)))
+        (guard (caught
+                 (#t
+                   (o2-public-optimizer-state-release! state)
+                   (raise caught)))
+          (check "receiver starts with distinct constant schedule"
+                 (= (o2-optimizer-schedule-factor-bits-internal optimizer)
+                    #x3f800000))
+          (check "load detached O2 state into live receiver"
+                 (o2-public-optimizer-load-state! optimizer state)))
+        (check "release independently reconstructed O2 state"
+               (o2-public-optimizer-state-release! state))
+        (check "restore completed-updates count and split schedule factor"
+               (and (= (o2-optimizer-completed-updates-internal optimizer)
+                       split-updates)
+                    (= (o2-optimizer-schedule-factor-bits-internal optimizer)
+                       (vector-ref schedule-factors split-updates))))
+        (vector live context)))))
+
+;;; Use the canonical LOAD injection seams for observation and rollback.
+(define original-c2-decoder c2-load-decode-model-internal)
+(define original-c2-reconstruct-o2 c2-load-reconstruct-o2-internal)
+(define decode-calls 0)
+(define reconstruct-calls 0)
+(define rollback-p1 #f)
+(define rollback-o2 #f)
+(define inject-rollback? #f)
+(set! c2-load-decode-model-internal
+  (lambda (bytes subpolicy)
+    (set! decode-calls (+ decode-calls 1))
+    (let ((owner (original-c2-decoder bytes subpolicy)))
+      (when inject-rollback? (set! rollback-p1 owner))
+      owner)))
+(set! c2-load-reconstruct-o2-internal
+  (lambda (request)
+    (set! reconstruct-calls (+ reconstruct-calls 1))
+    (let ((result (original-c2-reconstruct-o2 request)))
+      (when inject-rollback?
+        (set! rollback-o2 (vector-ref request 7))
+        (c2-load-fail 'internal 'checkpoint-load "injected after O2 commit" '()))
+      result)))
+
+(define (check-clean-stage!)
+  (let ((counts (c2-load-stage-counts-internal)))
+    (check "staging released with no retained payloads"
+           (and (= (vector-ref counts 0) 0)
+                (= (vector-ref counts 1) 0)
+                (= (vector-ref counts 3) 0)))))
+
+(define (format-code-matches? details expected)
+  (cond ((null? details) #f)
+        ((eq? (caar details) 'format-code)
+         (string=? (number->string (cadar details)) expected))
+        (else (format-code-matches? (cdr details) expected))))
+
+(define (check-rejected-load label expected-category matches-details? thunk)
+  (let ((before-decodes decode-calls)
+        (before-reconstructs reconstruct-calls)
+        (before-owners (c2-load-owner-counts-internal)))
+    (check label
+      (guard (caught
+               (#t (and (transformer-error? caught)
+                        (eq? (transformer-error-category caught) expected-category)
+                        (eq? (transformer-error-operation caught) 'checkpoint-load)
+                        (or (not matches-details?) (matches-details? caught)))))
+        (thunk)
+        #f))
+    (check "rejected LOAD attempted neither I2 decode nor O2 reconstruction"
+           (and (= decode-calls before-decodes) (= reconstruct-calls before-reconstructs)))
+    (check "rejected LOAD published no C2 owner"
+           (equal? (c2-load-owner-counts-internal) before-owners))
+    (check-clean-stage!)))
+
+(define (check-k2-rejected-load label category reason expected-v256-matches thunk)
+  (let ((default-before (c2-test-default-matches))
+        (v256-before (c2-test-v256-matches)))
+    (check-rejected-load label category
+      (lambda (caught)
+        (let ((cause (transformer-error-cause caught)))
+          (and (string=? (transformer-error-message caught)
+                         "MOD5 V256 checkpoint capability admission failed")
+               (transformer-error? cause)
+               (eq? (transformer-error-operation cause) 'k2-mod5-v256-require)
+               (eq? (transformer-error-category cause) category)
+               (string=? (transformer-error-message cause) reason))))
+      thunk)
+    (check (string-append label ": exact K1 matcher calls")
+           (and (= (c2-test-default-matches) default-before)
+                (= (- (c2-test-v256-matches) v256-before) expected-v256-matches)))))
+
+(define (check-transposed-load path epoch)
+  (check-k2-rejected-load "transposed [16,256] denied by V256 K2" 'unsupported
+    "No V256 K2 capability matches the exact request" 1
+    (lambda ()
+      (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch))))
+
+(define (check-load-rollback path epoch)
+  (let ((before-owners (c2-load-owner-counts-internal))
+        (before-decodes decode-calls)
+        (before-reconstructs reconstruct-calls))
+    (set! inject-rollback? #t)
+    (let ((rejected (throws? 'internal 'checkpoint-load
+                      (lambda () (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch)))))
+      (set! inject-rollback? #f)
+      (check "rollback reached owned P1 and committed O2 without publishing C2"
+             (and rejected (= decode-calls (+ before-decodes 1))
+                  (= reconstruct-calls (+ before-reconstructs 1))
+                  rollback-p1 rollback-o2
+                  (equal? (c2-load-owner-counts-internal) before-owners)))
+      (check "rollback released exact P1 and O2 owners"
+             (and (throws? 'invalid-state 'state-dict-paths
+                    (lambda () (state-dict-paths rollback-p1)))
+                  (not (c2-load-exact-live-o2? rollback-o2))))
+      (check-clean-stage!))))
+
+(define (run-live negative-paths)
+  (let* ((source (make-live make-optimizer-config #f))
+         (source-opt (vector-ref source 1))
+         (source-data (open-dataset))
+         (start-cursor (d2-token-dataset-cursor source-data))
+         (context (initial-context start-cursor)))
+    (let advance ((update 0))
+      (if (< update split-updates)
+          (begin
+            (check "source O2 schedule factor before split update"
+                   (= (o2-optimizer-schedule-factor-bits-internal source-opt)
+                      (vector-ref schedule-factors update)))
+            (advance! source source-data)
+            (advance (+ update 1)))))
+    (check "split cursor advanced"
+           (not (bytes=? start-cursor (d2-token-dataset-cursor source-data))))
+    (let* ((split (save-live! source source-data context "split"))
+           (metadata (c2-public-checkpoint-inspect split c2-witness-policy))
+           (expected-tensors (if tied? 34 36))
+           (expected-payload (if tied? 93760 126528))
+           (target-data (open-dataset))
+           (target-epoch-cursor (d2-token-dataset-cursor target-data)))
+      (check "inspect exact V256 tensor count and payload bytes"
+             (and (= (c2-public-checkpoint-metadata-ref metadata 'tensor-count)
+                     expected-tensors)
+                  (= (c2-public-checkpoint-metadata-ref metadata 'payload-bytes)
+                     expected-payload)))
+      (let ((overlap (car negative-paths))
+            (transposed (cadr negative-paths)))
+        (check-k2-rejected-load "forged K2 report" 'invalid-argument
+          "Expected an authentic V256 K2 carrier" 0
+          (lambda ()
+            (c2-mod5-v256-checkpoint-load
+              split c2-witness-policy 'forged tied? target-epoch-cursor)))
+        (check-k2-rejected-load "default K2 report rejected even on overlapping [16]" 'unsupported
+          "V256 K2 requires the explicit V256 report" 0
+          (lambda ()
+            (c2-mod5-v256-checkpoint-load
+              overlap c2-witness-policy ordinary-report tied? target-epoch-cursor)))
+        (c2-test-drop-v256)
+        (check-k2-rejected-load "stale K2 report" 'invalid-state
+          "V256 K2 carrier has a stale generation" 0
+          (lambda ()
+            (c2-mod5-v256-checkpoint-load
+              split c2-witness-policy v256-report tied? target-epoch-cursor)))
+        (set! v256-report (k2-mod5-v256-discover))
+        (check-rejected-load "ordinary public C2 rejects V256" 'unsupported #f
+          (lambda () (c2-public-checkpoint-load split c2-witness-policy ordinary-report)))
+        (check-transposed-load transposed target-epoch-cursor))
+      (check-load-rollback split target-epoch-cursor)
+      ;; Positive V256 C2 LOAD, resave, release, and continuation.
+      (let* ((loaded
+               (load-resume-owner split target-epoch-cursor))
+             (restored (restore-live loaded target-data))
+             (target (vector-ref restored 0))
+             (target-context (vector-ref restored 1))
+             (copied (string-append output-dir "/loaded.c2")))
+        (save-owner! loaded copied)
+        (check "release loaded C2 owner is idempotent"
+               (c2-public-trainer-state-release! loaded))
+        (let ((copied-bytes (read-file copied)))
+          (check "released C2 owner rejects save without altering file"
+                 (and (throws? 'invalid-state 'checkpoint-save!
+                        (lambda ()
+                          (c2-public-checkpoint-save! loaded copied c2-witness-policy '())))
+                      (bytes=? copied-bytes (read-file copied))))
+          (check "public load and resave preserve all file bytes"
+                 (bytes=? (read-file split) copied-bytes)))
+        (let ((receiver-split
+                (save-live! target target-data target-context "receiver")))
+          (check "fresh live receiver reproduces split checkpoint bytes"
+                 (bytes=? (read-file split) (read-file receiver-split)))
+          ;; Saving without :overwrite? #t must reject and preserve existing file.
+          (let ((existing-owner (checkpoint-owner target target-data target-context))
+                (before-bytes (read-file receiver-split)))
+            (check "C2 save without overwrite rejects existing destination"
+                   (throws? 'io 'checkpoint-save!
+                     (lambda ()
+                       (c2-public-checkpoint-save!
+                         existing-owner receiver-split c2-witness-policy '()))))
+            (check "rejected C2 save leaves existing file untouched"
+                   (bytes=? before-bytes (read-file receiver-split)))
+            (check "release owner after rejected save"
+                   (c2-public-trainer-state-release! existing-owner))))
+        ;; Verify exact doc-0 forward loss & logits at split boundary.
+        (let ((src-eval (eval-doc0 source))
+              (dst-eval (eval-doc0 target)))
+          (check "split doc-0 forward loss bits are exact"
+                 (bytes=? (vector-ref src-eval 0) (vector-ref dst-eval 0)))
+          (check "split doc-0 forward logit bits are exact"
+                 (bytes=? (vector-ref src-eval 1) (vector-ref dst-eval 1))))
+        ;; Continue updates 3..6 on both source and restored receiver.
+        (let suffix ((update (+ split-updates 1)))
+          (if (<= update total-updates)
+              (let* ((src-opt (vector-ref source 1))
+                     (dst-opt (vector-ref target 1))
+                     (expected-factor (vector-ref schedule-factors (- update 1))))
+                (check "schedule factors match before continuation update"
+                       (and (= (o2-optimizer-schedule-factor-bits-internal src-opt)
+                               expected-factor)
+                            (= (o2-optimizer-schedule-factor-bits-internal dst-opt)
+                               expected-factor)))
+                (let* ((expected (advance! source source-data))
+                       (actual (advance! target target-data))
+                       (n (number->string update)))
+                  (check "continuation loss bits are exact"
+                         (bytes=? (vector-ref expected 0) (vector-ref actual 0)))
+                  (check "continuation logit bits are exact"
+                         (bytes=? (vector-ref expected 1) (vector-ref actual 1)))
+                  (check "continuation C2 checkpoint bytes are exact"
+                         (bytes=?
+                           (read-file (save-live! source source-data context
+                                                  (string-append "source-" n)))
+                           (read-file (save-live! target target-data target-context
+                                                  (string-append "receiver-" n)))))
+                  (suffix (+ update 1))))))
+        (let ((src-final (eval-doc0 source))
+              (dst-final (eval-doc0 target)))
+          (check "final doc-0 loss bits are exact"
+                 (bytes=? (vector-ref src-final 0) (vector-ref dst-final 0)))
+          (check "final doc-0 logit bits are exact"
+                 (bytes=? (vector-ref src-final 1) (vector-ref dst-final 1))))
+        (check "both D2 readers reach exact end after 6 updates"
+               (and (d2-token-dataset-end? (d2-token-dataset-next-batch source-data))
+                    (d2-token-dataset-end? (d2-token-dataset-next-batch target-data))))
+        (check "close independent D2 readers"
+               (and (d2-token-dataset-close! source-data)
+                    (d2-token-dataset-close! target-data)))
+        (close-live! source)
+        (close-live! target)))))
+
+(define (write-cursor! dataset ordinal)
+  (write-bytes!
+    (string-append output-dir "/cursor-" (number->string ordinal) ".bin")
+    (d2-token-dataset-cursor dataset)))
+
+(define (fresh-updates! live dataset context completed limit)
+  (let ((optimizer (vector-ref live 1)))
+    (let loop ((previous completed))
+      (if (< previous limit)
+          (let* ((update (+ previous 1))
+                 (label (number->string update)))
+            (check "O2 next-update schedule factor matches"
+                   (= (o2-optimizer-schedule-factor-bits-internal optimizer)
+                      (vector-ref schedule-factors previous)))
+            (let ((result (advance! live dataset)))
+              (check "O2 completed-updates and D2 cursor ordinal advance by one"
+                     (and (= (o2-optimizer-completed-updates-internal optimizer)
+                             update)
+                          (= (vector-ref
+                               (d2-core-cursor-decode
+                                 (d2-token-dataset-cursor dataset)) 15)
+                             update)))
+              (write-cursor! dataset update)
+              (save-live! live dataset context label)
+              (write-bytes! (string-append output-dir "/" label ".loss")
+                            (vector-ref result 0))
+              (write-bytes! (string-append output-dir "/" label ".logits")
+                            (vector-ref result 1)))
+            (loop update))))
+    (check "post-limit schedule factor matches"
+           (= (o2-optimizer-schedule-factor-bits-internal optimizer)
+              (vector-ref schedule-factors limit)))
+    (if (= limit total-updates)
+        (let ((final-eval (eval-doc0 live)))
+          (write-bytes! (string-append output-dir "/final-doc0.loss")
+                        (vector-ref final-eval 0))
+          (write-bytes! (string-append output-dir "/final-doc0.logits")
+                        (vector-ref final-eval 1))
+          (check "D2 reader reaches exact end after 6 updates"
+                 (d2-token-dataset-end? (d2-token-dataset-next-batch dataset)))))
+    (check "close D2 reader" (d2-token-dataset-close! dataset))))
+
+(define (run-fresh-source limit)
+  (let* ((live (make-live make-optimizer-config #f))
+         (dataset (open-dataset))
+         (start-cursor (d2-token-dataset-cursor dataset))
+         (context (initial-context start-cursor)))
+    (write-cursor! dataset 0)
+    (fresh-updates! live dataset context 0 limit)
+    (close-live! live)))
+
+(define (run-fresh-resume checkpoint-path)
+  (let* ((dataset (open-dataset))
+         (epoch (d2-token-dataset-cursor dataset))
+         (owner
+           (guard (caught (#t (d2-token-dataset-close! dataset) (raise caught)))
+             (load-resume-owner checkpoint-path epoch)))
+         (restored
+           (guard (caught
+                    (#t
+                      (d2-token-dataset-close! dataset)
+                      (c2-public-trainer-state-release! owner)
+                      (raise caught)))
+             (let ((result (restore-live owner dataset)))
+               (save-owner! owner (string-append output-dir "/loaded.c2"))
+               result)))
+         (live (vector-ref restored 0))
+         (context (vector-ref restored 1)))
+    (check "release loaded C2 owner is idempotent"
+           (c2-public-trainer-state-release! owner))
+    (check "released owner rejects SAVE to fresh path"
+           (throws? 'invalid-state 'checkpoint-save!
+             (lambda ()
+               (c2-public-checkpoint-save!
+                 owner (string-append output-dir "/released.c2") c2-witness-policy '()))))
+    (write-cursor! dataset split-updates)
+    (save-live! live dataset context (number->string split-updates))
+    (fresh-updates! live dataset context split-updates total-updates)
+    (close-live! live)))
+
+(define (run-fresh-rejection reject)
+  (let* ((dataset (open-dataset))
+         (epoch (d2-token-dataset-cursor dataset)))
+    (reject epoch)
+    (check "rejection leaves independent D2 reader at epoch start"
+           (bytes=? epoch (d2-token-dataset-cursor dataset)))
+    (check "close rejected D2 reader" (d2-token-dataset-close! dataset))))
+
+(define (run-fresh-format-rejection path category message format-code)
+  (run-fresh-rejection
+    (lambda (epoch)
+      (check-rejected-load message (string->symbol category)
+        (lambda (caught)
+          (and (or (string=? message "-")
+                   (string=? (transformer-error-message caught) message))
+               (or (string=? format-code "-")
+                   (format-code-matches? (transformer-error-details caught) format-code))))
+        (lambda ()
+          (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch))))))
+
+(define (run)
+  (cond ((string=? mode "live")
+         (run-live mode-parameters))
+        ((and (null? mode-parameters) (string=? mode "uninterrupted"))
+         (run-fresh-source total-updates))
+        ((and (null? mode-parameters)
+              (or (string=? mode "produce") (string=? mode "produce-foreign")))
+         (run-fresh-source split-updates))
+        ((and (string=? mode "resume")
+              (pair? mode-parameters)
+              (null? (cdr mode-parameters)))
+         (run-fresh-resume (car mode-parameters)))
+        ((and (string=? mode "reject") (equal? (list-length-bounded mode-parameters 4) 4))
+         (run-fresh-format-rejection (car mode-parameters) (cadr mode-parameters)
+                                     (caddr mode-parameters) (cadddr mode-parameters)))
+        ((and (string=? mode "reject-transposed")
+              (equal? (list-length-bounded mode-parameters 1) 1))
+         (run-fresh-rejection
+           (lambda (epoch) (check-transposed-load (car mode-parameters) epoch))))
+        (else (check "fixture mode and arguments" #f))))
+
+(guard (caught
+         (#t
+           (close-workspace)
+           (display "MOD5/V256-C2 ERROR ")
+           (if (transformer-error? caught)
+               (begin
+                 (display (transformer-error-category caught))
+                 (display " ")
+                 (display (transformer-error-operation caught))
+                 (display " ")
+                 (display (transformer-error-message caught))
+                 (display " ")
+                 (display (transformer-error-details caught)))
+               (display caught))
+           (newline)
+           (exit 2)))
+  (run))
+
+(close-workspace)
+
+(display "MOD5/V256-C2 PASS ")
+(display checks)
+(display " checks, ")
+(display variant)
+(display ", ")
+(display mode)
+(if (string=? mode "live")
+    (begin
+      (display ", 2 + 4 updates, ")
+      (display (if tied? 34 36))
+      (display " exact tensors")))
+(newline)
