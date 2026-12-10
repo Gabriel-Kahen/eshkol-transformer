@@ -1,0 +1,108 @@
+;;; Bounded source-private WRITE handoff after one committed masked microbatch.
+;;; One rooted ticket for this serialized aggregate, erased only after teardown.
+(define cpu4-o2-active-update (vector #f))
+;;; Ticket: [token, binding, optimizer shell, optimizer record, lease,
+;;;          next update count, O2 plan, WRITE held].
+
+(define (cpu4-o2-exact-handles? handles expected)
+  (let loop ((remaining handles) (index 0))
+    (if (= index 14)
+        (null? remaining)
+        (and (pair? remaining)
+             (eq? (car remaining) (vector-ref expected index))
+             (loop (cdr remaining) (+ index 1))))))
+(define (cpu4-o2-overlap? handles other)
+  (and (pair? handles)
+       (or (o2-member-identity? (car handles) other)
+           (cpu4-o2-overlap? (cdr handles) other))))
+(define (cpu4-o2-optimizer! binding-record optimizer-value operation)
+  (let* ((optimizer (o2-require-optimizer operation optimizer-value))
+         (handles (vector-ref optimizer 5)))
+    (if (not (cpu4-o2-exact-handles? handles (vector-ref binding-record 10)))
+        (cpu4-binding-fail 'invalid-argument operation "optimizer must bind all canonical C4 handles in order"))
+    (let scan ((rows o2-optimizers))
+      (if (pair? rows)
+          (begin
+            (if (and (not (eq? optimizer (car rows)))
+                     (cpu4-o2-overlap? handles (vector-ref (car rows) 5)))
+                (cpu4-binding-fail 'invalid-state operation "another optimizer overlaps the C4 handles"))
+            (scan (cdr rows)))))
+    optimizer))
+(define (cpu4-o2-observation-weight observation operation)
+  (if (not (and (bytevector? observation) (= (bytevector-length observation) 12)))
+      (cpu4-binding-fail 'shape-mismatch operation "expected the detached 12-byte CPU4 observation"))
+  (let ((bits (d2-core-load-unsigned-le observation 4 4)))
+    ;; One Boolean-masked T4 contribution has an exact binary32 weight of 1..4.
+    (if (not (or (= bits 1065353216) (= bits 1073741824)
+                 (= bits 1077936128) (= bits 1082130432)))
+        (cpu4-binding-fail 'invalid-argument operation "observation weight is outside single T4"))
+    bits))
+(define (cpu4-o2-update-ticket! token operation)
+  (let ((ticket (vector-ref cpu4-o2-active-update 0)))
+    (if (not (and ticket (eq? token (vector-ref ticket 0))
+                  (vector-ref ticket 6) (vector-ref ticket 7)))
+        (cpu4-binding-fail 'invalid-state operation "expected the exact pending C4 WRITE ticket"))
+    ticket))
+(define (cpu4-o2-close-write! ticket)
+  (if (vector-ref ticket 7)
+      (begin
+        ;; The O2 plan has drained. A leave rejection is an invariant defect.
+        (if (not (= (cpu4-t4-native-leave (vector-ref ticket 4)) 0))
+            (cpu4-binding-fail-stop 70))
+        (vector-set! ticket 7 #f)))
+  (vector-set! cpu4-o2-active-update 0 #f)
+  #t)
+(define (cpu4-o2-abort-plan! ticket)
+  (if (vector-ref ticket 6)
+      (begin
+        ;; On native abort rejection the exact plan and WRITE remain rooted.
+        (o2-trainer-step-clear-abort-internal! (vector-ref ticket 6))
+        (vector-set! ticket 6 #f)))
+  (cpu4-o2-close-write! ticket))
+
+(define (cpu4-o2-update-prepare-internal! binding optimizer-value observation completed)
+  (let ((operation 'cpu4-o2-update-prepare!))
+    (if (vector-ref cpu4-o2-active-update 0)
+        (cpu4-binding-fail 'invalid-state operation "a C4 WRITE update is already pending"))
+    (if (not (and (m3t-exact-i64? completed) (>= completed 0) (< completed o2-i64-max)))
+        (cpu4-binding-fail 'invalid-argument operation "expected a valid completed-update count"))
+    (let* ((weight (cpu4-o2-observation-weight observation operation))
+           (record (cpu4-model-binding-check-internal binding))
+           (optimizer (cpu4-o2-optimizer! record optimizer-value operation))
+           (lease (vector-ref record 5))
+           (ticket (vector (vector 'cpu4-o2-update) binding optimizer-value optimizer lease
+                           (+ completed 1) #f #f)))
+      ;; Install cleanup before either publishing the ticket or acquiring WRITE.
+      (guard (caught
+               (#t
+                 (let ((pending (vector-ref cpu4-o2-active-update 0)))
+                   (if (and pending (eq? (vector-ref pending 4) lease))
+                       (cpu4-o2-abort-plan! pending)))
+                 (raise caught)))
+        (vector-set! cpu4-o2-active-update 0 ticket)
+        ;; Root publication may promote the ticket and its token.
+        (let ((canonical (vector-ref cpu4-o2-active-update 0)))
+          (g3c4-native-check (cpu4-t4-native-enter lease 2) operation)
+          (vector-set! canonical 7 #t)
+          (vector-set! canonical 6
+            (o2-trainer-step-clear-prepare-internal optimizer-value completed 1 weight))
+          (vector-ref canonical 0))))))
+
+(define (cpu4-o2-update-abort-internal! token)
+  (cpu4-o2-abort-plan! (cpu4-o2-update-ticket! token 'cpu4-o2-update-abort!)))
+
+(define (cpu4-o2-update-commit-internal! token)
+  (let* ((operation 'cpu4-o2-update-commit!)
+         (ticket (cpu4-o2-update-ticket! token operation))
+         (record (cpu4-model-binding-check-internal (vector-ref ticket 1)))
+         (optimizer (cpu4-o2-optimizer! record (vector-ref ticket 2) operation)))
+    (if (not (and (eq? optimizer (vector-ref ticket 3))
+                  (eq? (vector-ref record 5) (vector-ref ticket 4))))
+        (cpu4-binding-fail 'invalid-state operation "prepared optimizer or C4 lease differs"))
+    (let ((committed? #f))
+      (guard (caught (#t (if committed? (cpu4-binding-fail-stop 70) (raise caught))))
+        (o2-trainer-step-clear-commit-internal! (vector-ref ticket 6))
+        (set! committed? #t)
+        (vector-set! ticket 6 #f)
+        (cpu4-o2-close-write! ticket)
+        (vector-ref ticket 5)))))

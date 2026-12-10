@@ -1,0 +1,112 @@
+;;; After the shared masked microbatch fixture contributes one canonical grad set.
+(extern i64 update-moment ptr i64 i64 ptr i64 :real et_cpu4_o2_fixture_moment)
+(extern i64 update-fail-publication i64 :real et_cpu4_o2_fixture_fail_publication)
+(extern i64 update-plan-state i64 :real et_cpu4_o2_fixture_plan_state)
+(extern i64 update-storage ptr ptr i64 :real et_cpu4_o2_fixture_storage)
+(define (update-prepare observed completed)
+  (cpu4-o2-update-prepare-internal! caller-binding optimizer observed completed))
+(define (moment-plane kind)
+  (let ((widths '#(16 16 16 16 32 32 4 4 4 4 1024 4 4 16))
+        (result (make-vector 14 #f)))
+    (let loop ((index 0))
+      (if (< index 14)
+          (let* ((length (* 4 (vector-ref widths index)))
+                 (bytes (make-bytevector length 0)))
+            (caller-check "canonical O2 moment read"
+              (= (update-moment native-optimizer index kind bytes length) 0))
+            (vector-set! result index bytes)
+            (loop (+ index 1)))))
+    result))
+(caller-check "capture original C4 and O2 storage identities"
+  (= (update-storage caller-lease native-optimizer 0) 0))
+(define first-before (moment-plane 0))
+(define second-before (moment-plane 1))
+(let verify-zero ((index 0))
+  (if (< index 14)
+      (let* ((first (vector-ref first-before index))
+             (second (vector-ref second-before index))
+             (zeros (make-bytevector (bytevector-length first) 0)))
+        (caller-check "initial canonical moments are zero"
+          (and (caller-same-bytes? first zeros) (caller-same-bytes? second zeros)))
+        (verify-zero (+ index 1)))))
+(define (update-unchanged)
+  (caller-check "failed or aborted update preserves counter and next factor"
+    (and (= (o2-native-optimizer-completed-updates native-optimizer) 0)
+         (= (o2-native-optimizer-schedule-factor-bits native-optimizer) 1056964608)))
+  (caller-check "O2 plan, stages and Scheme ticket drained"
+    (and (= (update-plan-state 0) 0) (not (vector-ref cpu4-o2-active-update 0))))
+  (caller-check "rollback leaves storage identities intact"
+    (= (update-storage caller-lease native-optimizer 1) 0))
+  (caller-check-snapshot original (caller-snapshot 0 1))
+  (caller-check-snapshot gradients (caller-snapshot 1 1))
+  (caller-check-snapshot first-before (moment-plane 0))
+  (caller-check-snapshot second-before (moment-plane 1))
+  (masked-check-idle))
+(define wrong-weight (make-bytevector 12 0))
+(bytevector-u8-set! wrong-weight 6 64)
+(bytevector-u8-set! wrong-weight 7 64)
+(caller-reject-at "foreign optimizer rejected before WRITE" 'invalid-argument 'cpu4-o2-update-prepare!
+  #f 0 (lambda () (cpu4-o2-update-prepare-internal! caller-binding (vector 'foreign) observation 0)))
+(caller-reject-at "wrong observation size rejected" 'shape-mismatch 'cpu4-o2-update-prepare!
+  #f 0 (lambda () (update-prepare (make-bytevector 11 0) 0)))
+(caller-reject-at "native O2 rejects stale update counter" 'invalid-state
+  'o2-trainer-step-clear-prepare-internal #f 0 (lambda () (update-prepare observation 1)))
+(update-unchanged)
+(caller-reject-at "native O2 rejects mismatched weight bits" 'invalid-state
+  'o2-trainer-step-clear-prepare-internal #f 0 (lambda () (update-prepare wrong-weight 0)))
+(update-unchanged)
+
+(caller-check "enter external READ" (= (cpu4-t4-native-enter caller-lease 1) 0))
+(define external-child (cpu4-t4-native-input caller-lease 3 3 0 0))
+(caller-check "external READ has live child" (not (null? external-child)))
+(caller-reject-at "live READ excludes WRITE" 'invalid-state 'cpu4-o2-update-prepare!
+  'g3c4-model-owner 2 (lambda () (update-prepare observation 0)))
+(caller-check "release external child" (= (cpu4-t4-native-release-input external-child) 0))
+(caller-check "release preserved external READ" (= (cpu4-t4-native-leave caller-lease) 0))
+
+(caller-check "inject late native O2 publication cut" (= (update-fail-publication 1) 0))
+(caller-reject-at "reject after preparing both I2 plans" 'internal
+  'o2-trainer-step-clear-prepare-internal #f 0 (lambda () (update-prepare observation 0)))
+(caller-check "clear native O2 failpoint" (= (update-fail-publication 0) 0))
+(update-unchanged)
+(define abandoned (update-prepare observation 0))
+(caller-check "42 staged tensors in exact prepared O2 plan" (= (update-plan-state 1) 0))
+(caller-check "prepared WRITE excludes C4 READ" (not (= (cpu4-t4-native-enter caller-lease 1) 0)))
+(caller-check "native I2 pins prevent early WRITE leave"
+  (not (= (cpu4-t4-native-leave caller-lease) 0)))
+(caller-reject-at "second prepare leaves exact ticket pending" 'invalid-state 'cpu4-o2-update-prepare!
+  #f 0 (lambda () (update-prepare observation 0)))
+(caller-check "prepared plan keeps O2 busy" (< (o2-native-optimizer-completed-updates native-optimizer) 0))
+(caller-reject-at "forged abort ticket rejected" 'invalid-state 'cpu4-o2-update-abort!
+  #f 0 (lambda () (cpu4-o2-update-abort-internal! (vector 'cpu4-o2-update))))
+(caller-check "abort releases exact prepared plan" (cpu4-o2-update-abort-internal! abandoned))
+(caller-reject-at "aborted ticket cannot commit" 'invalid-state 'cpu4-o2-update-commit!
+  #f 0 (lambda () (cpu4-o2-update-commit-internal! abandoned)))
+(update-unchanged)
+
+(define updated (update-prepare observation 0))
+(caller-check "single committed update" (= (cpu4-o2-update-commit-internal! updated) 1))
+(caller-check "prepared storage drained after commit" (= (update-plan-state 0) 0))
+(caller-check "commit keeps canonical C4 and O2 storage identities"
+  (= (update-storage caller-lease native-optimizer 1) 0))
+(caller-check "counter and next warmup factor advance once"
+  (and (= (o2-native-optimizer-completed-updates native-optimizer) 1)
+       (= (o2-native-optimizer-schedule-factor-bits native-optimizer) 1065353216)))
+(caller-check "atomic reset leaves every I2 gradient absent"
+  (= (o2-native-optimizer-require-absent-gradients native-optimizer) 0))
+(caller-reject-at "consumed ticket cannot commit" 'invalid-state 'cpu4-o2-update-commit!
+  #f 0 (lambda () (cpu4-o2-update-commit-internal! updated)))
+(caller-reject-at "another WRITE requires a new contribution" 'invalid-state
+  'o2-trainer-step-clear-prepare-internal #f 0 (lambda () (update-prepare observation 1)))
+(masked-check-idle)
+
+(define new-values (caller-snapshot 0 0))
+(define new-first (moment-plane 0))
+(define new-second (moment-plane 1))
+(let report-update ((index 0))
+  (if (< index 14)
+      (begin
+        (caller-report "UPDATED" index (vector-ref new-values index))
+        (caller-report "FIRST" index (vector-ref new-first index))
+        (caller-report "SECOND" index (vector-ref new-second index))
+        (report-update (+ index 1)))))

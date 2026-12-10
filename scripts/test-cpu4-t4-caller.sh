@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-out=${1:?usage: test-cpu4-t4-caller.sh FRESH_EVIDENCE_DIR [host|normal|sanitize] [seeded|masked]}
+out=${1:?usage: test-cpu4-t4-caller.sh FRESH_EVIDENCE_DIR [host|normal|sanitize] [seeded|masked|update]}
 mode=${2:-host}
 suite=${3:-seeded}
 cd "$PROJECT_ROOT"
@@ -19,7 +19,7 @@ pass_prefix="CPU4 T4 CALLER PASS"
 includes=() host_args=() run_args=() extra_sources=()
 case "$suite" in
   seeded) ;;
-  masked)
+  masked|update)
     fixture="$PROJECT_ROOT/tests/cpu4_masked_caller"
     oracle="$fixture/check_masked.py"
     pass_prefix="CPU4 MASKED CALLER PASS"
@@ -28,6 +28,16 @@ case "$suite" in
     includes=(-I "$out/d2" -I "$PROJECT_ROOT/internal/d2/lib" -I "$PROJECT_ROOT/internal/t2/lib")
     host_args=("$out/d2/cpu4_d2_dataset.esk")
     extra_sources=(native/d2_native.c native/indexed_cross_entropy.c native/l3s_masked_objective_provider.c)
+    includes+=(-I "$fixture")
+    if [[ "$suite" == update ]]; then
+      fixture="$PROJECT_ROOT/tests/cpu4_o2_update"
+      oracle="$fixture/check_update.py"
+      pass_prefix="CPU4 O2 UPDATE PASS"
+      host_args+=(update)
+      extra_sources+=(native/o2_optimizer.c native/o2_wave2_package_bridge.c
+        tests/cpu4_o2_update/fixture.c)
+      flags+=(-DET_TR3_O2_STEP_CLEAR_NATIVE -DET_O2_TESTING)
+    fi
     if [[ "$mode" != host ]]; then
       mkdir "$out/corpus"
       python3 -E -B - "$out/corpus" <<'PY_CORPUS'
@@ -41,14 +51,17 @@ PY_CORPUS
       run_args=("$out/corpus")
     fi
     ;;
-  *) die 'expected seeded or masked' ;;
+  *) die 'expected seeded, masked or update' ;;
 esac
 
 case "$mode" in
   host)
     cc=${CC:-clang}
     "$cc" --version >"$out/compiler.txt"
-    if [[ "$suite" == masked ]]; then extra_sources+=(native/i64_tensor.c); fi
+    if [[ "$suite" != seeded ]]; then extra_sources+=(native/i64_tensor.c); fi
+    if [[ "$suite" == update ]]; then
+      flags+=(-DET_O2_NATIVE_HELPERS_ONLY -DET_TR3_O2_STEP_CLEAR_BRIDGE)
+    fi
     "$cc" "${flags[@]}" -O2 -shared -Wl,-z,defs -DET_CPU4_T4_HOST_TEST \
       src/eshkol_transformer/{m3t_f32_integration,g3c4_model_owner,cpu4_training_transport}.c \
       native/{kernel_abi,n3k_primitives_provider,n2_primitives_provider,a2_attention_provider}.c \
@@ -80,6 +93,7 @@ case "$mode" in
       case "$input" in
         native/i2_wave2_package_bridge.c) extra=(-DET_I2_NATIVE_HELPERS_ONLY -DET_G3C4_I2_CONSTRUCTION_PRIVATE) ;;
         native/p1_identity.c) extra=(-DET_P1_TRUSTED_BUILD=1) ;;
+        native/o2_wave2_package_bridge.c) extra=(-DET_O2_NATIVE_HELPERS_ONLY -DET_TR3_O2_STEP_CLEAR_BRIDGE) ;;
       esac
       object="$out/objects/${input//\//_}"
       "$cc" "${flags[@]}" "${optimization[@]}" "${extra[@]}" -MMD -MF "$object.d" \
@@ -103,7 +117,7 @@ case "$mode" in
     if grep -F "$PROJECT_ROOT/internal/p1/lib/transformer/module.esk" "$out/caller.d"; then
       die 'unexpected ordinary P1 module in the CPU4 caller fixture'
     fi
-    if [[ "$suite" == masked ]]; then
+    if [[ "$suite" != seeded ]]; then
       grep -F "$out/d2/cpu4_d2_dataset.esk" "$out/caller.d" >/dev/null
       grep -F "$PROJECT_ROOT/internal/t2/lib/transformer/tokenizer_internal.esk" "$out/caller.d" >/dev/null
       if grep -F "$PROJECT_ROOT/internal/t1/lib/transformer/tokenizer_internal.esk" "$out/caller.d"; then
