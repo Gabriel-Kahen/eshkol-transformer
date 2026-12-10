@@ -3,7 +3,7 @@ set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 verify_toolchain
-for command in ar cmp diff env grep python3 realpath strings timeout; do
+for command in ar awk cmp diff env grep python3 realpath strings tail timeout; do
   require_command "${command}"
 done
 [[ $# -le 1 ]] || die "usage: $0 [FRESH_OUTPUT_DIRECTORY]"
@@ -63,10 +63,9 @@ for variant in a b last-tie sanitized; do
   fi
   grep -F 'E3ROW' "${evidence}/strings.txt" >/dev/null ||
     die "uniform frame observer is absent from ${variant}"
-  if grep -E '^[[:space:]]*[0-9a-fA-F]+[[:space:]]+GLOBAL[[:space:]].*[[:space:]]et_i2_test_' \
-      "${evidence}/readelf-symbols.txt" >/dev/null; then
+  awk '$5 != "LOCAL" && $8 ~ /^et_i2_test_/ { print; escaped = 1 }
+       END { exit escaped }' "${evidence}/readelf-symbols.txt" ||
     die "I2 fault hooks escaped uniform package localization"
-  fi
 done
 generated="${out}/.e3-uniform-generated/source/e3_d2_dataset.esk"
 for variant in a b; do
@@ -173,17 +172,31 @@ for variant in a b poison sanitized; do
 done
 cmp "${out}/transcript-a.json" "${out}/transcript-b.json"
 cmp "${out}/transcript-a.json" "${out}/transcript-poison.json"
-if ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE "${q0_python}" -B \
+cmp "${out}/transcript-a.json" "${out}/transcript-sanitized.json"
+cmp "${out}/roles-a.tsv" "${out}/roles-last-tie.tsv"
+python3 -B - "${out}/observed-a.json" "${out}/observed-last-tie.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+from tests.e3_private.parse_uniform_observation import compare_last_tie
+
+compare_last_tie(*(json.loads(Path(name).read_bytes()) for name in sys.argv[1:]))
+PY
+verify_status=0
+ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE "${q0_python}" -B \
   -m tests.e3_native_parity.verify_observation \
   --reference "${out}/reference-a.json" --case uniform-zero \
   --observed "${out}/observed-last-tie.json" \
   --roles "${out}/roles-last-tie.tsv" \
   --transcript "${out}/transcript-last-tie.json" \
-  >"${out}/verify-last-tie.stdout" 2>"${out}/verify-last-tie.stderr"; then
-  die "compiled last-tie mutant survived"
-fi
-[[ ! -e "${out}/transcript-last-tie.json" ]] ||
+  >"${out}/verify-last-tie.stdout" 2>"${out}/verify-last-tie.stderr" || verify_status=$?
+printf '%d\n' "${verify_status}" >"${out}/verify-last-tie.exit"
+[[ "${verify_status}" == 1 && ! -s "${out}/verify-last-tie.stdout" ]] ||
+  die "last-tie verifier did not return the expected failure"
+[[ ! -e "${out}/transcript-last-tie.json" && ! -L "${out}/transcript-last-tie.json" ]] ||
   die "failed last-tie mutant published a transcript"
-grep -F 'correct_f32' "${out}/verify-last-tie.stderr" >/dev/null ||
-  die "last-tie mutant failed outside the genuine correctness row"
+expected_failure='tests.e3_reference.transcript.TranscriptError: batches[0].correct_f32: target/argmax wiring mismatch'
+[[ "$(tail -n 1 "${out}/verify-last-tie.stderr")" == "$expected_failure" ]] ||
+  die "last-tie mutant failed outside the first correctness assertion"
 printf 'E3 compiled zero-state uniform tie transcript and mutant passed\n'

@@ -1353,7 +1353,7 @@ The 112-file discovery seal is
 supported compiled runtime gate remain required; no sanitizer acceptance is
 claimed, and the independent upstream foreign-pointer repair remains pending.
 
-An isolated E3 uniform-tie source candidate uses a checksummed C1 zero-state
+A bounded E3 uniform-tie candidate uses a checksummed C1 zero-state
 container for the real seed-1729 M3 model before frame binding. Its dedicated
 noninstalled tuple retains the ordinary E3 entry and compares all 21 emitted
 roles, CE, state, four metrics, counts and saved D2 cursor against a separate
@@ -1361,10 +1361,14 @@ six-zero-byte D1/D2 reference. The `>=` last-tie mutant and five I2 fault/census
 hooks are confined to the test build. Checksum, provider, shape and tie
 rejection plus an authentic copy-builder preparation allocation failure must
 preserve original parameter identities, values and owners before a successful
-zero-state retry. Local Q0/static controls pass; exact emitted tuple manifests,
-independent source review, and supported normal/repeat, poison and sanitizer
-execution remain pending. This supplies no §9 N3/M2 compiled acceptance or
-target-offset, wrong-axis, finite-boundary or overflow proof.
+zero-state retry. The current port carries the file paths through the boxed
+private call, checks the first model's initializer successor, and matches the
+driver's 34-byte D2 cursor limit. Re-execution of the sealed historical
+`1d916ffd` binaries against the corrected Q0 oracle produced matching
+normal/repeat, poison and sanitizer comparison reports. All 1,536 logits
+were zero per run. The last-tie binary changed accuracy from 1 to 0 with
+identical role words and non-correctness outputs. Fresh package and linked
+qualification on the current source closure remains pending.
 
 The separate E3 N3 zero-model source candidate on the exact `a64caf9a7`
 union uses the registered M3 tree's 14 unique CPU/f32 owners and one
