@@ -1,0 +1,52 @@
+;;; Private CPU4 D2 checkpoint component. Load the C2 pair and D2 idle helpers.
+(define cpu4-d2-raw-fingerprint
+  "sha256:eshkol-byte-tokenizer-v1:aabb31f49216963582383a00fd2e85d7c20b658d5bef0e7945344ed6bfe50704")
+
+(define (cpu4-d2-idle-core dataset operation)
+  (let* ((state (d2-open-dataset-state dataset operation))
+         (core (vector-ref state 6)))
+    (if (not (and (d2-core-state-valid? core 'd2-dataset-state)
+                  (= (vector-ref core 3) 256) (= (vector-ref core 4) 1)
+                  (= (vector-ref core 5) 4) (>= (vector-ref core 9) 68)
+                  (string=? (vector-ref core 2) cpu4-d2-raw-fingerprint)))
+        (d2-fail 'unsupported operation "expected a raw-byte CPU4 N1/T4/V256 dataset"))
+    (tr3-d2-source-idle! state operation)
+    (tr3-d2-native-idle! (vector-ref state 1) operation)
+    core))
+
+(define (cpu4-d2-detach-current core operation)
+  (d2-with-core-errors
+    (lambda ()
+      (let* ((cursor (d2-core-cursor-snapshot core))
+             (decoded (d2-core-cursor-decode cursor)))
+        (if (not (and (d2-core-state-identity=? core decoded)
+                      (= (vector-ref core 15) (vector-ref decoded 15))))
+            (d2-fail 'invalid-state operation "captured CPU4 cursor differs from the live state"))
+        cursor))))
+
+(define (cpu4-d2-cursor-capture-internal dataset)
+  (let ((operation 'cpu4-d2-cursor-capture))
+    (cpu4-d2-detach-current (cpu4-d2-idle-core dataset operation) operation)))
+
+(define (cpu4-d2-cursor-restore-internal! dataset cursor)
+  (cpu4-d2-idle-core dataset 'cpu4-d2-cursor-restore!)
+  ;; D2 validates the complete file identity and checksum before changing position.
+  (d2-token-dataset-seek! dataset cursor))
+
+(define (cpu4-d2-checked-pair current epoch operation)
+  (let ((request (vector current epoch cpu4-d2-raw-fingerprint 256 operation #f)))
+    (c2-d2-cursor-pair-internal request)
+    (vector-ref request 5)))
+
+(define (cpu4-d2-cursor-pair-capture-internal dataset epoch)
+  (let* ((operation 'cpu4-d2-cursor-pair-capture)
+         (core (cpu4-d2-idle-core dataset operation)))
+    (cpu4-d2-checked-pair (cpu4-d2-detach-current core operation) epoch operation)))
+
+(define (cpu4-d2-cursor-pair-restore-internal! dataset current epoch)
+  (let ((operation 'cpu4-d2-cursor-pair-restore!))
+    (cpu4-d2-idle-core dataset operation)
+    (let ((pair (cpu4-d2-checked-pair current epoch operation)))
+      ;; C2 proves that both cursors describe one dataset. D2 checks that
+      ;; the detached current cursor matches this exact live dataset.
+      (d2-token-dataset-seek! dataset (vector-ref pair 3)))))

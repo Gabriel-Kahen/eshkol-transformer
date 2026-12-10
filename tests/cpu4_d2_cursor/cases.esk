@@ -1,0 +1,128 @@
+;;; Shared cursor tests. The fixture supplies caller-owned D2 datasets.
+(extern i64 cursor-view-match ptr i64 i64 i64 ptr i64 :real et_d2_test_view_match_v1)
+(define cursor-checks 0)
+(define (cursor-check label value)
+  (if value
+      (set! cursor-checks (+ cursor-checks 1))
+      (begin (display "CPU4 D2 CURSOR FAIL: ") (display label) (newline) (exit 1))))
+(define (cursor-reject label category operation body)
+  (let ((caught (guard (failure (#t failure)) (body) #f)))
+    (cursor-check label
+      (and (transformer-error? caught)
+           (eq? category (transformer-error-category caught))
+           (eq? operation (transformer-error-operation caught))))))
+(define (cursor-same-position label expected)
+  (cursor-check label
+    (d2-core-bytes=? expected (cpu4-d2-cursor-capture-internal cursor-dataset))))
+(define (cursor-expected values width)
+  (let ((bytes (make-bytevector (* width (vector-length values)) 0)))
+    (let loop ((index 0))
+      (if (< index (vector-length values))
+          (begin
+            (d2-core-store-unsigned-le! bytes (* width index) width (vector-ref values index))
+            (loop (+ index 1)))))
+    bytes))
+(define (cursor-check-row batch)
+  (let ((inputs (cursor-expected '#(7 2 9 5) 8))
+        (targets (cursor-expected '#(2 9 5 1) 8))
+        (mask (cursor-expected '#(1 1 1 1) 1)))
+    (d2-token-tensor-with-view-internal (d2-token-batch-inputs batch)
+      (lambda (view) (cursor-check "exact next input row"
+         (= (cursor-view-match view 1 4 1 inputs 32) 1))))
+    (d2-token-tensor-with-view-internal (d2-token-batch-targets batch)
+      (lambda (view) (cursor-check "exact next target row"
+         (= (cursor-view-match view 1 4 1 targets 32) 1))))
+    (d2-token-tensor-with-view-internal (d2-token-batch-loss-mask batch)
+      (lambda (view) (cursor-check "exact next mask"
+         (= (cursor-view-match view 1 4 2 mask 4) 1))))))
+(define (cursor-report name data)
+  (let ((digits "0123456789abcdef"))
+    (display "CURSOR ") (display name) (display " ")
+    (let loop ((index 0))
+      (if (< index (bytevector-length data))
+          (let ((value (bytevector-u8-ref data index)))
+            (display (string-ref digits (quotient value 16)))
+            (display (string-ref digits (modulo value 16)))
+            (loop (+ index 1)))))
+    (newline)))
+
+(define epoch (cpu4-d2-cursor-capture-internal cursor-dataset))
+(define first (d2-token-dataset-next-batch cursor-dataset))
+(cursor-reject "live batch excludes capture" 'invalid-state 'cpu4-d2-cursor-capture
+  (lambda () (cpu4-d2-cursor-capture-internal cursor-dataset)))
+(cursor-reject "live batch excludes restore" 'invalid-state 'cpu4-d2-cursor-restore!
+  (lambda () (cpu4-d2-cursor-restore-internal! cursor-dataset epoch)))
+(d2-token-tensor-with-view-internal (d2-token-batch-inputs first)
+  (lambda (view)
+    (cursor-reject "active D2 borrow excludes pair capture"
+      'invalid-state 'cpu4-d2-cursor-pair-capture
+      (lambda () (cpu4-d2-cursor-pair-capture-internal cursor-dataset epoch)))))
+(cursor-check "caller releases first batch" (d2-token-batch-release! first))
+(define middle (cpu4-d2-cursor-capture-internal cursor-dataset))
+(define pair (cpu4-d2-cursor-pair-capture-internal cursor-dataset epoch))
+(cursor-check "accepted detached C2 pair with current ordinal one and epoch start zero"
+  (and (eq? (vector-ref pair 0) 'c2-dataset-cursor-pair)
+       (= (vector-ref pair 7) 3) (= (vector-ref pair 8) 1) (= (vector-ref pair 9) 0)
+       (d2-core-bytes=? middle (vector-ref pair 3))
+       (d2-core-bytes=? epoch (vector-ref pair 4))))
+(define copied-epoch (bytevector-copy epoch 0 (bytevector-length epoch)))
+(bytevector-u8-set! epoch 0 0)
+(cursor-check "pair owns its detached epoch copy"
+  (d2-core-bytes=? copied-epoch (vector-ref pair 4)))
+(set! epoch copied-epoch)
+
+(define foreign (cpu4-d2-cursor-capture-internal foreign-dataset))
+(cursor-reject "other corpus rejected by D2 seek" 'invalid-argument 'token-dataset-seek!
+  (lambda () (cpu4-d2-cursor-pair-restore-internal! cursor-dataset foreign foreign)))
+(cursor-same-position "foreign pair leaves current position unchanged" middle)
+(cursor-reject "inconsistent pair rejected by C2" 'corrupt-data 'cpu4-d2-cursor-pair-restore!
+  (lambda () (cpu4-d2-cursor-pair-restore-internal! cursor-dataset middle foreign)))
+(cursor-reject "reversed pair rejected by C2" 'corrupt-data 'cpu4-d2-cursor-pair-restore!
+  (lambda () (cpu4-d2-cursor-pair-restore-internal! cursor-dataset epoch middle)))
+(define corrupt (bytevector-copy middle 0 (bytevector-length middle)))
+(define final-byte (- (bytevector-length corrupt) 1))
+(bytevector-u8-set! corrupt final-byte (modulo (+ 1 (bytevector-u8-ref corrupt final-byte)) 256))
+(cursor-reject "cursor checksum rejection remains structured" 'corrupt-data 'token-dataset-seek!
+  (lambda () (cpu4-d2-cursor-restore-internal! cursor-dataset corrupt)))
+(cursor-reject "pair checksum rejection remains structured" 'corrupt-data 'cpu4-d2-cursor-pair-restore!
+  (lambda () (cpu4-d2-cursor-pair-restore-internal! cursor-dataset corrupt epoch)))
+(cursor-same-position "corrupt and reversed cursors leave current position unchanged" middle)
+(cursor-reject "different dataset profile rejected" 'unsupported 'cpu4-d2-cursor-capture
+  (lambda () (cpu4-d2-cursor-capture-internal wrong-profile-dataset)))
+
+(define second (d2-token-dataset-next-batch cursor-dataset))
+(cursor-check-row second)
+(cursor-check "caller releases second row" (d2-token-batch-release! second))
+(cursor-check "caller releases third row"
+  (d2-token-batch-release! (d2-token-dataset-next-batch cursor-dataset)))
+(cursor-check "dataset enters EOS" (d2-token-dataset-end? (d2-token-dataset-next-batch cursor-dataset)))
+(define eos (cpu4-d2-cursor-capture-internal cursor-dataset))
+(let ((finished (cpu4-d2-cursor-pair-capture-internal cursor-dataset epoch)))
+  (cursor-check "valid pair can retain EOS as current position"
+    (and (= (vector-ref finished 8) 3) (= (vector-ref finished 9) 0))))
+(cursor-reject "EOS cannot serve as epoch-start anchor" 'invalid-state 'cpu4-d2-cursor-pair-capture
+  (lambda () (cpu4-d2-cursor-pair-capture-internal cursor-dataset eos)))
+(cursor-same-position "failed EOS pair leaves current position unchanged" eos)
+(cursor-check "restore accepted pair from EOS"
+  (cpu4-d2-cursor-pair-restore-internal! cursor-dataset (vector-ref pair 3) (vector-ref pair 4)))
+(define replay (cpu4-d2-cursor-capture-internal cursor-dataset))
+(cursor-same-position "re-encoded cursor is byte-identical" middle)
+(define replayed (d2-token-dataset-next-batch cursor-dataset))
+(cursor-check-row replayed)
+(cursor-check "caller releases replayed row" (d2-token-batch-release! replayed))
+(cursor-check "standalone cursor restore accepted" (cpu4-d2-cursor-restore-internal! cursor-dataset middle))
+(cursor-same-position "standalone seek agrees with pair staging" middle)
+
+(cursor-check "matching newly opened receiver accepts the detached pair"
+  (cpu4-d2-cursor-pair-restore-internal! reopened-dataset (vector-ref pair 3) (vector-ref pair 4)))
+(cursor-check "new receiver encodes the exact retained cursor"
+  (d2-core-bytes=? middle (cpu4-d2-cursor-capture-internal reopened-dataset)))
+(define reopened-row (d2-token-dataset-next-batch reopened-dataset))
+(cursor-check-row reopened-row)
+(cursor-check "caller releases reopened row" (d2-token-batch-release! reopened-row))
+(cursor-same-position "reopened receiver cannot advance the original dataset" middle)
+
+(cursor-report "EPOCH" epoch)
+(cursor-report "MIDDLE" middle)
+(cursor-report "EOS" eos)
+(cursor-report "REPLAY" replay)

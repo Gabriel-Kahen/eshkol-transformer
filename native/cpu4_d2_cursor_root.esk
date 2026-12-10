@@ -1,0 +1,5 @@
+;;; Source-private D2 checkpoint component; one D2 identity universe.
+(load "d2_wave2_root.esk")
+(load "c2_d2_cursor_pair_extension.esk")
+(load "tr3_c_d2_restore_extension.esk")
+(load "cpu4_d2_cursor_extension.esk")

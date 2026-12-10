@@ -206,8 +206,11 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   checks an independent masked-loss oracle and atomic failure recovery.
   The private [O2 WRITE handoff](CPU4_O2_UPDATE.md) stages one atomic update
   and clear on those same canonical handles. Its host gate checks all
-  parameter and moment words, rollback, and retry. Genuine AOT
-  qualification and trainer integration are separate gates.
+  parameter and moment words, rollback, and retry. The private
+  [D2 cursor leaf](CPU4_D2_CURSOR.md) validates detached current/epoch bytes
+  and replays a nonzero position after EOS through the existing checked seek.
+  Full C2 resume requires the authenticated CPU4 trainer control producer
+  and joint component transaction. Genuine AOT qualification remains separate.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
