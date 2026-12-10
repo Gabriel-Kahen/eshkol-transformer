@@ -65,6 +65,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   occurrence 2. The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-9-l3s-preinvoke-candidate)
   is pending qualified execution and result review.
 
+- **E3 R1 Stage 10 correctness preinvoke** ports the independently reviewed
+  site 7, ordinal 0 selector for occurrences 1 and 2. The native witness
+  requires successful L3S reduction and zero correctness dispatch at denial.
+  The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-10-correctness-preinvoke-candidate)
+  is pending qualified execution and result review.
+
 - **E3 R1 Stage 12 publication precommit** has a guarded source candidate
   for site 2, ordinal 0, occurrence 1. The native predecessor exercises
   the denial before the first write and compares all six publication

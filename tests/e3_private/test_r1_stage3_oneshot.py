@@ -34,12 +34,13 @@ class FaultOneShotSourceTest(unittest.TestCase):
         expression = parser.function_expression(DRIVER.read_text(), 'e3-test-fault-one-shot?')
         actual = {
             (site, ordinal, occurrence)
-            for site, ordinal, occurrence in product(range(7), range(21), range(4))
+            for site, ordinal, occurrence in product(range(8), range(21), range(4))
             if parser.eval_probe(expression, {
                 'site': site, 'ordinal': ordinal, 'occurrence': occurrence})
         }
         self.assertEqual(actual, {
-            (2, 0, 1), (4, 7, 1), (5, 0, 1), (5, 0, 2), (6, 0, 1), (6, 0, 2)})
+            (2, 0, 1), (4, 7, 1), (5, 0, 1), (5, 0, 2), (6, 0, 1), (6, 0, 2),
+            (7, 0, 1), (7, 0, 2)})
 
     def test_stage3_site4_ordinal7_uses_bounded_report(self):
         driver = DRIVER.read_text()
@@ -66,10 +67,10 @@ class FaultOneShotSourceTest(unittest.TestCase):
             '(e3-test-retention-report 1024 present?)', 1)
         self.assertFalse(isolated(mutant))
 
-    def test_stage8_and_stage9_check_occurrence_and_teardown(self):
+    def test_two_occurrence_matrices_check_occurrence_and_teardown(self):
         driver = DRIVER.read_text()
         self.assertTrue(isolated(driver))
-        for stage, site in ((8, 5), (9, 6)):
+        for stage, site in ((8, 5), (9, 6), (10, 7)):
             with self.subTest(stage=stage):
                 runtime = (DRIVER.parent / f'r1_stage{stage}_runtime.esk').read_text()
                 tag = f'e3-r1-stage{stage}-one-shot-v1'
