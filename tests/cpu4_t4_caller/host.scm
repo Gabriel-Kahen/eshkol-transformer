@@ -41,6 +41,7 @@
               (match form
                 (('extern _ name _ ...) (if (memq name names) (eval form (current-module))))
                 (('define (name _ ...) _ ...) (if (memq name names) (eval form (current-module))))
+                (('define name _) (if (memq name names) (eval form (current-module))))
                 (('define-syntax name _ ...) (if (memq name names) (eval form (current-module))))
                 (_ #f))
               (loop (read input))))))))

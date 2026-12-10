@@ -37,8 +37,7 @@ def derivative(parameters, row, column):
         values[column] = value
 
 
-def main(path):
-    report = transcript(path, {"OBS": [3], "OBS-DETACHED": [3]}, "CPU4 MASKED CALLER PASS")
+def check_masked(report):
     if report["OBS"] != report["OBS-DETACHED"]:
         raise ValueError("masked observation changed after D2 and C4 release")
     parameters = [[reference.from_bits(word) for word in row] for row in report["VALUE"]]
@@ -56,6 +55,11 @@ def main(path):
     )
     print(f"CPU4 MASKED ORACLE PASS weight={weight} observation-words=3 gradients=1192 "
           f"max-observation-error={observation_error:.9g} max-gradient-error={gradient_error:.9g}")
+
+
+def main(path):
+    report = transcript(path, {"OBS": [3], "OBS-DETACHED": [3]}, "CPU4 MASKED CALLER PASS")
+    check_masked(report)
 
 
 if __name__ == "__main__":

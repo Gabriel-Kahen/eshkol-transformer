@@ -68,6 +68,8 @@
         (else (d2-fail 'invalid-argument operation "foreign host view"))))
 
 (load (string-append project "/native/cpu4_masked_microbatch_extension.esk"))
+(define with-update? (> (length (command-line)) 4))
+(if with-update? (load (string-append project "/tests/cpu4_o2_update/host.scm")))
 (load (string-append project "/tests/cpu4_masked_caller/masked_cases.esk"))
 (define denied
   (guile-guard (caught (#t caught))
@@ -78,9 +80,16 @@
   (and (eq? denied guard-denied) (= (masked-live-borrows) 0)
        (= (vector-ref state 15) 0)))
 (masked-check-plane inputs 32 0 expected-input)
+(if with-update?
+    (begin
+      (update-host-guard-and-roster!)
+      (update-host-commit-denial!)
+      (load (string-append project "/tests/cpu4_o2_update/update_cases.esk"))
+      (caller-check "WRITE publication promotion exercised across failure, abort, and commit"
+        (>= ticket-promotions 6))))
 (caller-check "host caller still owns batch release" (= (host-batch-release dataset generation) 0))
 (caller-check "host caller still owns dataset close" (= (host-dataset-close dataset) 0))
 (caller-check "canonical lease prepare-release" (= (fixture-prepare-release caller-lease) 0))
 (caller-check "canonical lease commit-release" (= (fixture-commit-release caller-lease) 0))
 (caller-report "OBS-DETACHED" 0 observation)
-(display "CPU4 MASKED CALLER PASS HOST checks=") (display caller-checks) (newline)
+(display (if with-update? "CPU4 O2 UPDATE PASS HOST checks=" "CPU4 MASKED CALLER PASS HOST checks=")) (display caller-checks) (newline)

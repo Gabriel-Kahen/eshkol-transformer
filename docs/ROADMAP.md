@@ -204,7 +204,10 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   The Eshkol D2 caller closes scoped borrows before its READ frame and uses
   exact L3S weight bits to contribute all 14 gradients. Host execution
   checks an independent masked-loss oracle and atomic failure recovery.
-  Genuine AOT qualification and trainer integration are separate gates.
+  The private [O2 WRITE handoff](CPU4_O2_UPDATE.md) stages one atomic update
+  and clear on those same canonical handles. Its host gate checks all
+  parameter and moment words, rollback, and retry. Genuine AOT
+  qualification and trainer integration are separate gates.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)

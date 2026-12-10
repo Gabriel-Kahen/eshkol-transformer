@@ -1,0 +1,17 @@
+(load "cpu4_o2_update_root.esk")
+(load "masked_setup.esk")
+(define paths
+  (let loop ((index 0))
+    (if (= index 14) '()
+        (cons (vector-ref g3c4-model-paths index) (loop (+ index 1))))))
+(define optimizer
+  (o2-public-optimizer-create
+    (list 'transformer-optimizer-config 1 0 '() 'adamw 'f32 'cpu '(none)
+          '(linear 2 5 "3e800000")
+          (list (list 'group paths "3c23d70a" "3f666666" "3f7fbe77" "322bcc77" "3dcccccd")))
+    (module-parameters caller-model)))
+(define native-optimizer (vector-ref (o2-require-optimizer 'cpu4-o2-fixture optimizer) 1))
+(load "masked_cases.esk")
+(load "update_cases.esk")
+(finish-masked-fixture! observation)
+(display "CPU4 O2 UPDATE PASS ESHKOL checks=") (display caller-checks) (newline)

@@ -1,0 +1,5 @@
+;;; Source-private CPU4 microbatch and O2 aggregate; no trainer state machine.
+(load "cpu4_masked_microbatch_root.esk")
+(load "o2_wave2_extension.esk")
+(load "tr3_o2_step_clear_extension.esk")
+(load "cpu4_o2_update_extension.esk")

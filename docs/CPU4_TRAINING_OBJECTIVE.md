@@ -69,5 +69,6 @@ C4, L2/L3S, and I2 paths. Guile supplies the Scheme identity and E1 adapters
 and a handler-installation denial double. The host oracle checks a padded row
 with two active targets, all three observation words, and all 1,192 canonical
 derivatives. The `normal` and `sanitize` modes stage the genuine Eshkol D2
-dataset and P1 binding for the scheduled pinned qualification. Optimizer,
-checkpoint, and installed training are separate gates.
+dataset and P1 binding for the scheduled pinned qualification. The
+[O2 WRITE handoff](CPU4_O2_UPDATE.md) consumes the gradients at the next
+boundary. Checkpoint and installed training have their own gates.
