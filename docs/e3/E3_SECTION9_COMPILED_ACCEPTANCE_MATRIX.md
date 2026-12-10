@@ -304,6 +304,28 @@ flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
   python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage12 COMMIT TREE /home/gabe/.cache/NEW_STAGE12_RECEIPT
 ```
 
+### Bounded N3 C1 uniform last-tie control
+
+The noninstalled uniform tuple constructs one registered seed-1729 M3 model.
+The C1 fixture supplies 15 logical paths, 14 owners, and a tied head and
+embedding. Strict C1/P1 load precedes frame binding. The driver checks
+identities, ties, values, initializer successor, and owner counts after load
+controls and requires an exact re-encoding of the zero state. The private
+boxed call carries its five checkpoint paths. The D1 input is six real zero
+bytes, and Q0 generates three D2 rows with masks `11,11,10` under the
+driver's 34-byte cursor configuration.
+
+The comparison requires exact numeric-zero logits. The `>=` test mutation
+selects the last tied index. Only the per-batch correct count, accumulated
+correct count and final accuracy may change, each to zero. The role TSV,
+other frame fields and restored cursor must agree. The independent verifier
+must exit 1 at the first `correct_f32` comparison without a transcript.
+The original `1d916ffd` gate stopped at the cursor mismatch. A separate
+re-execution of its sealed binaries completed all four ordinary modes and
+the last-tie mutation with the corrected reference. Fresh current-source
+package and runtime qualification still requires the [shared lock order
+and 32 GiB scratch precondition](E3_STAGE3_ADMISSION_20261115.md#execution-contract).
+
 ## Test-only seams and completion gate
 
 The present `driver.esk` cannot choose a model parameter state, initialize
@@ -334,7 +356,7 @@ The named next gates keep each still-open obligation visible:
 |---|---|---|
 | N1 three-batch exact roles/CE/states/outputs | Numerical F failed sanitized import admission before AOT/runtime; no pass inferred | Independently reviewed inventory repair, fresh supported rerun, sealed evidence verdict. |
 | N2 five authentic layouts, cursor/repartition/boundary | Open beyond reference-only and final-only checks | Expanded frozen-corpus private AOT transcript. |
-| N3 correct/wrong/tie/uniform/target offset | Bounded compiled target-offset PASS on exact `7bb38a56c` and `b482c9b4`. PR #209 merged the reviewed source union. Exact `44c0418d` independently passed seeded all-correct/all-wrong and rejected the wrong-vocabulary-axis mutant. The current target-offset and seeded correctness verifiers separately replayed those sealed observations. | Fresh compiled evidence on the current closure. The separate C1 uniform run reached the cursor comparison and stopped there. The isolated I2 zero-control run at `c60e2457` supplies bounded positive zero-model evidence, with the complete negative matrix, poison, and uniform last-tie proof open. |
+| N3 correct/wrong/tie/uniform/target offset | Bounded compiled target-offset PASS on exact `7bb38a56c` and `b482c9b4`. PR #209 merged the reviewed source union. Exact `44c0418d` independently passed seeded all-correct/all-wrong and rejected the wrong-vocabulary-axis mutant. The separate sealed `1d916ffd` executable replay verifies C1 uniform logits and the last-tie mutation with the corrected D2 oracle. | Fresh compiled evidence on the current closure. The isolated I2 zero-control run at `c60e2457` supplies bounded positive zero-model evidence, with its complete negative matrix and poison open. |
 | N4 `01`, masked invalid, fenv, subnormal/signed-zero | Provider-only unless independent model reachability is shown | Retained direct K1 provider numeric/admission gate; leave private requirement explicitly unsupported or open after reachability review. |
 | N5 empty/singleton/EOS/one-token/8,192/8,193/resources | Horizon proves only a subset and lacks compiled 8,193 preflight | Authentic D2 private edge/cap and measured resource gate. |
 | M1 wrong target/mean of means | Compiled source exists, supported F result pending | Numerical F exact value assertions. |

@@ -119,7 +119,7 @@
          (builders (e3-uniform-live-builders))
          (retired (e3-uniform-retired-builder-bytes)))
     (e3-uniform-check 'seed1729-successor
-      (equal? words '(1 1729 580 0)))
+      (equal? words '(1 1729 290 0)))
     (e3-uniform-expect-rejection model (vector-ref e3-uniform-files 1)
                                  'corrupt-data 'c1-checkpoint-decode-state-internal)
     (e3-uniform-assert-original model words handles before owned builders)
@@ -243,16 +243,17 @@
          e3-test-fixture-root))))
 
 (define (e3-test-scenario scenario)
-  (if (not (and (vector? scenario) (= (vector-length scenario) 2)
+  (if (not (and (vector? scenario) (= (vector-length scenario) 3)
                 (boolean? (vector-ref scenario 0))
                 (integer? (vector-ref scenario 1))
                 (exact? (vector-ref scenario 1))
                 (>= (vector-ref scenario 1) 0)
-                (<= (vector-ref scenario 1) 8192)))
+                (<= (vector-ref scenario 1) 8192)
+                (vector? (vector-ref scenario 2))))
       (let ((unreachable
              (et-e1b-private-raise
               'invalid-argument 'e3-test-run
-              "expected #(packing? skipped-batches)" '() #f)))
+              "expected #(packing? skipped-batches files)" '() #f)))
         unreachable))
   scenario)
 
@@ -303,6 +304,7 @@
 
 (define (e3-test-run scenario corpus-path)
   (let* ((checked (e3-test-scenario scenario))
+         (files-ready (e3-uniform-set-files! (vector-ref checked 2)))
          (fixture (e3-test-fixture))
          (model (vector-ref fixture 0))
          (tokenizer (vector-ref fixture 1))

@@ -1,11 +1,12 @@
 """Noninstalled uniform-tie tuple and private fault-hook boundaries."""
 
+from copy import deepcopy
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
-from tests.e3_private.parse_uniform_observation import MARKER, parse_uniform
+from tests.e3_private.parse_uniform_observation import MARKER, compare_last_tie, parse_uniform
 from tests.e3_private.test_numerical_tuple import frame_bytes, frame_lines
 
 
@@ -20,7 +21,11 @@ def lines(prefix: Path, suffix: str) -> list[str]:
 
 class UniformTupleTest(unittest.TestCase):
     def test_completed_state_marker_and_closed_frame_records(self) -> None:
-        frame = frame_bytes(frame_lines(3))
+        records = frame_lines(3)
+        for index, row in enumerate(records):
+            if "\tZ\t" in row:
+                records[index] = row.replace("3f800000", "00000000")
+        frame = frame_bytes(records)
         complete = MARKER + frame[:-len(b"E3-NUMERICAL-RUNTIME-PASS\n")] + (
             b"E3CURSOR\t00\t00\nE3-NUMERICAL-RUNTIME-PASS\n"
         )
@@ -32,14 +37,59 @@ class UniformTupleTest(unittest.TestCase):
             with self.subTest(malformed=malformed[-20:]):
                 with self.assertRaises(ValueError):
                     parse_uniform(malformed, 3, "00")
+        nonzero = complete.replace(b"\tZ\t1,2,256\t00000000",
+                                   b"\tZ\t1,2,256\t00000001", 1)
+        with self.assertRaisesRegex(ValueError, "uniform Z contains a nonzero"):
+            parse_uniform(nonzero, 3, "00")
+
+    def test_last_tie_requires_only_the_correctness_delta(self) -> None:
+        normal = {
+            "batches": [
+                {"ce_f32": ["40b17218"] * 2, "correct_f32": correct,
+                 "state_f32": ["40800000", "40000000", total]}
+                for correct, total in zip(
+                    ["40000000", "40000000", "3f800000"],
+                    ["40000000", "40800000", "40a00000"], strict=True)
+            ],
+            "final": {"metrics_f32": ["40b17218", "40a00000", "43800000", "3f800000"],
+                      "counters": [5, 3]},
+        }
+        mutant = deepcopy(normal)
+        for batch in mutant["batches"]:
+            batch["correct_f32"] = batch["state_f32"][2] = "00000000"
+        mutant["final"]["metrics_f32"][3] = "00000000"
+        compare_last_tie(normal, mutant)
+        with self.assertRaisesRegex(ValueError, "outside the expected correctness delta"):
+            compare_last_tie(normal, normal)
+        mutant["batches"][0]["ce_f32"][0] = "3f800000"
+        with self.assertRaisesRegex(ValueError, "outside the expected correctness delta"):
+            compare_last_tie(normal, mutant)
+
+    def test_uniform_paths_stay_inside_the_closed_package(self) -> None:
+        runtime = (ROOT / "tests/e3_private/uniform_runtime.esk").read_text()
+        driver = (ROOT / "tests/e3_private/uniform_driver.esk").read_text()
+        entry = driver.split("(define (e3-test-run scenario corpus-path)", 1)[1]
+        load_paths = "(files-ready (e3-uniform-set-files! (vector-ref checked 2)))"
+        self.assertIn("(vector (vector #t 0", runtime)
+        for index in range(3, 8):
+            self.assertIn(f"(uniform-argument arguments {index})", runtime)
+        self.assertNotIn("e3-uniform-set-files!", runtime)
+        self.assertNotIn("e3-uniform-set-files!", lines(UNIFORM, "public_exports"))
+        self.assertIn("(= (vector-length scenario) 3)", driver)
+        self.assertLess(entry.index(load_paths), entry.index("(fixture (e3-test-fixture))"))
 
     def test_exact_closed_manifest_topology(self) -> None:
         for suffix in (
             "native_objects", "defined_symbols", "public_exports",
-            "public_strings", "private_renames", "undefined_symbols",
+            "public_strings", "private_renames",
             "sanitized_added_undefined_symbols", "sanitized_absent_undefined_symbols",
         ):
             self.assertEqual(lines(UNIFORM, suffix), lines(BASE, suffix), suffix)
+        self.assertEqual(lines(UNIFORM, "undefined_symbols"), sorted(
+            lines(BASE, "undefined_symbols") + [
+                "eshkol_display_value", "eshkol_runtime_current_output_fp",
+                "eshkol_tail_transfer_slot", "fputc",
+            ]))
         source = lines(BASE, "source_closure")
         source[0] = "tests/e3_private/uniform_driver_root.esk"
         source.remove("native/e3_private_driver_root.esk")

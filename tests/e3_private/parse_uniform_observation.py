@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 from pathlib import Path
 import re
 
@@ -27,7 +28,30 @@ def parse_uniform(raw: bytes, batch_count: int, expected_cursor: str):
     if match is None or match.group(1) != match.group(2) or \
             match.group(1).decode("ascii") != expected_cursor:
         raise ValueError("uniform D2 saved cursor differs from exact reference")
-    return parse(body[:match.start()] + PASS, batch_count)
+    observed, roles = parse(body[:match.start()] + PASS, batch_count)
+    if any(word not in {"00000000", "80000000"}
+           for batch in observed["batches"] for word in batch["logits_f32"]):
+        raise ValueError("uniform Z contains a nonzero binary32 word")
+    return observed, roles
+
+
+def compare_last_tie(normal: dict[str, object], mutant: dict[str, object]) -> None:
+    """Require the last-index tie rule to change only correctness."""
+    batches = normal["batches"]
+    if ([batch["correct_f32"] for batch in batches]
+            != ["40000000", "40000000", "3f800000"]
+            or [batch["state_f32"][2] for batch in batches]
+            != ["40000000", "40800000", "40a00000"]
+            or normal["final"]["metrics_f32"][3] != "3f800000"
+            or normal["final"]["counters"] != [5, 3]):
+        raise ValueError("ordinary zero model did not count all five targets as correct")
+    expected = deepcopy(normal)
+    for batch in expected["batches"]:
+        batch["correct_f32"] = "00000000"
+        batch["state_f32"][2] = "00000000"
+    expected["final"]["metrics_f32"][3] = "00000000"
+    if mutant != expected:
+        raise ValueError("last-tie mutation changed fields outside the expected correctness delta")
 
 
 def main() -> None:
