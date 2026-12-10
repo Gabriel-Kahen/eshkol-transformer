@@ -5,9 +5,11 @@
 ;; D1 v1 fixed header, maximum fingerprint, records and SHA-256 trailer.
 (define data4-quality-receipt-manifest-limit (+ 96 192 (* 56 data4-max-tokens) 32))
 (define data4-quality-receipt-trailer
-  "quality-report-end\nchecksum-algorithm\tsha256\nchecksum\t")
+  "quality-report-end\nchecksum-algorithm\tsha256\n")
+(define data4-quality-receipt-checksum-key "checksum\t")
 (define data4-quality-receipt-trailer-size
-  (+ (string-length data4-quality-receipt-trailer) 65))
+  (+ (string-length data4-quality-receipt-trailer)
+     (string-length data4-quality-receipt-checksum-key) 65))
 (define data4-quality-receipt-format-line "format\teshkol-data4-quality-receipt\n")
 (define data4-quality-receipt-version-line "version\t1\t0\n")
 
@@ -76,7 +78,9 @@
            (prefix (t1-core-concat
                     (list header report (string->utf8 data4-quality-receipt-trailer)))))
       (t1-core-concat
-       (list prefix (string->utf8 (string-append (data4-quality-receipt-digest prefix) "\n")))))))
+       (list prefix (string->utf8
+                     (string-append data4-quality-receipt-checksum-key
+                                    (data4-quality-receipt-digest prefix) "\n")))))))
 
 ;; Return the exact verified native report. Reconstructing the canonical
 ;; envelope checks all fields, both digests and the framing byte for byte.
