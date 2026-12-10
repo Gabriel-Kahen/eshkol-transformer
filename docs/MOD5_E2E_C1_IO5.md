@@ -55,8 +55,9 @@ I2 1.2 descriptor and its `[8,16]`, `[16,16]`, `[16,32]` and `[32,16]`
 copy rows. [PR #265](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/265)
 merged the separate width-four C2 witness as `e34a6a8e3`, exercising nine
 parameters and 18 moments through the standard K2 profile. The
-[V=256 storage-copy candidate](#v256-storage-copy-candidate) passed focused
-native tests. Opt-in K2 work follows its admission.
+[V=256 storage-copy profile](#v256-storage-copy-candidate) provides the
+I2 1.3 descriptor used by the independently checked K2 package and the
+[V256 C2 witness](#v256-tied-and-untied-c2-continuation-witness).
 
 K2 admission alone cannot qualify a coherent C2 image for the V=16 decoder.
 [`c2-d2-cursor-pair-internal`](../native/c2_d2_cursor_pair_extension.esk)
@@ -95,17 +96,18 @@ live tied receiver would use one shared parameter and sum both gradient
 contributions into it. Each canonical parameter needs one O2 group assignment
 and two same-shape moments. The accepted I2 decode and SAVE copy seams and
 O2 reconstruction builder take bounded ranks and extents. This source supports
-reusing the detached owner path with the new shapes. Exact width-16 owner
-transfer, moment bytes, group options, schedule and release still need runtime
-evidence.
+reusing the detached owner path with the new shapes. The
+[V256 C2 run](#v256-tied-and-untied-c2-continuation-witness) checks exact owner
+transfer, moment and checkpoint bytes, schedule factors and release.
 
 The focused `scripts/test-mod5-v256-c2-inputs.sh` gate resolves X1 through the
 compiled Eshkol resolver and loads the serialized T1 identity through the
 trusted tokenizer loader. It checks all six native D2 input, target and mask
 views, compares the seven real cursor snapshots against the independent D2
 oracle, and seeks a separately opened reader to the two-update split for
-four byte-exact cursor and row replays. Compiled input verification, training
-and C2 owner restoration remain pending.
+four byte-exact cursor and row replays. The pinned AOT input run passed at
+`1bb2b298` with outer receipt index SHA-256
+`3f41bcbcd88da6b4b61fae0d34f254ec859706530fc7c62c7e4166643e25307f`.
 
 The private MOD5 V256 transfer bridge uses the same C1 path order to move
 exact binary32 parameter bits and prepare one normalized I2 gradient plan.
@@ -113,8 +115,9 @@ The tied layout sends eleven distinct destinations and routes the decoder's
 already summed gradient to canonical `head.weight`. The transfer gate
 checks all 10,544 untied and 6,448 tied words, rejects mismatched shapes,
 duplicate destinations, nonfinite gradients and stale contribution ordinals,
-and checks that rejected batches preserve all gradient state. The live
-Eshkol decoder and AdamW composition remains pending.
+and checks that rejected batches preserve all gradient state. The
+[live Eshkol decoder and AdamW gate](#live-v256-decoder-and-adamw-witness)
+qualifies those adapters with real backward and optimizer updates.
 
 ### Order of admission and evidence
 
@@ -191,7 +194,7 @@ its current cursor after two updates. The record gives independent cursor
 hashes through ordinal 6 for comparison with that reader. The fixture
 tests exercise the data formats, row boundaries, masks and oracle seek.
 Live X1 and D2 integration, tied and untied C2 LOAD/SAVE, and the training
-suffix remain runtime gates.
+suffix are covered by the [V256 C2 run](#v256-tied-and-untied-c2-continuation-witness).
 
 ### V256 cross-entropy gradient witness
 
@@ -216,8 +219,9 @@ On the pinned Ubuntu 22.04 and LLVM 21 toolchain, run the test with
 `MOD5_V256_GRADIENT_AOT_SLOT=1 bash tests/mod5/test-mod5-v256-gradient.sh FRESH_EVIDENCE_DIR`
 in an assigned build slot. The gate runs the compiled witness twice and
 compares its transcripts. The compiler-free fixture and oracle checks are
-complete. The supported AOT result and independent review remain open,
-along with K2 profile admission and C2/optimizer continuation.
+complete. The pinned AOT replay at `cc3f533e` passed all seven probes
+with outer receipt index SHA-256
+`841a8b45d0a45a40d01bcea0e819eb096a31402d26f6ac77f05fb934c4e125a1`.
 
 ## IO5 gate
 
@@ -354,14 +358,13 @@ existing K2 audit rejects both I2 1.2 and attempts to relabel its descriptor.
 Default K2 rejects all four new matrix requests at the capability check used
 by C2 before reconstruction.
 
-The next gate is an independently reviewed K2 profile with fixed provider
+The V256 continuation gate uses a K2 profile with fixed provider
 selection and an exact native descriptor, live K1 row and Eshkol report audit.
-The report must authenticate its process, live generation and provider profile
-when the existing public C2 LOAD path requires each authenticated staged model
-and optimizer descriptor. The supported C2 witness must prove tied and untied
-LOAD, byte-identical SAVE, owner release, and early rejection of a forged or
-stale report, a report from the default profile, and unlisted shapes. Native
-storage admission alone does not establish optimizer or training resume.
+The private witness uses the guarded C2 LOAD body to require each staged
+model and optimizer descriptor through a report bound to its process, live
+generation and provider profile. The pinned gate proves tied and untied LOAD,
+byte-identical SAVE, owner release and early rejection for forged, stale or
+wrong-profile reports and unlisted shapes.
 
 ### V=256 storage-copy candidate
 
@@ -385,7 +388,9 @@ default K2 audit, including relabeled variants. The optimized, repeated and
 ASan/UBSan/LSan V=256 K1 reports are 3,225 bytes with SHA-256
 `50e09d8e0bf757492e1a0c10aacaf58ba124d18f6e48b65cf3f21f41dd288ab6`.
 The combined build also checks the original I2 1.1 and I2 1.2 report hashes.
-Explicit K2 profile admission and tied/untied C2 LOAD/SAVE remain separate gates.
+The explicit K2 profile and tied/untied C2 LOAD/SAVE have separate
+[compiled package](K2_CAPABILITY_FACADE.md#private-mod5-width-16-v256-profile)
+and [persistence](#v256-tied-and-untied-c2-continuation-witness) evidence.
 
 
 ## Live V256 decoder and AdamW witness
@@ -443,9 +448,11 @@ Each producer saves authentic P1 and O2 update-boundary snapshots with
 canonical X1, the T1 identity, the D2 cursor pair and Philox controls. A
 fresh receiver admits every model and moment descriptor through its own
 K2 report. The guarded staging policy checks the roster, tie and live
-fixture controls before reconstruction. The receiver re-saves the loaded
-detached owner, builds a separate live receiver, restores O2, seeks D2
-and releases the loaded owner before taking the remaining four updates.
+fixture controls before reconstruction. The receiver uses a scoped
+borrow to rebuild P1, restore O2 in a fresh optimizer and seek a new D2
+reader. It re-saves and releases the detached owner before the four-update
+suffix.
+
 The gate compares the unchanged six-update run against the two-plus-four
 run, including both split re-saves, each shared C2 image, each shared
 loss and logits record, and independently expected D2 cursors.
@@ -461,3 +468,28 @@ the compiler, runtime, binary, checkpoint and checksum receipt.
 The witness is private and covers one deterministic CPU-f32 geometry. It
 preserves Philox control bytes. The model and data path consume no Philox
 draws. Trainer-wide live restore and hosted admission are separate gates.
+
+### Pinned replay
+
+The private gate passed on `6c82baeab0a5304cb10bc6c470fab4d66df61506` (tree
+`b019c2e168929bc47411b1ce29a83d9e14cd2e0b`) with Ubuntu 22.04,
+Clang/LLVM 21.1.8 and Eshkol `fe9dfd52`. It ran two live and 31
+fresh-process cases. Both variants passed byte-identical re-SAVE and
+six-update continuation, with 16 C2, 14 loss, 14 logits and 16 cursor
+comparisons. The 21 rejection processes preserved their sentinel files
+and produced no checkpoint. The replay took 2:19.69 and peaked at
+5,427,648 KiB RSS. Independent review verified the source and receipt,
+including the split and suffix comparisons.
+
+The forged, stale and overlapping wrong-profile cases verify the original
+structured K2 reason under the C2 wrapper and zero calls to both K1
+matchers. The `[16,256]` transpose verifies the V256 K2 no-match reason
+and exactly one V256 K1 match attempt in both live and fresh processes.
+The package replays used the immediately preceding source tree with
+identical package and sibling AdamW inputs.
+
+| Evidence | SHA-256 of index |
+| --- | --- |
+| V256 C2 gate (333 files) | `2908f4cfcc6a8d6655fcadf838ca6f55b61fb3d6315dccff9cadc8bfc1ddc0ac` |
+| V256 C2 outer receipt | `f485f0be9efe61e3b5ffb4b1f99d32eeeb58537f46c86d9dfc9381084daee3d5` |
+| Canonical K2, V256 profile package and sibling AdamW replay | `107eead4f1ecc383e0d73cd93c8faa1579b52ceeeb6774d46658b113f187d098` |
