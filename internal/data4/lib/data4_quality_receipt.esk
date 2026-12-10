@@ -1,0 +1,128 @@
+;;; Private manifest-bound DATA4-Q v1.0 receipt. Load after data4_quality_corpus.
+
+(define data4-quality-receipt-report-limit 65536)
+(define data4-quality-receipt-header-limit 1024)
+;; D1 v1 fixed header, maximum fingerprint, records and SHA-256 trailer.
+(define data4-quality-receipt-manifest-limit (+ 96 192 (* 56 data4-max-tokens) 32))
+(define data4-quality-receipt-trailer
+  "quality-report-end\nchecksum-algorithm\tsha256\nchecksum\t")
+(define data4-quality-receipt-trailer-size
+  (+ (string-length data4-quality-receipt-trailer) 65))
+(define data4-quality-receipt-format-line "format\teshkol-data4-quality-receipt\n")
+(define data4-quality-receipt-version-line "version\t1\t0\n")
+
+(define (data4-quality-receipt-fail message)
+  (t1-core-fail 'corrupt-data 'data4-quality-receipt message))
+
+(define (data4-quality-receipt-after-lines bytes start end count)
+  (let loop ((index start) (remaining count))
+    (cond ((= remaining 0) index)
+          ((= index end) (data4-quality-receipt-fail "truncated receipt or report header"))
+          ((= (bytevector-u8-ref bytes index) 10)
+           (loop (+ index 1) (- remaining 1)))
+          (else (loop (+ index 1) remaining)))))
+
+(define (data4-quality-receipt-digest bytes)
+  (t1-core-hex (t1-core-sha256 bytes)))
+
+;; The summary comes from D1 and the caller supplies the matching complete
+;; writer/validator manifest buffer. No new D1 parser or writer is involved.
+(define (data4-quality-receipt-format summary manifest report)
+  (if (not (and (bytevector? manifest)
+                (data4-quality-int-in? (bytevector-length manifest)
+                                       129 data4-quality-receipt-manifest-limit)))
+      (data4-quality-receipt-fail "invalid D1 manifest bytes"))
+  (let* ((fingerprint (et-d1-private-token-corpus-summary-tokenizer-fingerprint summary))
+         (vocab (et-d1-private-token-corpus-summary-vocab-size summary))
+         (limit (et-d1-private-token-corpus-summary-shard-token-limit summary))
+         (shards (et-d1-private-token-corpus-summary-shard-count summary))
+         (tokens (et-d1-private-token-corpus-summary-total-tokens summary))
+         (report-size (bytevector-length report))
+         (fp-size (string-length fingerprint)))
+    ;; This TSV only admits printable ASCII. Registered T2 fingerprints
+    ;; satisfy this narrower encoding within D1's 1..192-byte bound.
+    (let check ((index 0))
+      (if (< index fp-size)
+          (let ((code (char->integer (string-ref fingerprint index))))
+            (if (or (< code 32) (> code 126))
+                (data4-quality-receipt-fail "tokenizer fingerprint is not printable ASCII"))
+            (check (+ index 1)))))
+    (if (not (and (<= 1 limit data4-max-tokens)
+                  (<= 0 tokens data4-max-tokens)
+                  (= shards (if (= tokens 0) 0 (+ 1 (quotient (- tokens 1) limit))))
+                  (= (bytevector-length manifest) (+ 96 fp-size (* 56 shards) 32))
+                  (<= 65 report-size data4-quality-receipt-report-limit)))
+        (data4-quality-receipt-fail "inconsistent D1 summary, manifest or report size"))
+    ;; The report has already passed the native v1 semantic verifier. An
+    ;; empty selection cannot encode any tokens, even with tokenizer specials.
+    (if (> tokens 0)
+        (let* ((start (data4-quality-receipt-after-lines report 0 report-size 18))
+               (end (data4-quality-receipt-after-lines report start report-size 1)))
+          (if (data4-bytes=? (bytevector-copy report start end)
+                             (string->utf8 "kept-documents\t0\n"))
+              (data4-quality-receipt-fail "empty selection with nonempty token corpus"))))
+    (let* ((header (string->utf8
+                    (string-append
+                     data4-quality-receipt-format-line data4-quality-receipt-version-line
+                     "tokenizer-fingerprint\t" fingerprint "\n"
+                     "vocabulary-size\t" (number->string vocab) "\n"
+                     "shard-token-limit\t" (number->string limit) "\n"
+                     "shard-count\t" (number->string shards) "\n"
+                     "total-tokens\t" (number->string tokens) "\n"
+                     "manifest-sha256\t" (data4-quality-receipt-digest manifest) "\n"
+                     "quality-report-bytes\t" (number->string report-size) "\n"
+                     "quality-report-sha256\t" (data4-quality-receipt-digest report) "\n"
+                     "quality-report-begin\n")))
+           (prefix (t1-core-concat
+                    (list header report (string->utf8 data4-quality-receipt-trailer)))))
+      (t1-core-concat
+       (list prefix (string->utf8 (string-append (data4-quality-receipt-digest prefix) "\n")))))))
+
+;; Return the exact verified native report. Reconstructing the canonical
+;; envelope checks all fields, both digests and the framing byte for byte.
+(define (data4-quality-receipt-validate receipt summary manifest)
+  (if (not (bytevector? receipt))
+      (t1-core-fail 'invalid-argument 'data4-quality-receipt "expected receipt bytes"))
+  (let* ((size (bytevector-length receipt))
+         (body-end (- size data4-quality-receipt-trailer-size)))
+    (if (or (< body-end 65)
+            (> body-end (+ data4-quality-receipt-header-limit data4-quality-receipt-report-limit)))
+        (data4-quality-receipt-fail "receipt size is out of bounds"))
+    (let* ((header-end (min body-end data4-quality-receipt-header-limit))
+           (format-end (data4-quality-receipt-after-lines receipt 0 header-end 1))
+           (version-end (data4-quality-receipt-after-lines receipt format-end header-end 1))
+           (body-start (data4-quality-receipt-after-lines receipt version-end header-end 9))
+           (report-size (- body-end body-start)))
+      (if (not (data4-bytes=? (bytevector-copy receipt 0 format-end)
+                             (string->utf8 data4-quality-receipt-format-line)))
+          (data4-quality-receipt-fail "invalid quality receipt format"))
+      (if (not (data4-bytes=? (bytevector-copy receipt format-end version-end)
+                             (string->utf8 data4-quality-receipt-version-line)))
+          (t1-core-fail 'version-mismatch 'data4-quality-receipt "expected receipt version 1.0"))
+      (if (not (<= 65 report-size data4-quality-receipt-report-limit))
+          (data4-quality-receipt-fail "embedded quality report size is out of bounds"))
+      (let ((report (bytevector-copy receipt body-start body-end)))
+        (data4-quality-with-buffer
+         report-size
+         (lambda (buffer)
+           (data4-quality-store! buffer report)
+           (if (not (= 0 (data4-quality-verify-report
+                          (data4-quality-pointer buffer) report-size)))
+               (data4-quality-receipt-fail "invalid embedded native quality report"))))
+        (if (not (data4-bytes=? receipt (data4-quality-receipt-format summary manifest report)))
+            (data4-quality-receipt-fail "receipt differs from canonical report and D1 binding"))
+        report))))
+
+;; As with DATA4-C, the caller owns the checked post-commit manifest read and
+;; any sidecar write. A callback failure after D1 commits leaves D1 published.
+(define (data4-quality-corpus-write-bound! tokenizer directory shard-token-limit
+                                          documents config read-manifest)
+  (if (not (procedure? read-manifest))
+      (t1-core-fail 'invalid-argument 'data4-quality-receipt "expected a manifest reader"))
+  (let* ((result (data4-quality-corpus-write!
+                  tokenizer directory shard-token-limit documents config))
+         (summary (vector-ref result 0))
+         (report (vector-ref result 1))
+         (manifest (read-manifest directory)))
+    (vector summary report (vector-ref result 2)
+            (data4-quality-receipt-format summary manifest report))))
