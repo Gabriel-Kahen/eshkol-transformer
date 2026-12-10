@@ -199,6 +199,11 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   host gate exercises that caller over real native dispatch and an independent
   finite-difference oracle. Genuine Eshkol AOT qualification, the D2
   masked-objective bridge, and trainer integration remain pending.
+- The [L3S T4 row](L3S_MASKED_OBJECTIVE.md#cpu4-t4-row) candidate supplies
+  the exact `[1,4]` bool/f32 reduction and numerator/mean seeds for the
+  D2 masked-objective path. The focused gate composes these rows with real
+  indexed CE and checks mask and target rejections. The checked D2 batch
+  copy and CPU4 objective-prepare bridge remain downstream.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
