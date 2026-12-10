@@ -48,8 +48,7 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
      `fault_package_sanitized_*` ASan import manifests (3 absent
      `memcpy`/`memmove`/`memset` replaced by `__asan_*`, 0 unexpected
      non-instrumentation additions, and 8 extra `__asan_{alloca,load,store}*`
-     symbols). E3 Stage 3 remains un-admitted pending a reviewed fix and fresh
-     qualified rerun.
+     symbols). See the [later scoped Stage 3 receipt](e3/E3_STAGE3_ADMISSION_20261115.md).
 
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
@@ -178,15 +177,14 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
 - CI topology unit discovery checks all seven predecessor source manifests
   enforced by the required `native-numerics`, `g3n-forward`, `g3s-sampling`,
   and `model-composition` suites. Stale pins fail before suite builds start.
-- Full CPU-v1 admission depends on trained save/reload and continuation,
-  public terminal generation, and supported E3 numerical and resource
-  evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
-  tracks the combined gate. The [E3 runner measurement](e3/E3_HOSTED_QUALIFICATION_20261115.md)
-  records the resource shortfall on the standard hosted runner. Both one-use
-  SAVE and replay packages were prepared and reviewed for the frozen
-  [source tree `19506579`](https://github.com/Gabriel-Kahen/eshkol-transformer/tree/4d31964456212f84837387c2ba2bb23803438f69).
-  They remain unclaimed. Launch requires at least 16 GiB available memory,
-  8 GiB free swap, and 32 GiB free at each Docker and scratch location.
+- [CPU-v1 release evidence](CPU_V1_RELEASE_EVIDENCE.md) records the accepted
+  installed trainer, CLI3/C2 and P2/G2 terminal scopes and the open shared C4
+  workflow. The frozen one-use replay passed. Three SAVE attempts were
+  consumed, with the last reaching the private reader's oversized-path
+  fixture after byte-exact SAVE. The port includes the fixture repair and the
+  original custody controller. The next runtime gate is a fresh exact-source
+  SAVE and reader package on a host with at least 16 GiB available RAM, 8 GiB
+  free swap and 32 GiB free on each of Docker and scratch storage.
 - On accepted `8d185344`, [hosted run 45646675969](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/45646675969)
   passed `parameter-state`: 100m16s in the suite, after 2m10s of pinned
   toolchain verification. Its log has a 90m52s gap after the sanitized identity
