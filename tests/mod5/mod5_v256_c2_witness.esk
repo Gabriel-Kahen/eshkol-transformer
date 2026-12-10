@@ -92,16 +92,18 @@
 
 ;;; Multi-group AdamW config: matrices with weight decay 0.015625f and
 ;;; RMSNorm vectors with zero weight decay, global-L2 clip 0.5f, linear schedule.
+(define (optimizer-paths selected)
+  (let loop ((paths selected) (shapes all-shapes) (matrix '()) (norm '()))
+    (cond ((null? paths) (vector (i2-reverse matrix) (i2-reverse norm)))
+          ((pair? (cdar shapes))
+           (loop (cdr paths) (cdr shapes) (cons (car paths) matrix) norm))
+          (else
+           (loop (cdr paths) (cdr shapes) matrix (cons (car paths) norm))))))
+
 (define (make-optimizer-config selected)
-  (let ((matrix-paths
-          (append (list-take selected 7)
-                  (if (= (list-length-bounded selected 12) 11)
-                      (list (o2-list-ref selected whead))
-                      (list (o2-list-ref selected whead)
-                            (o2-list-ref selected wembedding)))))
-        (norm-paths (list (o2-list-ref selected gamma1)
-                          (o2-list-ref selected gamma2)
-                          (o2-list-ref selected gamma-final))))
+  (let* ((groups (optimizer-paths selected))
+         (matrix-paths (vector-ref groups 0))
+         (norm-paths (vector-ref groups 1)))
     (list 'transformer-optimizer-config 1 0 '() 'adamw 'f32 'cpu
           '(global-l2 "3f000000")
           '(linear 4 6 "3e800000")
@@ -255,6 +257,15 @@
                              (vector (* tokens-per-row split-updates) split-updates 0)))
           (c2-load-fail 'invalid-state 'checkpoint-load "unexpected split progress" '()))
         #t))))
+
+(define (load-resume-owner path epoch)
+  (let* ((v256-before (c2-test-v256-matches))
+         (default-before (c2-test-default-matches))
+         (owner (c2-mod5-v256-checkpoint-load path policy v256-report tied? epoch)))
+    (check "all staged descriptors reached only the V256 K1 matcher"
+           (and (= (- (c2-test-v256-matches) v256-before) (if tied? 34 36))
+                (= (c2-test-default-matches) default-before)))
+    owner))
 
 (define (make-live make-config image)
   (let* ((count (if tied? 11 12))
@@ -506,7 +517,13 @@
                 (= (vector-ref counts 1) 0)
                 (= (vector-ref counts 3) 0)))))
 
-(define (check-rejected-load label expected-category expected-message thunk)
+(define (format-code-matches? details expected)
+  (cond ((null? details) #f)
+        ((eq? (caar details) 'format-code)
+         (string=? (number->string (cadar details)) expected))
+        (else (format-code-matches? (cdr details) expected))))
+
+(define (check-rejected-load label expected-category expected-message expected-format thunk)
   (let ((before-decodes decode-calls)
         (before-reconstructs reconstruct-calls)
         (before-owners (c2-load-owner-counts-internal)))
@@ -516,7 +533,10 @@
                         (eq? (transformer-error-category caught) expected-category)
                         (eq? (transformer-error-operation caught) 'checkpoint-load)
                         (or (not expected-message)
-                            (string=? (transformer-error-message caught) expected-message)))))
+                            (string=? (transformer-error-message caught) expected-message))
+                        (or (not expected-format)
+                            (format-code-matches? (transformer-error-details caught)
+                                                  expected-format)))))
         (thunk)
         #f))
     (check "rejected LOAD attempted neither I2 decode nor O2 reconstruction"
@@ -575,27 +595,27 @@
             (profile-matches (c2-test-v256-matches))
             (overlap (car negative-paths))
             (transposed (cadr negative-paths)))
-        (check-rejected-load "forged K2 report" 'invalid-argument #f
+        (check-rejected-load "forged K2 report" 'invalid-argument #f #f
           (lambda () (c2-mod5-v256-checkpoint-load split policy 'forged tied? target-epoch-cursor)))
-        (check-rejected-load "default K2 report rejected even on overlapping [16]" 'unsupported #f
+        (check-rejected-load "default K2 report rejected even on overlapping [16]" 'unsupported #f #f
           (lambda ()
             (c2-mod5-v256-checkpoint-load overlap policy ordinary-report tied? target-epoch-cursor)))
         (c2-test-drop-v256)
-        (check-rejected-load "stale K2 report" 'invalid-state #f
+        (check-rejected-load "stale K2 report" 'invalid-state #f #f
           (lambda () (c2-mod5-v256-checkpoint-load split policy v256-report tied? target-epoch-cursor)))
         (check "report rejections invoked neither K1 matcher"
                (and (= default-matches (c2-test-default-matches))
                     (= profile-matches (c2-test-v256-matches))))
         (set! v256-report (k2-mod5-v256-discover))
-        (check-rejected-load "ordinary public C2 rejects V256" 'unsupported #f
+        (check-rejected-load "ordinary public C2 rejects V256" 'unsupported #f #f
           (lambda () (c2-public-checkpoint-load split policy ordinary-report)))
-        (check-rejected-load "transposed [16,256] denied by K2" 'unsupported #f
+        (check-rejected-load "transposed [16,256] denied by K2" 'unsupported #f #f
           (lambda ()
             (c2-mod5-v256-checkpoint-load transposed policy v256-report tied? target-epoch-cursor))))
       (check-load-rollback split target-epoch-cursor)
       ;; Positive V256 C2 LOAD, resave, release, and continuation.
       (let* ((loaded
-               (c2-mod5-v256-checkpoint-load split policy v256-report tied? target-epoch-cursor))
+               (load-resume-owner split target-epoch-cursor))
              (restored (restore-live loaded target-data))
              (target (vector-ref restored 0))
              (target-context (vector-ref restored 1))
@@ -730,7 +750,7 @@
          (epoch (d2-token-dataset-cursor dataset))
          (owner
            (guard (caught (#t (d2-token-dataset-close! dataset) (raise caught)))
-             (c2-mod5-v256-checkpoint-load checkpoint-path policy v256-report tied? epoch)))
+             (load-resume-owner checkpoint-path epoch)))
          (restored
            (guard (caught
                     (#t
@@ -754,11 +774,12 @@
     (fresh-updates! live dataset context split-updates total-updates)
     (close-live! live)))
 
-(define (run-fresh-rejection checkpoint-path category message)
+(define (run-fresh-rejection checkpoint-path category message format-code)
   (let* ((dataset (open-dataset))
          (epoch (d2-token-dataset-cursor dataset)))
     (check-rejected-load message (string->symbol category)
       (if (string=? message "-") #f message)
+      (if (string=? format-code "-") #f format-code)
       (lambda () (c2-mod5-v256-checkpoint-load checkpoint-path policy v256-report tied? epoch)))
     (check "rejection leaves independent D2 reader at epoch start"
            (bytes=? epoch (d2-token-dataset-cursor dataset)))
@@ -776,8 +797,9 @@
               (pair? mode-parameters)
               (null? (cdr mode-parameters)))
          (run-fresh-resume (car mode-parameters)))
-        ((and (string=? mode "reject") (equal? (list-length-bounded mode-parameters 4) 3))
-         (run-fresh-rejection (car mode-parameters) (cadr mode-parameters) (caddr mode-parameters)))
+        ((and (string=? mode "reject") (equal? (list-length-bounded mode-parameters 4) 4))
+         (run-fresh-rejection (car mode-parameters) (cadr mode-parameters)
+                              (caddr mode-parameters) (cadddr mode-parameters)))
         (else (check "fixture mode and arguments" #f))))
 
 (guard (caught

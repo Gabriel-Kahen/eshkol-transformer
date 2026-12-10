@@ -290,7 +290,7 @@ for variant in untied tied; do
 done
 
 reject_resume() {
-  local variant=$1 label=$2 input=$3 category=$4 message=${5:--}
+  local variant=$1 label=$2 input=$3 category=$4 message=${5:--} format_code=${6:--}
   local vdir="${fresh}/${variant}"
   local out_dir="${vdir}/reject-${label}"
   mkdir "${out_dir}"
@@ -298,7 +298,7 @@ reject_resume() {
   local sentinel_before
   sentinel_before="$(sha256sum <"${out_dir}/.sentinel")"
   run_fixture "${vdir}/reject-${label}" "${work}/training" "${out_dir}" \
-    "${variant}" reject "${input}" "${category}" "${message}"
+    "${variant}" reject "${input}" "${category}" "${message}" "${format_code}"
   test ! -s "${vdir}/reject-${label}.stderr"
   rg -x "MOD5/V256-C2 PASS [0-9]+ checks, ${variant}, reject" "${vdir}/reject-${label}.stdout"
   [[ "$(find "${out_dir}" -mindepth 1 -print)" == "${out_dir}/.sentinel" ]]
@@ -311,21 +311,21 @@ for variant in untied tied; do
   vdir="${fresh}/${variant}"
   python3 -B -m tests.mod5.mod5_v256_c2_negatives "${vdir}/produce/2.c2" "${vdir}/mutants"
   mutants="${vdir}/mutants"
-  reject_resume "${variant}" corrupt "${mutants}/corrupt.c2" corrupt-data
+  reject_resume "${variant}" corrupt "${mutants}/corrupt.c2" corrupt-data - 10
   reject_resume "${variant}" wrong-tie "${fresh}/${other}/produce/2.c2" shape-mismatch \
     'checkpoint model or optimizer roster differs from MOD5 V256'
   reject_resume "${variant}" transposed "${work}/negatives/transposed-16x256.c2" unsupported
   reject_resume "${variant}" roster "${mutants}/renamed-roster.c2" shape-mismatch \
     'checkpoint model or optimizer roster differs from MOD5 V256'
-  reject_resume "${variant}" moment "${mutants}/wrong-moment-shape.c2" shape-mismatch
-  reject_resume "${variant}" group "${mutants}/wrong-group-coverage.c2" corrupt-data
+  reject_resume "${variant}" moment "${mutants}/wrong-moment-shape.c2" shape-mismatch - 14
+  reject_resume "${variant}" group "${mutants}/wrong-group-coverage.c2" corrupt-data - 17
   reject_resume "${variant}" geometry "${mutants}/wrong-x1-geometry.c2" shape-mismatch \
     'checkpoint T1, D2, or X1 differs from the MOD5 V256 training profile'
   reject_resume "${variant}" x1 "${vdir}/produce-foreign/2.c2" invalid-state 'foreign X1 run identity'
   reject_resume "${variant}" d2 "${vdir}/produce-alt-d2/2.c2" invalid-state 'foreign D2 epoch-start cursor'
   reject_resume "${variant}" t1 "${mutants}/wrong-t1.c2" invalid-state 'foreign T1 tokenizer'
   if [[ "${variant}" == tied ]]; then
-    reject_resume "${variant}" alias "${mutants}/unequal-alias.c2" corrupt-data
+    reject_resume "${variant}" alias "${mutants}/unequal-alias.c2" corrupt-data - 15
   fi
 done
 
