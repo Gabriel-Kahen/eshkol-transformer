@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tests.e3_metrics.reference_probe import reduce_bool
 from tests.e3_private.verify_sum_order_mutant import check_normal, frozen
-from tests.e3_reference.transcript import TranscriptError, encode, validate_observed_case
+from tests.e3_reference.transcript import encode, validate_observed_case
 
 
 def check_mutant(normal: dict[str, object], mutant: dict[str, object],
@@ -18,6 +18,8 @@ def check_mutant(normal: dict[str, object], mutant: dict[str, object],
         raise ValueError("padded-position mutant changed model roles")
     if set(normal) != set(mutant) or len(mutant.get("batches", [])) != 3:
         raise ValueError("padded-position mutant omitted a genuine D2 batch")
+    if mutant["kind"] != "observed-f32" or mutant["profile"] != normal["profile"]:
+        raise ValueError("padded-position mutant observation identity differs")
     if mutant["batches"][:2] != normal["batches"][:2]:
         raise ValueError("padded-position mutant diverged before the final row")
     before, after = normal["batches"][2], mutant["batches"][2]
@@ -43,12 +45,7 @@ def check_mutant(normal: dict[str, object], mutant: dict[str, object],
     validate_observed_case(projected, tuple(expected_rows))
     normal_rows = [dict((key, batch[key]) for key in ("inputs", "targets", "mask"))
                    for batch in normal["batches"]]
-    try:
-        validate_observed_case(mutant, tuple(normal_rows))
-    except TranscriptError as error:
-        if "batches[2].reduction_f32: exact rational reduction mismatch" not in str(error):
-            raise
-        raise
+    validate_observed_case(mutant, tuple(normal_rows))
     raise ValueError("padded-position mutant survived the genuine mask assertion")
 
 
@@ -60,7 +57,7 @@ def main() -> None:
     parser.add_argument("--baseline-observed", type=Path)
     parser.add_argument("--baseline-roles", type=Path)
     args = parser.parse_args()
-    if args.transcript.exists():
+    if args.transcript.exists() or args.transcript.is_symlink():
         raise FileExistsError("padded-position transcript output must be fresh")
     reference = frozen()
     observed = json.loads(args.observed.read_bytes())

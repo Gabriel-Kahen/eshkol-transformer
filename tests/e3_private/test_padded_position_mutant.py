@@ -98,6 +98,9 @@ class PaddedPositionMutantSourceTests(unittest.TestCase):
             check_mutant(self.normal, changed, b"same roles", b"same roles")
         with self.assertRaisesRegex(ValueError, "changed model roles"):
             check_mutant(self.normal, mutant, b"normal", b"mutant")
+        with self.assertRaisesRegex(ValueError, "observation identity differs"):
+            check_mutant(self.normal, {**mutant, "kind": "synthetic-observation"},
+                         b"same roles", b"same roles")
 
     def test_parser_admits_only_the_real_final_row_seam(self) -> None:
         records = frame_lines(3)
@@ -125,7 +128,7 @@ class PaddedPositionMutantSourceTests(unittest.TestCase):
         self.assertIn("padded-position) package_native_cflags+=(-DET_E3_NUMERICAL_PADDED_POSITION)", builder)
         self.assertIn("--padded-mutant", gate)
         self.assertIn("batches[2].reduction_f32: exact rational reduction mismatch", gate)
-        self.assertIn('[[ ! -e "${out}/transcript-${mutant}.json" ]]', gate)
+        self.assertIn("verify_m2_mutant tests.e3_private.verify_padded_position_mutant", gate)
         self.assertIn('(string=? name "sum-order") (vector #t 0 5 3)', runtime)
         self.assertIn('(string=? name "sum-order-padded") (vector #t 0 6 3)', runtime)
         self.assertIn('(bytes=? (vector-ref result 7) (vector-ref result 8))', runtime)

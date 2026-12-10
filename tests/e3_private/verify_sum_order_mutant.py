@@ -7,14 +7,14 @@ import hashlib
 import json
 from pathlib import Path
 
-from tests.e3_metrics.reference_probe import add, divide, reduce_bool
+from tests.e3_metrics.reference_probe import add, divide, exp_bits
 from tests.e3_native_parity.verify_observation import _f32, _f64, _roles
 from tests.e3_reference.reference import (
     ROLE_NAMES, _synthetic_case, role_trace, _roles as mathematical_roles,
 )
 from tests.e3_reference.sum_order_witness import FIXTURE, build
 from tests.e3_reference.transcript import (
-    canonical, encode, validate_mathematical_case, validate_observed_case,
+    bits_f32, canonical, encode, validate_mathematical_case, validate_observed_case,
 )
 from tests.m3 import reference as m3
 
@@ -100,11 +100,15 @@ def check_mutant(normal: dict[str, object], mutant: dict[str, object],
             or before["counters"] != after["counters"]):
         raise ValueError("first divergent actual state_f32 is not the third numerator")
     normal_final, mutant_final = normal["final"], mutant["final"]
+    loss = divide(grouped, int(after["state_f32"][1], 16))
+    perplexity = bits_f32(mutant_final["metrics_f32"][2], "sum-order perplexity")[0]
     if (normal_final["counters"] != mutant_final["counters"]
+            or set(normal_final) != set(mutant_final)
+            or len(mutant_final["metrics_f32"]) != 4
             or normal_final["metrics_f32"][1] != mutant_final["metrics_f32"][1]
             or normal_final["metrics_f32"][3] != mutant_final["metrics_f32"][3]
-            or mutant_final["metrics_f32"][0]
-            != f"{divide(grouped, int(after['state_f32'][1], 16)):08x}"):
+            or mutant_final["metrics_f32"][0] != f"{loss:08x}"
+            or abs(perplexity - exp_bits(loss)) > 2):
         raise ValueError("sum-order mutant final publication is not grouped-state derived")
     validate_observed_case(mutant, tuple({key: batch[key] for key in
                                          ("inputs", "targets", "mask")}
@@ -119,7 +123,7 @@ def main() -> None:
     parser.add_argument("--baseline-observed", type=Path)
     parser.add_argument("--baseline-roles", type=Path)
     args = parser.parse_args()
-    if args.transcript.exists():
+    if args.transcript.exists() or args.transcript.is_symlink():
         raise FileExistsError("sum-order transcript output must be fresh")
     reference = frozen()
     observed = json.loads(args.observed.read_bytes())

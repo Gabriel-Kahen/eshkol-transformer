@@ -78,9 +78,15 @@ class SumOrderMutantSourceTests(unittest.TestCase):
         mutant = copy.deepcopy(normal)
         mutant["batches"][2]["state_f32"][0] = f"{grouped:08x}"
         weight = int(mutant["batches"][2]["state_f32"][1], 16)
-        mutant["final"]["metrics_f32"][0] = f"{divide(grouped, weight):08x}"
+        loss = divide(grouped, weight)
+        mutant["final"]["metrics_f32"][0] = f"{loss:08x}"
+        mutant["final"]["metrics_f32"][2] = f"{exp_bits(loss):08x}"
         with self.assertRaisesRegex(TranscriptError, r"batches\[2\]\.state_f32"):
             check_mutant(normal, mutant, b"unchanged roles", b"unchanged roles")
+        corrupt = copy.deepcopy(mutant)
+        corrupt["final"]["metrics_f32"][2] = f"{exp_bits(loss) + 3:08x}"
+        with self.assertRaisesRegex(ValueError, "final publication is not grouped-state derived"):
+            check_mutant(normal, corrupt, b"unchanged roles", b"unchanged roles")
         mutant["batches"][2]["state_f32"][0] = "00000000"
         with self.assertRaisesRegex(ValueError, "first divergent actual state_f32"):
             check_mutant(normal, mutant, b"unchanged roles", b"unchanged roles")
@@ -106,7 +112,7 @@ class SumOrderMutantSourceTests(unittest.TestCase):
         self.assertIn("sum-order-sanitize", (ROOT / "scripts/build-e3-numerical-test.sh").read_text())
         self.assertIn("inputs[0].data = &frame->sum_order_first", frame)
         self.assertIn("inputs[5].data = &grouped_tail", frame)
-        self.assertIn("transcript-${mutant}.json", gate)
+        self.assertIn("verify_m2_mutant tests.e3_private.verify_sum_order_mutant", gate)
         self.assertIn("batches[2].state_f32: exact accumulation mismatch", gate)
         if shutil.which("clang") is None:
             self.skipTest("Clang unavailable for source admission guard")

@@ -149,6 +149,31 @@ precondition](E3_STAGE3_ADMISSION_20261115.md#execution-contract).
 The focused gate checks for 32 GiB free at the temporary and output paths
 before building.
 
+### Bounded M2 sum-order and padded-position gates
+
+Both compiled-private gates use the same frozen D1 corpus and three genuine
+packed-single D2 rows with masks `11,11,10`. Normal A/B, arena-poisoned and
+sanitized executions must pass the independent oracle on all 21 roles per
+batch and publish their transcripts. The mutants must complete all three
+batches with byte-identical roles and unchanged first two batches.
+
+| Gate | First changed value | Required terminal error |
+|---|---|---|
+| `scripts/test-e3-sum-order-mutant.sh` | Third accumulated numerator `41de3b31` → `41de3b30`. The verifier also checks the grouped state's final metrics. | `batches[2].state_f32: exact accumulation mismatch` |
+| `scripts/test-e3-padded-position-mutant.sh` | Third reduction numerator `40b294f5` → `413120c6`. The frame keeps the emitted `10` mask while reduction and correctness use both positions, raising the final token count from 5 to 6. | `batches[2].reduction_f32: exact rational reduction mismatch` |
+
+Both gates require verifier exit 1, empty stdout and no mutant transcript.
+The accepted historical mutant producers are `ad4ad9ac` and `aa3fbd41`,
+respectively. Archived normal executables from `44c0418d` reproduce the
+sealed normal outputs of both producers. The archived results apply to
+those exact source closures.
+
+Fresh current-tree qualification uses a clean linked worktree, the pinned
+toolchain and Q0 oracle, and the [shared lock order and scratch
+precondition](E3_STAGE3_ADMISSION_20261115.md#execution-contract).
+Each gate checks for 32 GiB free at the temporary and output paths before
+building.
+
 ## Failure and rollback matrix
 
 For every recoverable injected cut, snapshot **before** the call: exact D2
@@ -391,7 +416,7 @@ The named next gates keep each still-open obligation visible:
 | N4 `01`, masked invalid, fenv, subnormal/signed-zero | Provider-only unless independent model reachability is shown | Retained direct K1 provider numeric/admission gate; leave private requirement explicitly unsupported or open after reachability review. |
 | N5 empty/singleton/EOS/one-token/8,192/8,193/resources | Horizon proves only a subset and lacks compiled 8,193 preflight | Authentic D2 private edge/cap and measured resource gate. |
 | M1 wrong target/mean of means | Historical F compiled result independently passed both mutations on `44c0418d`. Focused gate requires exact first errors and full mutation arithmetic. | Fresh linked current-tree compilation and independent result review. |
-| M2 denominator/batch/normalization/axis/padding/tie/exp/overflow/reorder | Exact noninstalled sum-order subgate accepted at `ad4ad9ac`/tree `aa17f1bf` by independent compiled RESULT review (`e3-sum-order-ad4ad9ac-a-independent-result-review-20261014/REVIEW.md`, SHA-256 `a58151c84401527909d63b2fb6f2d3cf5c4fc86b28c9008883e24b835fd5a26f`): genuine three-batch normal/repeat/poison/sanitizer runs passed and four mutants rejected first at third-batch numerator without transcript. The earlier df9546 C mathematical witness failed and remains preserved. Direct provider/composition kills are separate. | Run and review the remaining one-at-a-time M2 numerical mutants. Full §9 matrix remains open. |
+| M2 denominator/batch/normalization/axis/padding/tie/exp/overflow/reorder | The [bounded M2 gates](#bounded-m2-sum-order-and-padded-position-gates) use the independently accepted sum-order `ad4ad9ac` and padded-position `aa3fbd41` compiled results. The earlier `df9546cc` C mathematical witness failed and remains preserved. | Fresh linked current-tree qualification and the remaining one-at-a-time mutations. |
 | M3 equivalent controls and native malformed/atomicity | Provider-level evidence only | Preserve compiled provider equivalence/admission plus source/IR review in full matrix evidence. |
 | R1 allocation/copy/pin/provider-preflight/read/final cuts and full rollback | Open; late D2 fault is a partial witness | Reviewed one-shot test-only cuts and complete private failure/retry matrix. |
 | R2 modes/grad/RNG/owners/graph/event/resource horizons | Mode B and retention G prepared but unrun; no complete failure matrix | Supported B/G verdicts, then stage-by-stage matrix and normal/poison/LSan horizons. |
