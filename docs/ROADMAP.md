@@ -40,6 +40,11 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
      with `checkpoint-save-p2g2` and `generate-p2g2 --checkpoint`,
      `positive=22 negative=48` across normal/repeat/ASan+UBSan+LSan, 0 private
      symbol leaks). Zero installed P1/G1/CLI3 drift.
+     [CPU4 same-owner training lease](CPU4_TRAINING_LEASE.md) stages the
+     source-private first step toward an installed trainer using this exact
+     C4 owner and parameter roster. The installed context-two trainer and
+     C4 C1 generation route remain separate. Canonical X1/P1 binding and
+     T4 transport are the next prerequisites.
   4. **E3 Stage 3 qualified-host run** (`03a31501` / tree `de658fb9`, sealed at
      `/home/gabe/.cache/et-e3-admission-20261204-evidence/stage3`): cleared all
      headroom floors (`18.5 GiB` MemAvailable, `25.9 GiB` SwapFree, `57.0 GiB`
