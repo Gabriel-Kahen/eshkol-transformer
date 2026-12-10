@@ -24,5 +24,16 @@ int64_t et_cpu4_private_last_error_domain_v1(void);
 int64_t et_cpu4_private_last_error_category_v1(void);
 int64_t et_cpu4_private_last_error_code_v1(void);
 
+#ifdef ET_CPU4_OBJECTIVE_PRIVATE
+#include "eshkol_transformer/kernel_abi.h"
+
+/* Only during an authenticated D2 callback, with a detached bytevector. */
+int64_t et_cpu4_private_batch_copy_v1(void *lease, const et_kernel_tensor_view_v1 *view,
+                                      void *bytes, int64_t kind);
+/* Two distinct live logits children of the same READ frame. */
+int64_t et_cpu4_private_objective_prepare_v1(void *logits, void *seed, void *targets,
+                                             void *mask, void *observation);
+#endif
+
 #endif
 #endif

@@ -1,5 +1,8 @@
 /* Frame-local transport only. Eshkol owns the 21/25 numerical schedule. */
 #include "cpu4_training_transport.h"
+#if defined(ET_CPU4_OBJECTIVE_PRIVATE) && !defined(ET_CPU4_TRAINING_PRIVATE)
+#error "CPU4 objective requires the private training transport"
+#endif
 #if defined(ET_CPU4_TRAINING_PRIVATE)
 #if !defined(ET_G3R_CANDIDATE_RETIRE_PRIVATE)
 #error "CPU4 byte ingress requires reviewed I2 owned-span provenance"
@@ -853,4 +856,7 @@ int64_t et_cpu4_private_workspace_role_v1(void *p, int64_t family, int64_t index
       return c4t_execute(w, &roles[i]);
   return c4t_bad(ET_M3T_INVALID_ARGUMENT, ET_M3T_CODE_SELECTOR);
 }
+#ifdef ET_CPU4_OBJECTIVE_PRIVATE
+#include "cpu4_training_objective.inc"
+#endif
 #endif
