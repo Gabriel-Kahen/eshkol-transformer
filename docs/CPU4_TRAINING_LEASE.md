@@ -30,7 +30,9 @@ stale and foreign resource registrations. All children must be released before
 phase leave or lease release. Release preflights canonical value and gradient
 storage, supports cancellation/retry, and commits by assignments without
 destroying C4 parameters. Inert control/child records remain rooted to reject
-address reuse. Measure this retained control storage separately at integration.
+address reuse. The C4 terminal and copy-out carrier checks reject overlap
+with both live and retired lease/child allocations before using the span.
+Measure this retained control storage separately at integration.
 
 The native transport is responsible for authenticating its own child registry
 before these native-only hooks. This leaf does not yet implement CPU4
@@ -43,7 +45,8 @@ Run `scripts/test-cpu4-training-lease.sh FRESH_EVIDENCE_DIR` in the supported
 locked environment. It checks feature-off object identity against main
 `6e27fae7` in owner, raw context, generator and installed P2/G2 flag profiles.
 It compiles the P2/G2 owner with the lease enabled and runs normal/repeat and
-leak-enabled ASan/UBSan lifecycle witnesses in the minimal generator profile. Native tests
+leak-enabled ASan/UBSan lifecycle witnesses in the minimal generator profile
+and the terminal I1 clone fixture with the lease enabled. Native tests
 cover idle/active generator exclusion, context/ordinal overflow, allocation
 failures, foreign/mixed rosters, phase/child mismatches, borrowed value/gradient
 release rejection with retry, cancellation, idempotent commit and exact
