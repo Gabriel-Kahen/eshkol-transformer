@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Noninstalled compiled-private M2 padded-position gate; source only until reviewed.
+# Noninstalled compiled-private M2 padded-position gate.
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-verify_toolchain
-for command in cmp diff env grep python3 realpath strings timeout; do require_command "${command}"; done
+source "${PROJECT_ROOT}/scripts/e3-m2-numerical-controls.sh"
+for command in cmp diff env grep python3 realpath strings tail timeout; do require_command "${command}"; done
 [[ $# -le 1 ]] || die "usage: $0 [FRESH_OUTPUT_DIRECTORY]"
 out="$(realpath -m -- "${1:-$(project_build_dir)/e3-padded-position-mutant}")"
 [[ ! -e "${out}" ]] || die "padded-position output directory must be fresh"
+require_m2_scratch "${out}"
+verify_toolchain
 mkdir -p "${out}"
 q0_python="${Q0_PYTHON:-}"
 [[ "${q0_python}" == /* && -x "${q0_python}" ]] || die "absolute pinned Q0_PYTHON required"
@@ -162,20 +164,7 @@ cmp "${out}/transcript-normal-a.json" "${out}/transcript-normal-poison.json"
 for pair in mutant-a:normal-a mutant-b:normal-b \
             mutant-poison:normal-poison mutant-sanitize:normal-sanitize; do
   mutant=${pair%%:*}; baseline=${pair#*:}
-  if ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE "${q0_python}" -B \
-    -m tests.e3_private.verify_padded_position_mutant \
-    --observed "${out}/observed-${mutant}.json" \
-    --roles "${out}/roles-${mutant}.tsv" \
-    --baseline-observed "${out}/observed-${baseline}.json" \
-    --baseline-roles "${out}/roles-${baseline}.tsv" \
-    --transcript "${out}/transcript-${mutant}.json" \
-    >"${out}/verify-${mutant}.stdout" 2>"${out}/verify-${mutant}.stderr"; then
-    die "${mutant} survived the genuine padded-position assertion"
-  fi
-  grep -F 'batches[2].reduction_f32: exact rational reduction mismatch' \
-    "${out}/verify-${mutant}.stderr" >/dev/null ||
-    die "${mutant} failed before the required third-state comparator"
-  [[ ! -e "${out}/transcript-${mutant}.json" ]] ||
-    die "${mutant} published a rejected transcript"
+  verify_m2_mutant tests.e3_private.verify_padded_position_mutant "${mutant}" "${baseline}" \
+    'batches[2].reduction_f32: exact rational reduction mismatch'
 done
 printf 'E3 genuine padded-position compiled-private mutant gate passed\n'
