@@ -1,12 +1,11 @@
 # C2 handler installation and release authority — issue #121
 
-Status: **in progress; final transformer candidate frozen and independently
-approved; full affected-gate union and supported integration
-evidence pending**. This records the current
-source contract and focused final-runtime evidence for the issue #121 correction.
-It is not completion evidence.
-The previously accepted [C2 component evidence](C2_TRAINING_STATE.md) does not
-prove the new handler-reservation or allocation-failure behavior.
+The handler-order correction for issue #121 has focused pinned-runtime proof,
+independent review, and exact-tree integration evidence from
+[PR #304](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/304).
+The focused evidence below covers handler reservation and allocation-failure
+recovery. The [C2 component ledger](C2_TRAINING_STATE.md) tracks the wider
+checkpoint contract.
 
 ## Scope and ownership rule
 
@@ -138,9 +137,9 @@ review. The focused gate expects exactly 290 checks.
 | Final structural test rerun (`fe9dfd52`) | PASS: `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v tests.c2.test_handler_order` — 11 tests passed in 42.213s inside pinned Ubuntu 22.04 / LLVM 21.1.8 Docker (and 34.956s locally) |
 | `scripts/test-c2-training-state-owner.sh` | PASS on the final runtime: repeated AOT/runtime, ownership/failpoints/topology, deterministic fixtures, ASan/UBSan and source closure; log `8555fbf08120719e13211172c2f1bfe822ee473316d6b5b4a09667a4609de0c4` |
 | `scripts/test-c2-checkpoint-load.sh --load-only` | PASS on the final runtime: strict Clang/GCC/C++, deterministic AOT/runtime, exact 290-check reconstruction/rollback, parser/reader failpoints, sanitizers and source/symbol closure; log `372f86a1f5666cb8958f02b9bd2f58c746f6a8219154e754366367e46848496d` |
-| P1 release/idempotence and affected P1/C1 package gates | PENDING: exact commands/results/log hashes |
-| SAVE/public/operational C2 gates | PENDING: exact commands/results, root retention, elapsed time, peak RSS, log hashes |
-| Supported full CI and integration acceptance | PENDING: exact candidate/runtime provenance, run URL, reviewer and adoption decision |
+| P1 release/idempotence and affected P1/C1 package gates | The exact hosted run passed `parameter-state` and `checkpoint-io`, whose commands run `scripts/test-p1.sh` and `scripts/test-c1.sh`. [Supported run](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47392694479) |
+| SAVE/public/operational C2 gates | The exact hosted run passed `c2-save`, `c2-public` and `c2-operational`. [SAVE job](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47392694479/job/145250224517) · [Public job](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47392694479/job/145250224734) · [Operational job](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47392694479/job/145250224492) |
+| Supported full CI and integration acceptance | PR #304 head `1281ec84dd43a1cb77552e59a415707d6f6846b1` merged as `27eab184b5ea8a9a3115d6946746526017160acc`. All 26 required jobs passed on tree `22647be41cb3951f776ed4ffddfc4324401752a0` with supported Ubuntu 22.04/LLVM 21.1.8 and `fe9dfd52`. [Independent review and merge](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/304) · [Exact evidence job](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47392694479/job/145299167959) |
 
 ## Explicit limitations and adoption boundary
 
@@ -155,11 +154,9 @@ review. The focused gate expects exactly 290 checks.
 - Allocation-failure recovery is proven for the fixed 5/6/11 paths exercised by
   the focused witness. It is not a claim for arbitrary provider-installed guard
   depth or every failure path.
-- Exact dependency-union integration, inherited package/retention gates, and supported CI are external
-  acceptance dependencies. No adoption or portability result is implied here.
-- Larger lifecycle records and retained handler capacity require fresh retention
-  and operational measurements. Historical C2 memory/timing results are not
-  measurements of this candidate. No relaxed operational ceiling is authorized.
+- Dedicated baseline-versus-candidate measurements for retained handler capacity,
+  root bytes, elapsed time, and peak RSS remain separate from the supported gate
+  results.
 
 This correction does not expand C2 into live-trainer resume, generation
 equivalence, arbitrary-provider recovery, or general concurrency support.
