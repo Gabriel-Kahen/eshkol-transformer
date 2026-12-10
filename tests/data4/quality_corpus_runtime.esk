@@ -196,8 +196,7 @@
                  (quality-test-check "file publication returns I/O"
                                      (eq? (transformer-error-category caught) 'io))
                  (let ((details (transformer-error-details caught)))
-                   (if (or (string=? expected "preexisting")
-                           (and (string=? expected "dangling") (null? details)))
+                   (if (string=? expected "preexisting")
                        (quality-test-check "prechosen sidecar rejected before D1"
                                            (null? details))
                        (let ((visible? (string=? expected "visible")))

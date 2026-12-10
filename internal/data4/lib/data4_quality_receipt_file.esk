@@ -17,13 +17,20 @@
 (define (data4-quality-receipt-read-file path maximum operation)
   (if (not (t2-wave2-valid-file-path? path))
       (t2-wave2-fail 'invalid-argument operation "invalid corpus artifact path"))
-  ;; D1's shard region preserves registered transformer conditions.
-  (guard (caught
-          ((t1-core-error? caught)
-           (t2-wave2-fail (t1-core-error-category caught) operation
-                          (t1-core-error-message caught)))
-          (else (raise caught)))
-    (t2-d1-read-exact path (t2-d1-file-size path operation) maximum operation)))
+  ;; The pinned file-stat uses lstat. Avoid opening a symlink or FIFO just to
+  ;; obtain its size. C1 then checks the opened regular file and exact length.
+  (let ((metadata (file-stat path)))
+    (if (not (and (pair? metadata) (string=? (caddr metadata) "f")
+                  (data4-quality-int-in? (car metadata) 0 t1-core-max-i64)))
+        (t2-wave2-fail 'io operation "required corpus artifact is not a readable regular file"))
+    (let ((size (car metadata)))
+      (if (> size maximum)
+          (t2-wave2-fail 'corrupt-data operation "corpus artifact exceeds the checked read limit"))
+      (let* ((bytes (make-bytevector size 0))
+             (status (t1-native-read-exact path bytes size maximum)))
+        (if (not (= status 0))
+            (t2-wave2-io-fail operation "checked corpus artifact read failed" status))
+        bytes))))
 
 (define (data4-quality-receipt-publish-fail category message receipt-visible? status)
   (let ((failure
@@ -42,7 +49,7 @@
          (path (data4-quality-receipt-path directory data4-quality-receipt-file-name operation))
          (manifest-path (data4-quality-receipt-path directory "manifest.etm" operation))
          (committed? #f))
-    (if (file-exists? path)
+    (if (pair? (file-stat path))
         (t2-wave2-fail 'io operation "quality receipt sidecar already exists"))
     (let* ((result
             (guard (caught

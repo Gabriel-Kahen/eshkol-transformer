@@ -109,9 +109,9 @@ private file owner. `(data4-quality-corpus-publish! tokenizer directory
 shard-token-limit documents config)` returns the same values as the in-memory
 bound writer and publishes `data4-quality-receipt.tsv` through C1's checked
 atomic no-replace writer. It reads the complete committed manifest through
-the checked no-follow reader. A visible existing sidecar fails before D1
-publication. A dangling symlink may only be detected by the no-replace writer
-after D1 commits. Existing targets are preserved in both cases.
+the checked no-follow reader. An existing sidecar, including a dangling symlink,
+fails before D1 publication. The no-replace writer also preserves a competing
+sidecar that appears after this check.
 
 After D1 commits, a manifest-read or pre-rename receipt failure leaves D1
 available and reports that this invocation did not publish a receipt. A

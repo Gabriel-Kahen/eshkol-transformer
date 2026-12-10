@@ -115,8 +115,9 @@ class ProductionGenerateContract(unittest.TestCase):
                          sorted(set(errors) | set(exports)))
         self.assertEqual((NATIVE / 'cli3_generate_public_strings.txt').read_bytes(),
                          (NATIVE / 'cli3_public_strings.txt').read_bytes())
-        self.assertEqual((NATIVE / 'cli3_generate_undefined_symbols.txt').read_bytes(),
-                         (FIXTURE / 'aggregate_undefined_symbols.txt').read_bytes())
+        fixture_imports = (FIXTURE / 'aggregate_undefined_symbols.txt').read_text().splitlines()
+        self.assertEqual((NATIVE / 'cli3_generate_undefined_symbols.txt').read_text().splitlines(),
+                         sorted([*fixture_imports, 'eshkol_builtin_file_stat']))
         source = (FIXTURE / 'aggregate_source_closure.txt').read_text()
         for old, new in (
             ('tests/cli3_generate/aggregate_root.esk',

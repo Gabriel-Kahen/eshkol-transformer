@@ -1,7 +1,7 @@
 """Check canonical DATA4-Q receipt bytes independently of the AOT codec."""
 
 from hashlib import sha256
-from os import environ
+from os import environ, mkfifo
 from pathlib import Path
 from shutil import copytree
 from struct import unpack_from
@@ -31,7 +31,7 @@ def check_files(evidence):
     def command(mode, corpus, expected, fault=None):
         env = dict(environ, **overlay, **fault) if fault else None
         result = run([evidence / "build/quality-corpus", mode, corpus, expected],
-                     capture_output=True, check=False, env=env)
+                     capture_output=True, check=False, env=env, timeout=20)
         assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), (corpus, result)
 
     def publish(label, expected, fault=None, prepare=None):
@@ -50,9 +50,9 @@ def check_files(evidence):
     preexisting = publish("existing", "preexisting", prepare=lambda path: path.write_bytes(b"keep"))
     assert files(preexisting) == {name: b"keep"}
     missing_target = evidence / "no-such-target"
-    dangling = publish("dangling", "dangling", prepare=lambda path: path.symlink_to(missing_target))
+    dangling = publish("dangling", "preexisting", prepare=lambda path: path.symlink_to(missing_target))
     assert (dangling / name).readlink() == missing_target and not missing_target.exists()
-    assert {path.name: path.read_bytes() for path in dangling.iterdir() if path.name != name} in ({}, artifacts)
+    assert set(path.name for path in dangling.iterdir()) == {name}
     for label, fault, visible in (
         ("read", {"CLI3_TEST_MANIFEST_READ_FAIL": "1"}, False),
         ("pre-rename", {"CLI3_TEST_FSYNC_MODE": "regular-once"}, False),
@@ -67,6 +67,7 @@ def check_files(evidence):
         ("oversized", name, b"X" * 131072, "corrupt"),
         ("missing", name, None, "io"),
         ("receipt-symlink", name, good / name, "io"),
+        ("receipt-fifo", name, mkfifo, "io"),
         ("manifest-symlink", "manifest.etm", good / "manifest.etm", "io"),
         ("shard-corrupt", "shard-0000000000000000.ets", b"invalid", "corrupt"),
         ("shard-missing", "shard-0000000000000000.ets", None, "io"),
@@ -80,8 +81,10 @@ def check_files(evidence):
             target.write_bytes(replacement)
         elif isinstance(replacement, Path):
             target.symlink_to(replacement)
+        elif replacement is mkfifo:
+            mkfifo(target)
         command("file-validate", corrupt, expected)
-    print("DATA4-Q receipt files: canonical publication, one manifest read, 10 validation rejections, 5 publication controls")
+    print("DATA4-Q receipt files: canonical publication, one manifest read, 11 validation rejections, 5 publication controls")
 
 
 def check(evidence):
