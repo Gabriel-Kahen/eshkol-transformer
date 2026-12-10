@@ -43,15 +43,20 @@ chmod 0500 "$out/cxx-link"
 env -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR ESHKOL_JIT_CACHE=0 \
  XDG_CACHE_HOME="$out/cache" ESHKOL_CXX_COMPILER="$out/cxx-link" ESHKOL_LIB_DIR="$PROJECT_ROOT/lib" \
  timeout --foreground --signal=TERM --kill-after=5s 1200s "$(eshkol_build_dir)/eshkol-run" \
- --dump-ir --emit-depfile "$out/binding.d" --strict-types --optimize 0 --no-stdlib \
+ --dump-ir --emit-object --emit-depfile "$out/binding.d" --strict-types --optimize 0 --no-stdlib \
  -I "$out/p1" -I "$PROJECT_ROOT/internal/c1/lib" -I "$PROJECT_ROOT/internal/t1/lib" -I "$PROJECT_ROOT/src" \
- -I "$PROJECT_ROOT/lib" -I "$PROJECT_ROOT/native" -L "$out" --lib cpu4_binding \
- "$PROJECT_ROOT/tests/cpu4_binding/binding_test.esk" -o "$out/binding" \
+ -I "$PROJECT_ROOT/lib" -I "$PROJECT_ROOT/native" \
+ "$PROJECT_ROOT/tests/cpu4_binding/binding_test.esk" -o "$out/binding.o" \
  >"$out/compile.stdout" 2>"$out/compile.stderr"
 grep -F "$out/p1/transformer/module.esk" "$out/binding.d" >/dev/null
 if grep -F "$PROJECT_ROOT/internal/p1/lib/transformer/module.esk" "$out/binding.d"; then
   die 'unexpected canonical P1 module in the CPU4 binding fixture'
 fi
+env -u ESHKOL_PATH -u ESHKOL_JIT_CACHE_DIR ESHKOL_JIT_CACHE=0 \
+ ESHKOL_CXX_COMPILER="$out/cxx-link" ESHKOL_LIB_DIR="$PROJECT_ROOT/lib" \
+ timeout --foreground --signal=TERM --kill-after=5s 120s "$(eshkol_build_dir)/eshkol-run" \
+ --no-stdlib "$out/binding.o" -L "$out" --lib cpu4_binding -o "$out/binding" \
+ >"$out/link.stdout" 2>"$out/link.stderr"
 for repeat in 1 2; do
  env ESHKOL_ARENA_POISON=1 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
  timeout --foreground --signal=TERM --kill-after=5s 120s "$out/binding" \
