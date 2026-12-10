@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / 'tests/e3_private/fault_driver.esk'
 RUNTIME = ROOT / 'tests/e3_private/r1_stage3_runtime.esk'
 STAGE8_RUNTIME = ROOT / 'tests/e3_private/r1_stage8_runtime.esk'
+STAGE12_RUNTIME = ROOT / 'tests/e3_private/r1_stage12_runtime.esk'
 
 
 def one_shot_report(source: str) -> str:
@@ -38,7 +39,7 @@ class FaultOneShotSourceTest(unittest.TestCase):
             if parser.eval_probe(expression, {
                 'site': site, 'ordinal': ordinal, 'occurrence': occurrence})
         }
-        self.assertEqual(actual, {(4, 7, 1), (5, 0, 1), (5, 0, 2)})
+        self.assertEqual(actual, {(2, 0, 1), (4, 7, 1), (5, 0, 1), (5, 0, 2)})
 
     def test_stage3_site4_ordinal7_uses_bounded_report(self):
         driver = DRIVER.read_text()
@@ -81,6 +82,24 @@ class FaultOneShotSourceTest(unittest.TestCase):
         self.assertIn("(= (vector-length (vector-ref report 6)) 29)", runtime)
         self.assertLess(runtime.index("(e3-retention-run teardown input output)"),
                         runtime.index("(display \"E3-R1-STAGE8-PASS"))
+
+    def test_stage12_checks_exact_site_and_teardown(self):
+        driver = DRIVER.read_text()
+        runtime = STAGE12_RUNTIME.read_text()
+        self.assertTrue(isolated(driver))
+        self.assertIn("(vector 'e3-r1-stage12-one-shot-v1 2 0 1 present? before after)",
+                      one_shot_report(driver))
+        self.assertIn("(define scenario (vector 'fault 'prepare present? 2 0 1))", runtime)
+        self.assertIn("(define scenario-box (vector scenario))", runtime)
+        self.assertEqual(runtime.count("(e3-fault-run scenario-box input output)"), 3)
+        self.assertIn("(eq? (vector-ref report 0) 'e3-r1-stage12-one-shot-v1)", runtime)
+        for index, value in enumerate((2, 0, 1), start=1):
+            self.assertIn(f"(= (vector-ref report {index}) {value})", runtime)
+        self.assertIn("(eq? (vector-ref report 4) present?)", runtime)
+        for index in (5, 6):
+            self.assertIn(f"(= (vector-length (vector-ref report {index})) 29)", runtime)
+        self.assertLess(runtime.index("(e3-retention-run teardown input output)"),
+                        runtime.index("(display \"E3-R1-STAGE12-PASS"))
 
 
 if __name__ == '__main__':
