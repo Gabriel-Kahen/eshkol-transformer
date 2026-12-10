@@ -4,8 +4,15 @@ Issue [#108](https://github.com/Gabriel-Kahen/eshkol-transformer/issues/108)
 implements the accepted [exact private contract](e3/E3_P1_MODES_CONTRACT.md).
 This ledger starts at merged contract commit
 `ba0e37d06076d0a16c473ff742ab95723cb2cb89`, tree
-`221e00c9c258841995195a051b9f44df515679b9`. Pending rows are requirements,
-not passing implementation or acceptance evidence.
+`221e00c9c258841995195a051b9f44df515679b9`.
+
+[PR #304](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/304)
+integrated the fixed-runtime P1 qualification as
+`27eab184b5ea8a9a3115d6946746526017160acc`.
+Independent review and all 26 required jobs passed on exact tree
+`22647be41cb3951f776ed4ffddfc4324401752a0` with Ubuntu 22.04/LLVM 21.1.8
+and `fe9dfd52`. The remaining measurements and full E3 frame work are tracked
+below. [Exact hosted evidence](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47392694479/job/145299167959)
 
 The former root-publication and constructor prerequisites were resolved by
 frozen runtime candidate `81298b4a9608fb92eb6f351a2eabd8392da7d9ef` and are
@@ -13,10 +20,8 @@ now pinned to merged runtime `fe9dfd5241a1f4c4f58dee8442f44e4ff95e55b9` in
 `toolchain/eshkol.lock`. The focused supported-container evidence below
 exercises the complete P1 bind helper across all six constructor and six
 checked-promotion allocation boundaries on current 73-slot canonical P1
-(including the 11-slot intrusive active-list record added in `ca21861e`). This
-does not complete inherited-package retention, full-suite union, or E3
-composition. The earlier blocked-runtime findings remain below as historical
-evidence of why the repaired runtime is required.
+(including the 11-slot intrusive active-list record added in `ca21861e`).
+Earlier blocked-runtime findings document why the repaired runtime is required.
 
 ## Scope and stable boundary
 
@@ -126,14 +131,12 @@ inferred from the new helper-only resource witness.
 | Setup atomicity | Every allocation and barrier failpoint; untouched setup output/modes; dead published records clear frame/model roots | Six constructor (`0,288,576,864,896,1088`) plus six checked-promotion (`0,48,240,272,560,848`) boundaries pass in single clean exit-0 `scripts/test-e3-p1-final-runtime.sh` run on `fe9dfd52` (exact 1,135-fail/1,136-pass boundary verified) |
 | Nonallocating tails | Allocation-disabled prepare/enter/prepared-restore/entered-restore/unbind; exact counters | Supported O2 real bounded-arena profile passes on `fe9dfd52` |
 | Reuse | Separate 1,024/8,192 token-reuse arena/native/cumulative allocation counters and peak RSS | Supported O2 profile on `fe9dfd52` passes exact zero deltas and equal 7,602,176-byte cumulative arena totals |
-| Inherited packages | Each row above: exact public/local/undefined/source/native/archive inventories, public-caller/hostile-link negatives, determinism | Pending |
-| Fixed setup cost | Per-inheritor baseline/candidate root bytes and artifact/build resources; success/dead/failed bind separately | Pending |
-| Supported acceptance | Exact candidate commit/tree, independent review, supported Ubuntu22/LLVM21 run and complete original suite union | Focused Ubuntu22/LLVM21 run passes; independent review and complete suite/inheritor union pending |
+| Inherited packages | Each row above: exact public/local/undefined/source/native/archive inventories, public-caller/hostile-link negatives, determinism | The required suites passed on the integrated tree. The per-inheritor inventory and dedicated provenance comparison remain open. [Supported run](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47392694479) |
+| Fixed setup cost | Per-inheritor baseline/candidate root bytes and artifact/build resources; success/dead/failed bind separately | Dedicated per-inheritor comparison remains open. |
+| Supported acceptance | Exact candidate commit/tree, independent review, supported Ubuntu22/LLVM21 run and complete original suite union | Focused runtime and 26 required jobs passed on the integrated tree. [PR #304](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/304) |
 
-Local CachyOS/LLVM22 measurements, if performed, are compatibility evidence only.
-They do not establish supported Ubuntu22/LLVM21 behavior, sanitizer/leak success,
-or accepted resource bounds. Only explicitly recorded local runtime results below are claimed. No PR acceptance,
-downstream E3 composition, or roadmap completion is claimed by this ledger.
+The current E3 frame, complete-call retention, and fault-matrix gates are
+tracked in the [E3 qualification ledger](e3/E3_STAGE3_ADMISSION_20261115.md).
 
 ## Recorded blocked-work checkpoint
 
