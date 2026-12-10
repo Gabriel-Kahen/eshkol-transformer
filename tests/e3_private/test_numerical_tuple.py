@@ -1,5 +1,6 @@
 """Static exact-tuple and compiled-mutant boundary checks."""
 
+from copy import deepcopy
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 
 from tests.e3_private.parse_numerical_observation import ROLE_NAMES, parse
+from tests.e3_private.verify_m1_mutation import check_mutation
 from tests.c2.test_handler_order import parse as parse_source
 
 
@@ -42,6 +44,16 @@ def frame_bytes(records: list[str]) -> bytes:
 
 
 class NumericalTupleTest(unittest.TestCase):
+    def test_wrong_target_requires_unchanged_ce_for_equal_ids(self) -> None:
+        baseline, _ = parse(frame_bytes(frame_lines(3)), 3)
+        for row in baseline["batches"]:
+            row["targets"] = row["inputs"].copy()
+        baseline["batches"][2]["mask"][1] = False
+        corrupted = deepcopy(baseline)
+        corrupted["batches"][2]["ce_f32"][1] = "40000001"
+        with self.assertRaisesRegex(ValueError, "CE changed where input and target IDs agree"):
+            check_mutation("wrong-target", baseline, corrupted)
+
     def test_runtime_drivers_parse_completely_and_reject_extra_close(self) -> None:
         # A stray close previously stopped the supported gate before runtime.
         for name in ("numerical_runtime.esk", "correctness_runtime.esk"):

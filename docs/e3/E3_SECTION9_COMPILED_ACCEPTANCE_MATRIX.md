@@ -118,6 +118,37 @@ errors are identical; they must compile/run and compare equal, never be
 reported as numerically killed. The existing independent M3/L2/L3S gradient
 gates remain predecessor evidence; E3 introduces no backward promise.
 
+### Bounded M1 packed-single gate
+
+`scripts/test-e3-numerical-transcript.sh --m1 FRESH_OUTPUT_DIRECTORY`
+selects the genuine seed-1729 D1/D2 packed-single case and two M1 mutants.
+The positive runs retain the original three-batch, 21-role comparison under
+normal, repeated, arena-poisoned and sanitized execution. The masks are
+`11,11,10`. Both mutants must complete all three rows with byte-identical
+role streams. Wrong-target CE must match input-ID CE and its downstream
+reduction, serial state and final metrics. Mean of means must preserve CE and
+batch reductions and match serial accumulation of batch means with unit weights.
+
+The independent verifier must exit 1 with empty stdout and no transcript.
+The terminal error must be
+`batches[0].ce_f32[0]: outside mathematical tolerance` for wrong target and
+`batches[0].state_f32: exact accumulation mismatch` for mean of means.
+Downstream arithmetic uses exact binary32 checks and the existing two-ULP
+perplexity tolerance. The default gate also covers the other four layouts and
+second normalization.
+
+The historical F result on `44c0418d` / tree `70706c0a` independently
+passed both compiled M1 assertions. Its evidence seal is
+`f6b04ae125ae58710893ef5c32d3420de7063fabd2f844a140046e1c01d6e2c1`.
+A replay of the sealed executables reproduced all six packed-single outputs,
+and the regenerated oracle matched the frozen reference byte for byte.
+The compiled result applies to the historical source closure. Fresh
+current-tree qualification requires a clean linked worktree, pinned
+toolchain and Q0 oracle, and the [shared lock order and scratch
+precondition](E3_STAGE3_ADMISSION_20261115.md#execution-contract).
+The focused gate checks for 32 GiB free at the temporary and output paths
+before building.
+
 ## Failure and rollback matrix
 
 For every recoverable injected cut, snapshot **before** the call: exact D2
@@ -359,7 +390,7 @@ The named next gates keep each still-open obligation visible:
 | N3 correct/wrong/tie/uniform/target offset | Bounded compiled target-offset PASS on exact `7bb38a56c` and `b482c9b4`. PR #209 merged the reviewed source union. Exact `44c0418d` independently passed seeded all-correct/all-wrong and rejected the wrong-vocabulary-axis mutant. The separate sealed `1d916ffd` executable replay verifies C1 uniform logits and the last-tie mutation with the corrected D2 oracle. | Fresh compiled evidence on the current closure. The isolated I2 zero-control run at `c60e2457` supplies bounded positive zero-model evidence, with its complete negative matrix and poison open. |
 | N4 `01`, masked invalid, fenv, subnormal/signed-zero | Provider-only unless independent model reachability is shown | Retained direct K1 provider numeric/admission gate; leave private requirement explicitly unsupported or open after reachability review. |
 | N5 empty/singleton/EOS/one-token/8,192/8,193/resources | Horizon proves only a subset and lacks compiled 8,193 preflight | Authentic D2 private edge/cap and measured resource gate. |
-| M1 wrong target/mean of means | Compiled source exists, supported F result pending | Numerical F exact value assertions. |
+| M1 wrong target/mean of means | Historical F compiled result independently passed both mutations on `44c0418d`. Focused gate requires exact first errors and full mutation arithmetic. | Fresh linked current-tree compilation and independent result review. |
 | M2 denominator/batch/normalization/axis/padding/tie/exp/overflow/reorder | Exact noninstalled sum-order subgate accepted at `ad4ad9ac`/tree `aa17f1bf` by independent compiled RESULT review (`e3-sum-order-ad4ad9ac-a-independent-result-review-20261014/REVIEW.md`, SHA-256 `a58151c84401527909d63b2fb6f2d3cf5c4fc86b28c9008883e24b835fd5a26f`): genuine three-batch normal/repeat/poison/sanitizer runs passed and four mutants rejected first at third-batch numerator without transcript. The earlier df9546 C mathematical witness failed and remains preserved. Direct provider/composition kills are separate. | Run and review the remaining one-at-a-time M2 numerical mutants. Full §9 matrix remains open. |
 | M3 equivalent controls and native malformed/atomicity | Provider-level evidence only | Preserve compiled provider equivalence/admission plus source/IR review in full matrix evidence. |
 | R1 allocation/copy/pin/provider-preflight/read/final cuts and full rollback | Open; late D2 fault is a partial witness | Reviewed one-shot test-only cuts and complete private failure/retry matrix. |
