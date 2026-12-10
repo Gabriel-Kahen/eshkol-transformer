@@ -167,6 +167,12 @@
       (cond ((string=? expected "ok") (validate))
             ((string=? expected "version")
              (quality-test-reject "unsupported bound receipt" 'version-mismatch validate))
+            ((string=? expected "fp")
+             (quality-test-fault 3)
+             (quality-test-reject "unsupported native verifier FP environment" 'unsupported validate))
+            ((string=? expected "nomem")
+             (quality-test-fault 4)
+             (quality-test-reject "native verifier allocation failure" 'internal validate))
             (else (quality-test-reject "invalid bound receipt" 'corrupt-data validate))))))
 
 (define quality-test-args (cdr (command-line)))
@@ -180,8 +186,9 @@
   (cond
    (quality-test-check-mode
     (quality-test-check-receipt directory (caddr quality-test-args) (cadddr quality-test-args)))
-   ((member mode '("bound-a" "bound-b" "bound-empty" "bound-all-rejected"
-                   "bound-existing" "bound-read-fail"))
+   ((or (string=? mode "bound-a") (string=? mode "bound-b")
+        (string=? mode "bound-empty") (string=? mode "bound-all-rejected")
+        (string=? mode "bound-existing") (string=? mode "bound-read-fail"))
     (quality-test-bound mode directory))
    ((string=? mode "mixed")
     (quality-test-write

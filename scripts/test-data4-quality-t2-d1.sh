@@ -50,6 +50,7 @@ objcopy \
   --redefine-sym et_data4_aot_session_destroy=et_data4_quality_test_real_destroy \
   --redefine-sym et_data4_aot_copy_report=et_data4_quality_test_real_copy_report \
   --redefine-sym et_data4_aot_copy_report_sha256=et_data4_quality_test_real_copy_digest \
+  --redefine-sym et_data4_aot_verify_report=et_data4_quality_test_real_verify \
   "${evidence}/build/bridge.o"
 "${cc}" -std=c11 -Wall -Wextra -Werror -Wpedantic \
   -I "${PROJECT_ROOT}/include" -I "${PROJECT_ROOT}/native" \

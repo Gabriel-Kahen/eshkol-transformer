@@ -104,6 +104,8 @@ def check(evidence):
         ("semantic-tamper", semantic_tamper, "corrupt"),
         ("checksum", receipt("bound-a")[:-2] + b"Z\n", "corrupt"),
         ("truncated", receipt("bound-a")[:-1], "corrupt"),
+        ("unsupported-fp-mode", receipt("bound-a"), "fp"),
+        ("native-oom", receipt("bound-a"), "nomem"),
     ):
         path = cases / f"{label}.tsv"
         path.write_bytes(value)
@@ -112,7 +114,7 @@ def check(evidence):
             capture_output=True, check=False,
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), (label, result)
-    print("DATA4-Q bound receipt: 4 canonical byte oracles, 2-process parity, 7 rejections, post-commit read failure")
+    print("DATA4-Q bound receipt: 4 canonical byte oracles, 2-process parity, 9 rejections, post-commit read failure")
 
 
 if __name__ == "__main__":

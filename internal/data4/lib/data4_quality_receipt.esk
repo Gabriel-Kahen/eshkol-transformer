@@ -110,9 +110,9 @@
          report-size
          (lambda (buffer)
            (data4-quality-store! buffer report)
-           (if (not (= 0 (data4-quality-verify-report
-                          (data4-quality-pointer buffer) report-size)))
-               (data4-quality-receipt-fail "invalid embedded native quality report"))))
+           (data4-quality-require-status
+            (data4-quality-verify-report (data4-quality-pointer buffer) report-size)
+            "verify embedded native quality report")))
         (if (not (data4-bytes=? receipt (data4-quality-receipt-format summary manifest report)))
             (data4-quality-receipt-fail "receipt differs from canonical report and D1 binding"))
         report))))
