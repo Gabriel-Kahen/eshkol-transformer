@@ -586,7 +586,7 @@ static int32_t validate_attention_call(const et_kernel_call_v1 *call,
                      "attention requires Hkv>=2 and Hq divisible by Hkv");
   }
 #ifdef ET_PA4_ATTENTION_CANDIDATE
-  /* Every advertised A2 row has at most three keys.  Reject wider direct
+  /* Every advertised PA4 candidate row has at most three keys. Reject wider direct
      calls before touching output instead of selecting an implicit path. */
   if (s.tk > ET_PA4_MAX_KEYS) {
     return set_error(error, ET_KERNEL_ERROR_UNSUPPORTED,
@@ -1041,6 +1041,11 @@ static const et_kernel_dimension_range_v1 attention_scale_dimensions[] = {
 static const et_kernel_dimension_range_v1 attention_mha_d2_dimensions[] = {
     EXACT_DIMENSION(1u), EXACT_DIMENSION(2u), EXACT_DIMENSION(2u),
     EXACT_DIMENSION(2u), EXACT_DIMENSION(2u), EXACT_DIMENSION(2u)};
+#ifndef ET_PA4_ATTENTION_CANDIDATE
+static const et_kernel_dimension_range_v1 attention_mha_t4_d2_dimensions[] = {
+    EXACT_DIMENSION(1u), EXACT_DIMENSION(2u), EXACT_DIMENSION(2u),
+    EXACT_DIMENSION(4u), EXACT_DIMENSION(4u), EXACT_DIMENSION(2u)};
+#endif
 static const et_kernel_dimension_range_v1 attention_gqa_t1_dimensions[] = {
     EXACT_DIMENSION(1u), EXACT_DIMENSION(4u), EXACT_DIMENSION(2u),
     EXACT_DIMENSION(1u), EXACT_DIMENSION(1u), EXACT_DIMENSION(2u)};
@@ -1082,6 +1087,9 @@ static const et_kernel_shape_range_v1 attention_ranges[] = {
     {.rank = 6u, .dimensions = attention_aot_dimensions},
     {.rank = 6u, .dimensions = attention_scale_dimensions},
     {.rank = 6u, .dimensions = attention_mha_d2_dimensions},
+#ifndef ET_PA4_ATTENTION_CANDIDATE
+    {.rank = 6u, .dimensions = attention_mha_t4_d2_dimensions},
+#endif
     {.rank = 6u, .dimensions = attention_gqa_t1_dimensions},
     {.rank = 6u, .dimensions = attention_gqa_t3_dimensions},
     {.rank = 6u, .dimensions = attention_n2_rectangular_dimensions},
