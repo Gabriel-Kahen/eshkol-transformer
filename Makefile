@@ -33,7 +33,7 @@ SHELL := /usr/bin/bash
 	test-i1 test-i2 test-i2-native test-k1 test-k2 test-l2 test-l3s test-e3-metrics \
 	test-mod5 test-mod5-aot test-mod5-c2 test-mod5-o2-continuation \
 	test-mod5-width16-storage-copy \
-	test-mp4 test-mp4-mod5 test-mp4-mod5-o2 test-ac4 test-ac4-o2-replay test-ac4-mp4-o2 \
+	test-mp4 test-mp4-mod5 test-mp4-mod5-o2 test-ac4 test-ac4-o2-replay test-ac4-mp4-o2 test-ac4-masked-head \
 	test-pa4 test-pa4-wider test-pa4-wider-joint test-pa4-wider-m3t test-pa4-wider-m3t-o2 test-pa4-wider-mod5-o2 test-n2 test-n3k \
 	test-g3s test-o2 test-tr3-o test-p1 test-p1-native test-python-isolation test-q0 \
 	test-reference-formats test-t1 test-t2 test-t2-trainer test-t2-native-corpus test-data4-pipeline \
@@ -377,6 +377,9 @@ test-ac4-o2-replay:
 
 test-ac4-mp4-o2:
 	/usr/bin/bash scripts/test-ac4-mp4-o2.sh
+
+test-ac4-masked-head:
+	/usr/bin/bash scripts/test-ac4-masked-head.sh
 
 test-pa4:
 	/usr/bin/bash scripts/test-pa4.sh

@@ -131,13 +131,46 @@ retrying the same update. Retained and replay VJP workspaces measure
 11,712 and 5,056 bytes, with eight extra layer forwards on replay.
 The gate covers an in-memory O2 restore.
 
+### Short-MQA masked head
+
+The source-private `et_ac4_private_masked_head_v1` consumes a short-MQA
+CPU-f32 residual `[1,2,4]`, a bias-free vocabulary-major head
+`f32[256,4]`, targets `i64[1,2]` and a canonical `bool[1,2]` mask.
+Both target IDs must be in `[0,256)`, including at masked positions.
+At least one row must be active. The private caller supplies and keeps
+alive the trusted, discovered N3K, L2 and L3S runtimes.
+
+N3K projects the residual to logits `f32[1,2,256]`. L2 computes the
+per-token cross-entropy, then L3S computes its masked numerator,
+positive normalization weight and mean. L3S's Boolean numerator seed
+drives L2 backward, and N3K maps the resulting logit gradient back to
+the residual and head weight. The adapter stages both gradients and all
+three objective scalars. An error at any stage leaves the entire caller
+result unchanged. All spans must be aligned, disjoint and stable during
+the borrowed call.
+
+The residual derivative is the numerator adjoint for AC4's
+`d_output[1,2,4]`. The head gradient has shape `[256,4]` in the same
+packing as its weight. The consumer divides the accumulated gradients
+once by the sum of returned weights and owns any tied embedding
+contribution. The adapter reuses K1 runtime dispatch in a separate,
+opt-in source composition.
+
+`make test-ac4-masked-head` checks all three positive mask patterns,
+eight direct residual finite differences and 1,240 two-layer chain
+derivatives against an independent binary64 objective. The chain uses
+the actual residual adjoint and checks retained/replay bitwise parity and
+causal padding. Fifteen failure cases include bad masked IDs, noncanonical
+masks, and late objective-reduction and head-backward overflow. Both
+overflow stages are observed through the real K1 dispatch boundary.
+
 ### Installed trainer boundary
 
 The installed CLI3/TR3 trainer uses the width-four, one-layer M3T byte
 decoder with two KV heads and a D2-masked cross-entropy objective. A
 trainer integration still needs an admitted short-MQA decoder and its
-parameter roster, plus a head VJP feeding the residual derivative into
-AC4 through the TR3 transaction.
+parameter roster, plus the binding of the masked head and AC4 residual
+adjoint through the TR3 transaction.
 
 ## Replay and arena accounting
 
