@@ -187,6 +187,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
 - CI topology unit discovery checks all seven predecessor source manifests
   enforced by the required `native-numerics`, `g3n-forward`, `g3s-sampling`,
   and `model-composition` suites. Stale pins fail before suite builds start.
+- The [CPU4 primitive rows](CPU4_PRIMITIVE_ROWS.md) candidate ports exact
+  CPU-f32 T4 forward and backward rows for A2, N2, and N3K onto the
+  [canonical X1/P1 binding stack](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/333).
+  Its focused native gate uses an independent numerical oracle and malformed
+  request checks. The authenticated C4 control-span query and same-owner
+  training transport are separate prerequisites for the larger CPU-v1 gate.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
