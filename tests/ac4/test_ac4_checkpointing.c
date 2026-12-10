@@ -406,15 +406,16 @@ static double seeded_objective(run *primal, const float *seed) {
   return loss;
 }
 
-static void seeded_derivatives(void) {
+static void seeded_derivatives(et_ac4_shape_v1 shape, uint32_t stride,
+                               float epsilon, const char *profile) {
   fixture data;
-  fill_fixture(&data, shapes[0]);
+  fill_fixture(&data, shape);
   float seed[MAX_X];
   for (size_t i = 0; i < data.x; ++i)
-    seed[i] = (float)((int)i - 3) * 0x1p-4f;
+    seed[i] = (float)((int)(i % 9) - 3) * 0x1p-4f;
   seed[3] = -0.0f;
 
-  et_ac4_config_v1 cfg = config_for(shapes[0], ET_AC4_POLICY_NONE, 0.25f, 0);
+  et_ac4_config_v1 cfg = config_for(shape, ET_AC4_POLICY_NONE, 0.25f, 0);
   cfg.step = 19;
   run retained, primal;
   init_run(&retained, cfg, &data);
@@ -431,7 +432,7 @@ static void seeded_derivatives(void) {
   CHECK(memcmp(retained.output, primal.output, data.x * sizeof(float)) == 0);
   for (size_t p = 1; p < COUNT(policies); ++p) {
     run replay;
-    cfg = config_for(shapes[0], policies[p], 0.25f, p >= 3 ? 3 : 0);
+    cfg = config_for(shape, policies[p], 0.25f, p >= 3 ? stride : 0);
     cfg.step = retained.config.step;
     init_run(&replay, cfg, &data);
     io = stack_io(&replay);
@@ -449,8 +450,8 @@ static void seeded_derivatives(void) {
   for (size_t i = 0; i < data.p + data.x; ++i) {
     float *slot = i < data.p ? &data.parameters[i] : &data.input[i - data.p];
     const float value = *slot;
-    const float hi = value + 0x1p-9f;
-    const float lo = value - 0x1p-9f;
+    const float hi = value + epsilon;
+    const float lo = value - epsilon;
     *slot = hi;
     const double plus = seeded_objective(&primal, seed);
     *slot = lo;
@@ -460,14 +461,18 @@ static void seeded_derivatives(void) {
     const double gradient =
         i < data.p ? retained.grad[i] : retained.dx[i - data.p];
     const double error = fabs(gradient - estimate);
+    if (error > 2e-5 + 0.003 * fabs(gradient))
+      fprintf(stderr, "%s derivative %zu analytic=%.9g numeric=%.9g\n",
+              profile, i, gradient, estimate);
     CHECK(error <= 2e-5 + 0.003 * fabs(gradient));
     if (error > max_error)
       max_error = error;
   }
   close_run(&primal);
   close_run(&retained);
-  printf("AC4 seeded short MQA: PASS (%zu derivatives, max absolute error "
-         "%.9g, five policies bitwise equal)\n", data.p + data.x, max_error);
+  printf("AC4 seeded %s: PASS (%zu derivatives, max absolute error "
+         "%.9g, five policies bitwise equal)\n",
+         profile, data.p + data.x, max_error);
 }
 
 static void mask_reference(void) {
@@ -811,12 +816,13 @@ static void expect_seeded_rejection(const run *trial,
       CHECK(((const unsigned char *)buffers[i])[j] == 0xa5);
 }
 
-static void seeded_errors(void) {
+static void seeded_errors(et_ac4_shape_v1 shape, uint32_t stride,
+                          const char *profile) {
   fixture data;
-  fill_fixture(&data, shapes[0]);
+  fill_fixture(&data, shape);
   run trial;
-  init_run(&trial, config_for(shapes[0], ET_AC4_POLICY_EVERY_K_REPLAY_GRADIENTS,
-                             0.0f, 3), &data);
+  init_run(&trial, config_for(shape, ET_AC4_POLICY_EVERY_K_REPLAY_GRADIENTS,
+                             0.0f, stride), &data);
   memset(trial.output, 0xa5, sizeof(trial.output));
   memset(trial.dx, 0xa5, sizeof(trial.dx));
   memset(trial.grad, 0xa5, sizeof(trial.grad));
@@ -835,9 +841,9 @@ static void seeded_errors(void) {
                     - data.x;
   expect_seeded_rejection(&trial, &io, ET_AC4_ALIASING, 1);
   io.d_output.data = seed;
-  trial.config.shape.kv_heads = 2;
+  trial.config.shape.kv_heads = shape.query_heads;
   expect_seeded_rejection(&trial, &io, ET_AC4_UNSUPPORTED, 1);
-  trial.config.shape.kv_heads = 1;
+  trial.config.shape.kv_heads = shape.kv_heads;
   const unsigned int mxcsr = _mm_getcsr();
   _mm_setcsr(mxcsr | 0x0040u);
   expect_seeded_rejection(&trial, &io, ET_AC4_UNSUPPORTED, 1);
@@ -861,7 +867,8 @@ static void seeded_errors(void) {
   /* Identity forward, followed by overflow in the first Wdown after later
    * layers have staged gradients. */
   memset(data.parameters, 0, data.p * sizeof(float));
-  const size_t wdown = data.per_layer - 4 * 4;
+  const size_t width = shape.query_heads * shape.head_dim;
+  const size_t wdown = data.per_layer - width * width;
   data.parameters[wdown] = FLT_MAX;
   primal.d_output = (et_ac4_const_span_v1){0};
   CHECK(et_ac4_stack_run_v1(&trial.config, &primal, &trial.result.memory) ==
@@ -876,8 +883,11 @@ static void seeded_errors(void) {
   check_stats(&trial);
   CHECK(memcmp(trial.output, data.input, data.x * sizeof(float)) == 0);
   CHECK(memcmp(trial.dx, seed, data.x * sizeof(float)) == 0);
+  for (size_t i = 0; i < data.p; ++i)
+    CHECK(trial.grad[i] == 0.0f);
   close_run(&trial);
-  puts("AC4 seeded failure atomicity: PASS (11 rejections, scratch reuse)");
+  printf("AC4 seeded %s failure atomicity: PASS (11 rejections, scratch reuse)\n",
+         profile);
 }
 
 static double seconds(void) {
@@ -952,8 +962,10 @@ int main(int argc, char **argv) {
   train_parity();
   schedules();
   derivatives();
-  seeded_derivatives();
-  seeded_errors();
+  seeded_derivatives(shapes[0], 3, 0x1p-9f, "short MQA");
+  seeded_errors(shapes[0], 3, "short MQA");
+  seeded_derivatives(shapes[2], 2, 0x1p-8f, "GQA");
+  seeded_errors(shapes[2], 2, "GQA");
   masks_and_causality();
   errors(shapes[0], ET_AC4_POLICY_EVERY_K, 3);
   const et_ac4_shape_v1 large = {16, 2, 3, 4, 2, 2};

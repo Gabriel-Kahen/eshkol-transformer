@@ -98,6 +98,41 @@ retained MSE when the caller derives the same seed from the stack forward.
 The replay side restores detached O2 state and model values into fresh
 owners after step two. The reported AC4 workspace covers the VJP call.
 
+### Wider GQA gate
+
+The caller-seeded GQA gate uses three layers with
+`(N,T,Hq,Hkv,Dh) = (2,3,4,2,2)`. The input, output, caller seed and input
+gradient each contain 48 dense CPU-f32 values in `[2,3,8]` order. With KV
+width four, each layer packs two `[8]` RMSNorm scales, two `[4,8]` KV
+projections and five `[8,8]` projections in the order above. Parameters and
+parameter gradients each contain 1,200 values in `[3,400]` packing.
+
+`make test-ac4` checks all 1,248 input and parameter central differences
+against the binary64 dot product of forward output and a fixed
+caller-supplied seed, using a binary32 perturbation of `2^-8`. Predictions
+and both VJP gradients agree bit for bit across all five policies at fixed
+seed, step and dropout. Stride two exercises a trailing one-layer
+segment. Negative cases include an invalid seed span
+and a finite-seed backward overflow in the first layer after later
+layers have staged gradients. The checked pass leaves the published
+output, gradients and memory result intact, and the same scratch is
+reused for a successful retry.
+
+`make test-ac4-o2-replay` compares the seeded replay to uninterrupted
+retained MSE over four native AdamW updates. The caller derives the MSE
+seed from its own forward, and the test compares predictions, loss, both
+gradients, weights, both moments and update count bit for bit. After
+update two, the replay side loads a detached O2 snapshot into a new
+optimizer over fresh parameter handles. A one-byte-short activation cap
+rejects before enrollment and after restore. Both rejections preserve
+the published AC4 buffers and gradient metadata. The post-restore
+rejection also preserves weights, both moments and update count before
+retrying the same update. Retained and replay VJP workspaces measure
+11,712 and 5,056 bytes, with eight extra layer forwards on replay.
+The gate covers an in-memory O2 restore.
+
+### Installed trainer boundary
+
 The installed CLI3/TR3 trainer uses the width-four, one-layer M3T byte
 decoder with two KV heads and a D2-masked cross-entropy objective. A
 trainer integration still needs an admitted short-MQA decoder and its
