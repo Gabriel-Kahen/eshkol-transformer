@@ -16,8 +16,7 @@ static fixture f;
 static float coefficients[A2_MAX_ELEMENTS];
 static float witness[ROWS][ARMS][TENSORS][A2_MAX_ELEMENTS];
 
-static void prepare(const et_kernel_capability_v1 *capability, size_t row) {
-  const et_kernel_shape_range_v1 *range = &capability->shape_ranges[row];
+static void prepare(const et_kernel_shape_range_v1 *range, size_t row) {
   const uint64_t bounds[] = {2, 4, 2, 3, 3, 4};
   uint64_t shape[6];
   require(range->rank == sizeof(shape) / sizeof(*shape), "A2 shape rank");
@@ -207,10 +206,21 @@ int main(int argc, char **argv) {
       [ONLINE] = discover(ONLINE)};
   const et_kernel_capability_v1 *capability = et_kernel_runtime_capability_find(
       runtimes[A2], "kernel.causal-attention");
-  require(capability != NULL && capability->shape_range_count == ROWS,
-          "expected ten admitted A2 attention shapes");
+  require(capability != NULL, "missing A2 attention capability");
+  const et_kernel_shape_range_v1 *joint_rows[ROWS];
+  size_t joint_count = 0u;
+  for (size_t i = 0; i < capability->shape_range_count; ++i) {
+    const et_kernel_shape_range_v1 *range = &capability->shape_ranges[i];
+    require(range->rank == 6u, "A2 shape rank");
+    /* This diagnostic retains its ten-shape mix with Tq and Tk at most three. */
+    if (range->dimensions[3].maximum > 3u || range->dimensions[4].maximum > 3u)
+      continue;
+    require(joint_count < ROWS, "too many A2 shapes in the joint mix");
+    joint_rows[joint_count++] = range;
+  }
+  require(joint_count == ROWS, "expected ten admitted A2 shapes in the joint mix");
   for (size_t row = 0; row < ROWS; ++row) {
-    prepare(capability, row);
+    prepare(joint_rows[row], row);
     printf("SHAPE %zu [%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu64
            ",%" PRIu64 "]\n",
            row, f.shape[0], f.shape[1], f.shape[2], f.shape[3], f.shape[4],
@@ -226,7 +236,7 @@ int main(int argc, char **argv) {
            "iterations=%d sample_ns=a2,pa4-wider\n",
            PAIRS, WARMUP, ITERATIONS);
     for (size_t row = 0; row < ROWS; ++row) {
-      prepare(capability, row);
+      prepare(joint_rows[row], row);
       for (int arm = REF; arm <= ONLINE; ++arm)
         measure(row, arm, runtimes, totals[arm]);
     }

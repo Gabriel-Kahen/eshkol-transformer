@@ -173,11 +173,14 @@ static void test_metadata(et_kernel_runtime *runtime) {
   CHECK(strcmp(attention->evidence, "PA4:candidate-not-admitted") == 0);
   CHECK(strcmp(rope->implementation, "a2.cpu-f32.serial") == 0);
   CHECK(strcmp(rope->evidence, "A2:cpu-f32-attention-rope-v1") == 0);
+  const int admits_t4 = 0;
+#else
+  const int admits_t4 = 1;
 #endif
   CHECK(attention->status == ET_KERNEL_CAPABILITY_VERIFIED);
   CHECK(rope->status == ET_KERNEL_CAPABILITY_VERIFIED);
   CHECK(attention->deterministic == 1u && rope->deterministic == 1u);
-  CHECK(attention->shape_range_count == 10u);
+  CHECK(attention->shape_range_count == 10u + (size_t)admits_t4);
   CHECK(rope->shape_range_count == 6u);
   for (size_t range = 0u; range < attention->shape_range_count; range++) {
     CHECK(attention->shape_ranges[range].rank == 6u);
@@ -213,6 +216,7 @@ static void test_metadata(et_kernel_runtime *runtime) {
     uint64_t hq_less_than_hkv[] = {1u,2u,4u,1u,1u,2u};
     uint64_t nondivisible_heads[] = {1u,3u,2u,1u,1u,2u};
     uint64_t outside_attention[] = {1u,2u,2u,3u,2u,1u};
+    uint64_t t4_attention[] = {1u,2u,2u,4u,4u,2u};
     uint64_t odd_rope[] = {1u,1u,1u,3u};
     uint64_t outside_rope[] = {1u,2u,1u,2u};
     for (size_t index = 0u; index < ET_ARRAY_COUNT(attention_shapes); index++) {
@@ -238,6 +242,12 @@ static void test_metadata(et_kernel_runtime *runtime) {
     expect_capability_request(runtime, "kernel.causal-attention",
                               "causal-attention.forward", 6u,
                               outside_attention, 0);
+    expect_capability_request(runtime, "kernel.causal-attention",
+                              "causal-attention.forward", 6u,
+                              t4_attention, admits_t4);
+    expect_capability_request(runtime, "kernel.causal-attention",
+                              "causal-attention.backward", 6u,
+                              t4_attention, admits_t4);
     expect_capability_request(runtime, "kernel.rope", "rope.forward", 4u,
                               odd_rope, 0);
     expect_capability_request(runtime, "kernel.rope", "rope.forward", 4u,
