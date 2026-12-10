@@ -113,18 +113,19 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   reused the exact-tree evidence. The opt-in
   [MOD5/O2 continuation gate](MOD5_O2_CONTINUATION.md) covers exact CPU-f32
   AdamW component continuation on the native MQA and GQA block fixtures.
-  Fresh-process MOD5 checkpoint resume and additional device,
+  Trainer-owned fresh-process MOD5 checkpoint resume and additional device,
   dtype, and quantized paths remain open.
 - The [width-16 MOD5-C storage proof](MOD5_E2E_C1_IO5.md#width-16-c2-storage-prerequisite)
   exercises a private I2 1.2 descriptor for the four missing matrix shapes.
   The ordinary I2 1.1 build retains its original direct storage-copy
   dispatch. Capability-driven shape dispatch requires the private build flag.
   Default K2 rejects those requests and the candidate descriptor. The K2
-  profile contract and supported C2 LOAD/SAVE qualification remain open.
+  profile and supported C2 LOAD/SAVE qualification beyond the fixed V256/T8
+  witness remain open.
 - The [width-16 V=256 storage-copy candidate](MOD5_E2E_C1_IO5.md#v256-storage-copy-candidate)
   adds the exact `[256,16]` head and embedding row through a separate hidden
   I2 1.3 descriptor. The pinned native replay covers the synthetic bit-copy
-  contract and exact reports. K2 profile admission remains open.
+  contract and exact reports. Hosted K2 profile admission remains open.
 - [PR #251](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/251)
   merged the lossless MOD5 model mapping and live C1 interchange witness,
   the downloaded CLI3 artifact runner, and #249's three development witnesses
