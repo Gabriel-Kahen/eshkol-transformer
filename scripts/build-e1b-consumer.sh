@@ -1254,7 +1254,7 @@ if [[ -n "${E3_NUMERICAL_MUTANT+x}" ]]; then
     die "E3 numerical mutation is allowed only for the exact test tuple"
 fi
 case "${e3_numerical_mutant}" in
-  normal|wrong-target|mean-of-means|second-normalization|wrong-vocab-axis|sum-order|padded-position|capacity-denominator|exp-before-global) ;;
+  normal|wrong-target|mean-of-means|second-normalization|wrong-vocab-axis|sum-order|padded-position|capacity-denominator|exp-before-global|missing-batch) ;;
   *) die "unknown E3 numerical mutation: ${e3_numerical_mutant}" ;;
 esac
 e3_uniform_mutant=${E3_UNIFORM_MUTANT:-normal}
@@ -1879,6 +1879,7 @@ if [[ "${#package_native_sources[@]}" -gt 0 ]]; then
       padded-position) package_native_cflags+=(-DET_E3_NUMERICAL_PADDED_POSITION) ;;
       capacity-denominator) package_native_cflags+=(-DET_E3_NUMERICAL_CAPACITY_DENOMINATOR) ;;
       exp-before-global) package_native_cflags+=(-DET_E3_NUMERICAL_EXP_BEFORE_GLOBAL) ;;
+      missing-batch) package_native_cflags+=(-DET_E3_NUMERICAL_MISSING_BATCH) ;;
     esac
   fi
   if [[ "${package_policy}" == e3-private-aggregate &&

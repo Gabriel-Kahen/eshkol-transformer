@@ -2,14 +2,16 @@
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
+source "${PROJECT_ROOT}/scripts/e3-m2-numerical-controls.sh"
 m1_only=0
+second_only=0
 gate_name=e3-numerical-transcript
-if [[ "${1:-}" == --m1 ]]; then
-  m1_only=1
-  gate_name=e3-numerical-m1
-  shift
-fi
-[[ $# -le 1 ]] || die "usage: $0 [--m1] [FRESH_OUTPUT_DIRECTORY]"
+case "${1:-}" in
+  --m1) m1_only=1; gate_name=e3-numerical-m1; shift ;;
+  --second-normalization) second_only=1; gate_name=e3-numerical-second-normalization; shift ;;
+  --*) die "unknown numerical gate: $1" ;;
+esac
+[[ $# -le 1 ]] || die "usage: $0 [--m1|--second-normalization] [FRESH_OUTPUT_DIRECTORY]"
 for command in ar cmp diff env grep python3 realpath strings tail timeout; do require_command "${command}"; done
 out="$(realpath -m -- "${1:-$(project_build_dir)/${gate_name}}")"
 [[ ! -e "${out}" ]] || die "E3 numerical output directory must be fresh"
@@ -30,11 +32,14 @@ for directory in (temporary, output):
     if available < 32 * 1024**3:
         raise SystemExit(f"E3 M1 requires 32 GiB on {directory} ({available} bytes free)")
 PY
+elif (( second_only )); then
+  require_m2_scratch "${out}"
 fi
 verify_toolchain
 mkdir -p "${out}"
 mutants=(wrong-target mean-of-means)
-if (( ! m1_only )); then mutants+=(second-normalization); fi
+if (( second_only )); then mutants=(second-normalization)
+elif (( ! m1_only )); then mutants+=(second-normalization); fi
 q0_python="${Q0_PYTHON:-}"
 [[ "${q0_python}" == /* && -x "${q0_python}" ]] || \
   die "E3 numerical proof requires absolute pinned Q0_PYTHON"
@@ -144,7 +149,7 @@ done
 cmp "${out}/runtime-a" "${out}/runtime-b"
 cases=(packed-single packed-sharded packed-suffix unpacked-three unpacked-pairs)
 batch_counts=(3 3 2 2 3)
-if (( m1_only )); then
+if (( m1_only || second_only )); then
   cases=(packed-single)
   batch_counts=(3)
 fi
@@ -213,7 +218,7 @@ for index in "${!cases[@]}"; do
   cmp "${out}/transcript-${key_a}.json" "${out}/transcript-${key_poison}.json"
 done
 
-if (( ! m1_only )); then
+if (( ! m1_only && ! second_only )); then
   # Only these two D2 layouts emit identical packed batches. Compare every
   # observed field and every role word, not merely the final scalar result.
   for variant in a b poison sanitized; do
@@ -247,7 +252,12 @@ for variant in "${mutants[@]}"; do
 done
 # Check the completed mutant frames against the oracle.
 for variant in "${mutants[@]}"; do
-  if [[ "${variant}" != second-normalization ]]; then
+  if [[ "${variant}" == second-normalization ]]; then
+    "${q0_python}" -B -m tests.e3_private.verify_m2_batch_normalization \
+      --mutation second-normalization --observed "${out}/observed-${variant}.json" \
+      --roles "${out}/roles-${variant}.tsv" --baseline-observed "${out}/observed-a.json" \
+      --baseline-roles "${out}/roles-a.tsv" --transcript "${out}/transcript-${variant}.json"
+  else
     cmp "${out}/roles-a.tsv" "${out}/roles-${variant}.tsv"
     "${q0_python}" -B -m tests.e3_private.verify_m1_mutation "${variant}" \
       "${out}/observed-a.json" "${out}/observed-${variant}.json"
@@ -261,11 +271,7 @@ for variant in "${mutants[@]}"; do
   case "${variant}" in
     wrong-target) expected_failure='batches[0].ce_f32[0]: outside mathematical tolerance' ;;
     mean-of-means) expected_failure='batches[0].state_f32: exact accumulation mismatch' ;;
-    second-normalization)
-      grep -F 'final.metrics_f32' "${out}/verify-${variant}.stderr" >/dev/null ||
-        die "second-normalization mutant failed outside the final loss value assertion"
-      continue
-      ;;
+    second-normalization) expected_failure='final.metrics_f32: loss/weight/accuracy mismatch' ;;
   esac
   [[ "${verify_status}" == 1 && ! -s "${out}/verify-${variant}.stdout" ]] ||
     die "${variant} verifier did not return the expected failure"
@@ -273,7 +279,9 @@ for variant in "${mutants[@]}"; do
   [[ "$(tail -n 1 "${out}/verify-${variant}.stderr")" == "${diagnostic}" ]] ||
     die "${variant} failed outside its first value assertion"
 done
-if (( m1_only )); then
+if (( second_only )); then
+  printf 'E3 compiled packed-single M2 second-normalization gate passed\n'
+elif (( m1_only )); then
   printf 'E3 compiled packed-single M1 numerical transcript and two mutants passed\n'
 else
   printf 'E3 compiled five-case private numerical transcripts and three mutants passed\n'

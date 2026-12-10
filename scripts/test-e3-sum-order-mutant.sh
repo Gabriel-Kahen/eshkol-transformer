@@ -7,10 +7,10 @@ source "${PROJECT_ROOT}/scripts/e3-m2-numerical-controls.sh"
 for command in cmp diff env grep python3 realpath strings tail timeout; do require_command "${command}"; done
 mutation=sum-order
 case "${1:-}" in
-  --capacity-denominator|--exp-before-global) mutation=${1#--}; shift ;;
+  --capacity-denominator|--exp-before-global|--missing-batch) mutation=${1#--}; shift ;;
   --*) die "unknown M2 mutation: $1" ;;
 esac
-[[ $# -le 1 ]] || die "usage: $0 [--capacity-denominator|--exp-before-global] [FRESH_OUTPUT_DIRECTORY]"
+[[ $# -le 1 ]] || die "usage: $0 [--capacity-denominator|--exp-before-global|--missing-batch] [FRESH_OUTPUT_DIRECTORY]"
 out="$(realpath -m -- "${1:-$(project_build_dir)/e3-${mutation}-mutant}")"
 [[ ! -e "${out}" ]] || die "M2 output directory must be fresh"
 require_m2_scratch "${out}"
@@ -26,9 +26,10 @@ PY
 )"
 [[ "${versions}" == $'3.14.6\n2.13.0+cpu' ]] || die "M2 Q0 versions differ"
 source_tests=(tests.e3_reference.test_sum_order_witness)
-if [[ "${mutation}" != sum-order ]]; then
-  source_tests+=(tests.e3_private.test_m2_capacity_exp)
-fi
+case "${mutation}" in
+  capacity-denominator|exp-before-global) source_tests+=(tests.e3_private.test_m2_capacity_exp) ;;
+  missing-batch) source_tests+=(tests.e3_private.test_m2_batch_normalization) ;;
+esac
 ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE "${q0_python}" -B \
   -m unittest "${source_tests[@]}" \
   >"${out}/source.stdout" 2>"${out}/source.stderr"
@@ -120,6 +121,8 @@ run_case() {
   if [[ "${mutation}" == capacity-denominator && "${variant}" == mutant-* ]]; then
     case_name=sum-order-capacity
     parse_args=(--capacity-mutant)
+  elif [[ "${mutation}" == missing-batch && "${variant}" == mutant-* ]]; then
+    case_name=sum-order-missing
   fi
   if [[ "${variant}" == *-sanitize ]]; then
     ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
@@ -181,6 +184,10 @@ for pair in mutant-a:normal-a mutant-b:normal-b \
     exp-before-global)
       verify_m2_mutant tests.e3_private.verify_m2_capacity_exp "${mutant}" "${baseline}" \
         'final.metrics_f32: exponential exceeds two binary32 ULP' \
+        --mutation "${mutation}" ;;
+    missing-batch)
+      verify_m2_mutant tests.e3_private.verify_m2_batch_normalization "${mutant}" "${baseline}" \
+        'batches[2].state_f32: exact accumulation mismatch' \
         --mutation "${mutation}" ;;
   esac
 done
