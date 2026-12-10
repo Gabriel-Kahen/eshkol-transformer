@@ -268,14 +268,22 @@ printf '%s\\n' "$e3_tuple_kind"
         self.assertEqual(admitted.returncode, 0, admitted.stderr)
         selector = (ROOT / "scripts/build-e3-numerical-test.sh").read_text()
         runner = (ROOT / "scripts/test-e3-correctness-cases.sh").read_text()
-        self.assertIn("wrong-vocab-axis|sum-order|padded-position|sanitize|sum-order-sanitize|padded-position-sanitize", selector)
+        for mutant in ("wrong-vocab-axis", "sum-order", "padded-position",
+                       "capacity-denominator", "exp-before-global"):
+            with self.subTest(mutant=mutant):
+                self.assertIn("|" + mutant + "|", selector)
+        for mutant in ("sum-order", "padded-position", "capacity-denominator",
+                       "exp-before-global"):
+            with self.subTest(sanitized_mutant=mutant):
+                self.assertIn(f'if [[ "${{mode}}" == {mutant}-sanitize ]]; '
+                              f"then mutant={mutant}; sanitize=1; fi", selector)
         self.assertIn('wrong_vocab_axis_rejection.py" run', runner)
         self.assertIn('wrong_vocab_axis_rejection.py" check', runner)
         self.assertIn('verify-wrong-vocab-axis-all-correct.exit', runner)
         self.assertIn('"${e3_tuple_kind}" == numerical',
                       (ROOT / "scripts/build-e1b-consumer.sh").read_text())
 
-    def test_wrong_vocab_axis_selector_rejects_mixed_and_near_miss_tuples(self) -> None:
+    def test_mutant_selector_rejects_mixed_and_near_miss_tuples(self) -> None:
         builder = (ROOT / "scripts/build-e1b-consumer.sh").read_text()
         selector = builder.split("e3_numerical_mutant=${E3_NUMERICAL_MUTANT:-normal}", 1)[1]
         selector = "e3_numerical_mutant=${E3_NUMERICAL_MUTANT:-normal}" + selector.split(
@@ -290,24 +298,21 @@ printf '%s\\n' "$e3_tuple_kind"
                 env={"E3_NUMERICAL_MUTANT": value}, capture_output=True,
                 text=True, check=False,
             )
-        for value in ("wrong-vocab-axis", "sum-order", "padded-position"):
-            accepted = select("e3-private-aggregate", "numerical", value)
-            self.assertEqual((accepted.returncode, accepted.stdout),
-                             (0, value + "\n"), accepted.stderr)
-        for policy, kind, value in (("e3-private-aggregate", "base", "wrong-vocab-axis"),
-                                    ("e3-private-aggregate", "mode-graph", "wrong-vocab-axis"),
-                                    ("other", "numerical", "wrong-vocab-axis"),
-                                    ("e3-private-aggregate", "base", "sum-order"),
-                                    ("e3-private-aggregate", "mode-graph", "sum-order"),
-                                    ("other", "numerical", "sum-order"),
-                                    ("e3-private-aggregate", "base", "padded-position"),
-                                    ("e3-private-aggregate", "mode-graph", "padded-position"),
-                                    ("other", "numerical", "padded-position"),
-                                    ("e3-private-aggregate", "numerical", "wrong-vocab-axes"),
-                                    ("e3-private-aggregate", "numerical", "sum-orders"),
-                                    ("e3-private-aggregate", "numerical", "padded-positions")):
-            with self.subTest(policy=policy, kind=kind, value=value):
-                self.assertEqual(select(policy, kind, value).returncode, 77)
+        for value, near_miss in (("wrong-vocab-axis", "wrong-vocab-axes"),
+                                 ("sum-order", "sum-orders"),
+                                 ("padded-position", "padded-positions"),
+                                 ("capacity-denominator", "capacity-denominators"),
+                                 ("exp-before-global", "exp-before-globals")):
+            with self.subTest(value=value):
+                accepted = select("e3-private-aggregate", "numerical", value)
+                self.assertEqual((accepted.returncode, accepted.stdout),
+                                 (0, value + "\n"), accepted.stderr)
+            for policy, kind, rejected in (("e3-private-aggregate", "base", value),
+                                           ("e3-private-aggregate", "mode-graph", value),
+                                           ("other", "numerical", value),
+                                           ("e3-private-aggregate", "numerical", near_miss)):
+                with self.subTest(policy=policy, kind=kind, value=rejected):
+                    self.assertEqual(select(policy, kind, rejected).returncode, 77)
 
     def test_native_provider_mode_tracks_both_test_sanitizers(self) -> None:
         policy = ROOT / "scripts/e3-private-native-inputs.sh"

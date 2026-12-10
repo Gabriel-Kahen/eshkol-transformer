@@ -21,13 +21,14 @@ PY
 
 verify_m2_mutant() {
   local module="$1" mutant="$2" baseline="$3" failure="$4" status=0
+  shift 4
   local log="${out}/verify-${mutant}" transcript="${out}/transcript-${mutant}.json"
   ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE "${q0_python}" -B -m "${module}" \
     --observed "${out}/observed-${mutant}.json" \
     --roles "${out}/roles-${mutant}.tsv" \
     --baseline-observed "${out}/observed-${baseline}.json" \
     --baseline-roles "${out}/roles-${baseline}.tsv" \
-    --transcript "${transcript}" >"${log}.stdout" 2>"${log}.stderr" || status=$?
+    --transcript "${transcript}" "$@" >"${log}.stdout" 2>"${log}.stderr" || status=$?
   printf '%d\n' "${status}" >"${log}.exit"
   [[ "${status}" == 1 && ! -s "${log}.stdout" ]] ||
     die "${mutant} verifier did not return the expected failure"
