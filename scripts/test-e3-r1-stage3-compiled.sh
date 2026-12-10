@@ -2,22 +2,28 @@
 # Supported f31/LLVM21 container only. The host launcher owns heavy.lock.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-[[ $# == 3 && "$1" == /* && -d "$1" && ! -L "$1" &&
+[[ ( $# == 3 || $# == 4 ) && "$1" == /* && -d "$1" && ! -L "$1" &&
    "$2" =~ ^[0-9a-f]{40}$ && "$3" =~ ^[0-9a-f]{40}$ ]] ||
-  die "usage: $0 /ABSOLUTE_EMPTY_OUTPUT_DIRECTORY EXPECTED_HEAD EXPECTED_TREE"
+  die "usage: $0 /ABSOLUTE_EMPTY_OUTPUT_DIRECTORY EXPECTED_HEAD EXPECTED_TREE [stage3|stage8]"
+case "${4-stage3}" in
+  stage3) stage=3; occurrences=("") ;;
+  stage8) stage=8; occurrences=(1 2) ;;
+  *) die "unknown E3 R1 fault matrix" ;;
+esac
+marker="E3-R1-STAGE${stage}"
 out=$1
 expected_head=$2
 expected_tree=$3
 [[ -z "$(find "$out" -mindepth 1 -maxdepth 1 -print -quit)" ]] ||
-  die "E3 R1 stage-3 output must be empty"
+  die "E3 R1 stage-$stage output must be empty"
 for tool in ar cmp env find git grep nm python3 sha256sum timeout; do
   require_command "$tool"
 done
 [[ -z "$(git -C "$PROJECT_ROOT" status --porcelain)" ]] ||
-  die "E3 stage-3 source tree must be clean"
+  die "E3 stage-$stage source tree must be clean"
 [[ "$(git -C "$PROJECT_ROOT" rev-parse HEAD)" == "$expected_head" &&
    "$(git -C "$PROJECT_ROOT" rev-parse HEAD^{tree})" == "$expected_tree" ]] ||
-  die "E3 stage-3 checkout differs from the host-pinned HEAD/tree"
+  die "E3 stage-$stage checkout differs from the host-pinned HEAD/tree"
 record_cgroup() {
   local phase=$1 name
   for name in memory.max memory.swap.max memory.peak memory.events; do
@@ -125,7 +131,7 @@ for mode in normal sanitized; do
     ESHKOL_CXX_COMPILER="$selected_cxx" "$runner" \
     --strict-types --no-stdlib -O 2 -L "$out/link-$mode" \
     --lib eshkol_transformer_e3_r1_stage3_test \
-    "${PROJECT_ROOT}/tests/e3_private/r1_stage3_runtime.esk" \
+    "${PROJECT_ROOT}/tests/e3_private/r1_stage${stage}_runtime.esk" \
     -o "$out/runtime-$mode"
   [[ -x "$out/runtime-$mode" ]] || die "AOT executable is missing"
   if nm -u "$out/runtime-$mode" | \
@@ -134,32 +140,34 @@ for mode in normal sanitized; do
   fi
 done
 
-for mode in normal normal-repeat poisoned sanitized; do
-  binary=${mode%-repeat}
-  [[ "$mode" != poisoned ]] || binary=normal
-  poison=0
-  [[ "$mode" != poisoned && "$mode" != sanitized ]] || poison=1
+for occurrence in "${occurrences[@]}"; do
   for gradient in absent present; do
-    capture "runtime-$mode-$gradient" 1200 env ESHKOL_ARENA_POISON="$poison" \
-      ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
-      UBSAN_OPTIONS=halt_on_error=1 \
-      "$out/runtime-$binary" "$corpus" "$gradient"
-    [[ "$(cat "$out/runtime-$mode-$gradient.stdout")" == \
-       "E3-R1-STAGE3-PASS gradient=$gradient" ]] ||
-      die "stage-3 runtime marker differs"
-    [[ ! -s "$out/runtime-$mode-$gradient.stderr" ]] ||
-      die "stage-3 runtime wrote stderr"
+    runtime_args=("$corpus" "$gradient")
+    case_id=$gradient
+    expected="$marker-PASS gradient=$gradient"
+    if [[ -n "$occurrence" ]]; then
+      runtime_args+=("$occurrence")
+      case_id="$case_id-$occurrence"
+      expected+=" occurrence=$occurrence"
+    fi
+    for mode in normal normal-repeat poisoned sanitized; do
+      binary=${mode%-repeat}
+      [[ "$mode" != poisoned ]] || binary=normal
+      poison=0
+      [[ "$mode" != poisoned && "$mode" != sanitized ]] || poison=1
+      name="runtime-$mode-$case_id"
+      capture "$name" 1200 env ESHKOL_ARENA_POISON="$poison" \
+        ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+        UBSAN_OPTIONS=halt_on_error=1 \
+        "$out/runtime-$binary" "${runtime_args[@]}"
+      [[ "$(cat "$out/$name.stdout")" == "$expected" ]] ||
+        die "$name marker differs"
+      [[ ! -s "$out/$name.stderr" ]] || die "$name wrote stderr"
+      cmp "$out/runtime-normal-$case_id.stdout" "$out/$name.stdout"
+    done
   done
 done
-for gradient in absent present; do
-  cmp "$out/runtime-normal-$gradient.stdout" \
-      "$out/runtime-normal-repeat-$gradient.stdout"
-  cmp "$out/runtime-normal-$gradient.stdout" \
-      "$out/runtime-poisoned-$gradient.stdout"
-  cmp "$out/runtime-normal-$gradient.stdout" \
-      "$out/runtime-sanitized-$gradient.stdout"
-done
-printf 'E3-R1-STAGE3-COMPILED-PASS\n' >"$out/RESULT"
+printf '%s-COMPILED-PASS\n' "$marker" >"$out/RESULT"
 (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | \
   LC_ALL=C sort -z | xargs -0 sha256sum >SHA256SUMS)
 cat "$out/RESULT"

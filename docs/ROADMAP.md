@@ -40,16 +40,24 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
      with `checkpoint-save-p2g2` and `generate-p2g2 --checkpoint`,
      `positive=22 negative=48` across normal/repeat/ASan+UBSan+LSan, 0 private
      symbol leaks). Zero installed P1/G1/CLI3 drift.
-  4. **E3 Stage 3 qualified-host run** (`03a31501` / tree `de658fb9`, sealed at
-     `/home/gabe/.cache/et-e3-admission-20261204-evidence/stage3`): cleared all
-     headroom floors (`18.5 GiB` MemAvailable, `25.9 GiB` SwapFree, `57.0 GiB`
-     scratch, `oom_kill=0`, `1,240s`); `package-normal` and `arena-normal`
-     passed, and `package-sanitized` stopped at the historical
-     `fault_package_sanitized_*` ASan import manifests (3 absent
-     `memcpy`/`memmove`/`memset` replaced by `__asan_*`, 0 unexpected
-     non-instrumentation additions, and 8 extra `__asan_{alloca,load,store}*`
-     symbols). E3 Stage 3 remains un-admitted pending a reviewed fix and fresh
-     qualified rerun.
+- **E3 R1 Stage 3 partial-pin denial** at site 4, ordinal 7, occurrence 1
+  passed independent result review on `ed78bebb` / tree `c86f30d0`.
+  The [qualified-host receipt](e3/E3_STAGE3_ADMISSION_20261115.md#accepted-qualified-host-stage-3-receipt)
+  records the corrected 172 non-instrumentation and 59 ASan imports, all eight
+  normal/repeat/poisoned/sanitized runtime cases, and the 173-file seal.
+  [PR #314](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/314)
+  ported the gate and five-site fault test infrastructure to `main` (`ef91ac71`).
+  [Required CI](https://github.com/Gabriel-Kahen/eshkol-transformer/actions/runs/47692605286)
+  covered the native E3 and partial-pin tests. The combined
+  compiled gate on the current source closure still needs a qualified run with
+  at least 32 GiB free on the evidence filesystem. The remaining E3 §9 cuts
+  and complete-call retention are open.
+
+- **E3 R1 Stage 8 CE preinvoke** has a guarded source candidate for site 5,
+  ordinal 0, occurrences 1 and 2. The existing native gate proves that the
+  denied CE dispatch is skipped and that occurrence 2 follows a completed
+  batch. The [bounded AOT matrix](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-stage-8-ce-preinvoke-candidate)
+  is pending qualified execution and result review.
 
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
