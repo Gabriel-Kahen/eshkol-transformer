@@ -57,6 +57,8 @@ objcopy \
   -c "${PROJECT_ROOT}/tests/data4/quality_corpus_faults.c" \
   -o "${evidence}/build/faults.o"
 native_objects+=("${evidence}/build/bridge.o" "${evidence}/build/faults.o")
+"${cc}" -std=c11 -Wall -Wextra -Werror -Wpedantic -fPIC -shared \
+  "${PROJECT_ROOT}/tests/cli3/write_fault.c" -ldl -o "${evidence}/build/write_fault.so"
 
 timeout --foreground --kill-after=5s 300s "${runner}" \
   --strict-types --optimize 0 --no-stdlib \

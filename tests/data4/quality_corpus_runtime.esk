@@ -3,6 +3,7 @@
 (load "data4_corpus.esk")
 (load "data4_quality_corpus.esk")
 (load "data4_quality_receipt.esk")
+(load "data4_quality_receipt_file.esk")
 
 (extern void quality-test-fault i32 :real et_data4_quality_test_fault)
 (extern i32 quality-test-live :real et_data4_quality_test_live)
@@ -175,10 +176,66 @@
              (quality-test-reject "native verifier allocation failure" 'internal validate))
             (else (quality-test-reject "invalid bound receipt" 'corrupt-data validate))))))
 
+(define (quality-test-error-detail details key)
+  (cond ((null? details) #f)
+        ((eq? (caar details) key) (car details))
+        (else (quality-test-error-detail (cdr details) key))))
+
+(define (quality-test-file-publish directory expected)
+  (let ((tokenizer (quality-test-bound-tokenizer)))
+    (define (publish)
+      (data4-quality-corpus-publish!
+       tokenizer directory 2 (list (quality-test-doc "source" "aaaa")) quality-test-config))
+    (if (string=? expected "ok")
+        (let* ((result (publish))
+               (report (data4-quality-corpus-validate-receipt directory tokenizer)))
+          (quality-test-check "file validation returns the original report"
+                              (data4-bytes=? report (vector-ref result 1))))
+        (guard (caught
+                ((transformer-error? caught)
+                 (quality-test-check "file publication returns I/O"
+                                     (eq? (transformer-error-category caught) 'io))
+                 (let ((details (transformer-error-details caught)))
+                   (if (or (string=? expected "preexisting")
+                           (and (string=? expected "dangling") (null? details)))
+                       (quality-test-check "prechosen sidecar rejected before D1"
+                                           (null? details))
+                       (let ((visible? (string=? expected "visible")))
+                         (quality-test-check
+                          "exact post-commit visibility and durability"
+                          (and (equal? (quality-test-error-detail details 'corpus-published?)
+                                       '(corpus-published? #t))
+                               (equal? (quality-test-error-detail details 'receipt-published?)
+                                       (list 'receipt-published? visible?))
+                               (equal? (quality-test-error-detail details 'receipt-durability)
+                                       (list 'receipt-durability
+                                             (if visible? 'unknown 'not-published)))))))))
+                (else (quality-test-check "unexpected file publication failure" #f)))
+          (publish)
+          (quality-test-check "expected file publication failure" #f)))))
+
+(define (quality-test-file-validate directory expected)
+  (let* ((tokenizer
+          (if (string=? expected "tokenizer")
+              (t2-private-register-core
+               (t2-bpe-train-core (list (list (string->utf8 "ccccdddd"))) 2 2
+                                  'raw '() '() '()))
+              (quality-test-bound-tokenizer)))
+         (verify (lambda () (data4-quality-corpus-validate-receipt directory tokenizer))))
+    (cond ((string=? expected "ok") (verify))
+          ((string=? expected "tokenizer")
+           (quality-test-reject "same-vocabulary tokenizer mismatch" 'invalid-argument verify))
+          ((string=? expected "io") (quality-test-reject "checked file read" 'io verify))
+          (else (quality-test-reject "malformed receipt or D1 corpus" 'corrupt-data verify)))))
+
 (define quality-test-args (cdr (command-line)))
 (define quality-test-check-mode
   (and (pair? quality-test-args) (string=? (car quality-test-args) "receipt-check")))
-(define quality-test-arity (if quality-test-check-mode 4 2))
+(define quality-test-file-mode
+  (and (pair? quality-test-args)
+       (or (string=? (car quality-test-args) "file-publish")
+           (string=? (car quality-test-args) "file-validate"))))
+(define quality-test-arity (cond (quality-test-check-mode 4) (quality-test-file-mode 3) (else 2)))
 (quality-test-check "invalid test arguments"
                     (equal? (data4-bounded-length quality-test-args quality-test-arity)
                             quality-test-arity))
@@ -186,6 +243,10 @@
   (cond
    (quality-test-check-mode
     (quality-test-check-receipt directory (caddr quality-test-args) (cadddr quality-test-args)))
+   ((string=? mode "file-publish")
+    (quality-test-file-publish directory (caddr quality-test-args)))
+   ((string=? mode "file-validate")
+    (quality-test-file-validate directory (caddr quality-test-args)))
    ((or (string=? mode "bound-a") (string=? mode "bound-b")
         (string=? mode "bound-empty") (string=? mode "bound-all-rejected")
         (string=? mode "bound-existing") (string=? mode "bound-read-fail"))

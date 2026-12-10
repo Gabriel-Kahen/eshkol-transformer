@@ -1,0 +1,82 @@
+;;; Private file owner. Load after the receipt codec in the trusted T2/D1
+;;; aggregate.
+
+(define data4-quality-receipt-file-name "data4-quality-receipt.tsv")
+(define data4-quality-receipt-file-limit
+  (+ data4-quality-receipt-header-limit data4-quality-receipt-report-limit
+     data4-quality-receipt-trailer-size))
+
+(define (data4-quality-receipt-path directory leaf operation)
+  (if (not (t2-wave2-valid-file-path? directory))
+      (t2-wave2-fail 'invalid-argument operation "invalid corpus directory path"))
+  (let ((path (t2-d1-path directory leaf)))
+    (if (not (t2-wave2-valid-file-path? path))
+        (t2-wave2-fail 'invalid-argument operation "invalid corpus artifact path"))
+    path))
+
+(define (data4-quality-receipt-read-file path maximum operation)
+  (if (not (t2-wave2-valid-file-path? path))
+      (t2-wave2-fail 'invalid-argument operation "invalid corpus artifact path"))
+  (t2-d1-read-exact path (t2-d1-file-size path operation) maximum operation))
+
+(define (data4-quality-receipt-publish-fail category message receipt-visible? status)
+  (let ((failure
+         (et-e1b-private-raise
+          category 'data4-quality-corpus-publish! message
+          (list (list 'corpus-published? #t)
+                (list 'receipt-published? receipt-visible?)
+                (list 'receipt-durability (if receipt-visible? 'unknown 'not-published))
+                (list 'native-stage (modulo (quotient status 65536) 256))
+                (list 'native-errno (modulo status 65536)))
+          #f)))
+    failure))
+
+(define (data4-quality-corpus-publish! tokenizer directory shard-token-limit documents config)
+  (let* ((operation 'data4-quality-corpus-publish!)
+         (path (data4-quality-receipt-path directory data4-quality-receipt-file-name operation))
+         (manifest-path (data4-quality-receipt-path directory "manifest.etm" operation))
+         (committed? #f))
+    (if (file-exists? path)
+        (t2-wave2-fail 'io operation "quality receipt sidecar already exists"))
+    (let* ((result
+            (guard (caught
+                    ((and committed? (or (transformer-error? caught) (t1-core-error? caught)))
+                     (data4-quality-receipt-publish-fail
+                      (if (transformer-error? caught) (transformer-error-category caught)
+                          (t1-core-error-category caught))
+                      "corpus published; quality receipt not prepared" #f 0))
+                    (else (raise caught)))
+              (data4-quality-corpus-write-bound!
+               tokenizer directory shard-token-limit documents config
+               (lambda (published-directory)
+                 (set! committed? #t)
+                 (data4-quality-receipt-read-file
+                  manifest-path data4-quality-receipt-manifest-limit operation)))))
+           (bytes (vector-ref result 3))
+           (status (t1-native-atomic-write path bytes (bytevector-length bytes) 0)))
+      (if (not (= status 0))
+          (let ((visible? (not (= (bitwise-and status 16777216) 0))))
+            (data4-quality-receipt-publish-fail
+             'io (if visible?
+                     "corpus published; quality receipt visible with uncertain durability"
+                     "corpus published; quality receipt not published by this invocation")
+             visible? status)))
+      result)))
+
+;;; Returns the verified native report. Use the existing trusted D1 metadata
+;;; validator (also consumed by D2), with the checked T2/C1 reader. Its final
+;;; tuple field is the same manifest buffer used to validate every shard.
+(define (data4-quality-corpus-validate-receipt directory tokenizer)
+  (let* ((operation 'data4-quality-corpus-validate-receipt)
+         (path (data4-quality-receipt-path directory data4-quality-receipt-file-name operation))
+         (fingerprint (t2-private-tokenizer-fingerprint tokenizer))
+         (vocab (t2-private-tokenizer-vocab-size tokenizer))
+         (metadata ((vector-ref d1-compiled-public-operations 8)
+                    data4-quality-receipt-read-file directory
+                    data4-quality-receipt-manifest-limit 1048576 data4-max-tokens)))
+    (if (not (and (string=? fingerprint (vector-ref metadata 4))
+                  (= vocab (vector-ref metadata 2))))
+        (t2-wave2-fail 'invalid-argument operation "D1 tokenizer identity or vocabulary mismatch"))
+    (data4-quality-receipt-validate-metadata
+     (data4-quality-receipt-read-file path data4-quality-receipt-file-limit operation)
+     metadata)))

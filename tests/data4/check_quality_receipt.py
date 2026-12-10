@@ -1,7 +1,9 @@
 """Check canonical DATA4-Q receipt bytes independently of the AOT codec."""
 
 from hashlib import sha256
+from os import environ
 from pathlib import Path
+from shutil import copytree
 from struct import unpack_from
 from subprocess import run
 import sys
@@ -17,6 +19,67 @@ def seal(prefix):
 
 def files(directory):
     return {path.name: path.read_bytes() for path in directory.iterdir()}
+
+
+def check_files(evidence):
+    name = "data4-quality-receipt.tsv"
+    original = evidence / "bound-a"
+    receipt = (evidence / "bound-a.stdout").read_bytes()
+    artifacts = files(original)
+    overlay = {"LD_PRELOAD": str(evidence / "build/write_fault.so")}
+
+    def command(mode, corpus, expected, fault=None):
+        env = dict(environ, **overlay, **fault) if fault else None
+        result = run([evidence / "build/quality-corpus", mode, corpus, expected],
+                     capture_output=True, check=False, env=env)
+        assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), (corpus, result)
+
+    def publish(label, expected, fault=None, prepare=None):
+        directory = evidence / f"file-publish-{label}"
+        directory.mkdir()
+        if prepare:
+            prepare(directory / name)
+        command("file-publish", directory, expected, fault)
+        return directory
+
+    good = publish("ok", "ok")
+    assert files(good) == {**artifacts, name: receipt}
+    command("file-validate", good, "ok", {"CLI3_TEST_MANIFEST_READ_FAIL": "after-first"})
+    command("file-validate", good, "tokenizer")
+
+    preexisting = publish("existing", "preexisting", prepare=lambda path: path.write_bytes(b"keep"))
+    assert files(preexisting) == {name: b"keep"}
+    missing_target = evidence / "no-such-target"
+    dangling = publish("dangling", "dangling", prepare=lambda path: path.symlink_to(missing_target))
+    assert (dangling / name).readlink() == missing_target and not missing_target.exists()
+    assert {path.name: path.read_bytes() for path in dangling.iterdir() if path.name != name} in ({}, artifacts)
+    for label, fault, visible in (
+        ("read", {"CLI3_TEST_MANIFEST_READ_FAIL": "1"}, False),
+        ("pre-rename", {"CLI3_TEST_FSYNC_MODE": "regular-once"}, False),
+        ("post-rename", {"CLI3_TEST_FSYNC_MODE": "directory-once"}, True),
+    ):
+        output = publish(label, "visible" if visible else "absent", fault)
+        assert files(output) == ({**artifacts, name: receipt} if visible else artifacts)
+
+    for label, leaf, replacement, expected in (
+        ("swap", name, (evidence / "bound-b.stdout").read_bytes(), "corrupt"),
+        ("truncated", name, receipt[:-1], "corrupt"),
+        ("oversized", name, b"X" * 131072, "corrupt"),
+        ("missing", name, None, "io"),
+        ("receipt-symlink", name, good / name, "io"),
+        ("manifest-symlink", "manifest.etm", good / "manifest.etm", "io"),
+        ("shard-corrupt", "shard-0000000000000000.ets", b"invalid", "corrupt"),
+    ):
+        corrupt = evidence / f"file-validate-{label}"
+        copytree(good, corrupt)
+        target = corrupt / leaf
+        target.unlink()
+        if isinstance(replacement, bytes):
+            target.write_bytes(replacement)
+        elif isinstance(replacement, Path):
+            target.symlink_to(replacement)
+        command("file-validate", corrupt, expected)
+    print("DATA4-Q receipt files: canonical publication, one manifest read, 8 validation rejections, 5 publication controls")
 
 
 def check(evidence):
@@ -115,6 +178,7 @@ def check(evidence):
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, b"", b""), (label, result)
     print("DATA4-Q bound receipt: 4 canonical byte oracles, 2-process parity, 9 rejections, post-commit read failure")
+    check_files(evidence)
 
 
 if __name__ == "__main__":

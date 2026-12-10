@@ -95,5 +95,9 @@ native/tr3_c_restore_bindings.h
 native/tr3_public_step_metrics.c
 native/tr3_public_step_metrics.h
 native/a2_kv_cache.c
+native/data4_pipeline.c
+include/eshkol_transformer/data4_pipeline_abi.h
+native/data4_pipeline_eshkol_bridge.c
+native/data4_pipeline_eshkol_bridge.h
 native/g3n_primitives_provider.c
 native/g3s_sampling_provider.c
