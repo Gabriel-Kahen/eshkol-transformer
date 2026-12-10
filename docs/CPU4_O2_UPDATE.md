@@ -41,5 +41,7 @@ all parameters and both moment planes to an independent binary32 recurrence.
 The `normal` and `sanitize` modes stage the genuine Eshkol AOT aggregate.
 
 The WRITE handoff follows an already committed READ contribution. It takes no
-custody of the D2 batch or cursor. Trainer-step transaction and C1/C2
-checkpoint snapshots require their separate control and persistence contracts.
+custody of the D2 batch or cursor. The separate
+[D2 cursor leaf](CPU4_D2_CURSOR.md) captures and replays an idle dataset
+position. Trainer-step transaction and C1/C2 checkpoint snapshots require
+their own control and persistence contracts.
