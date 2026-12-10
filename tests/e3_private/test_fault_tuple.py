@@ -273,7 +273,7 @@ printf '%s\n' "$e3_tuple_kind"
         self.assertLess(frame.index("frame->fault_state = 2; /* Consume before M3 admission"),
                         frame.index("pin_status = et_g3t_model_pins_begin_fail_before_internal"))
         self.assertIn("(if (= site 3) 42\n                    (if (= site 4) 47", driver)
-        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))\n"
+        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6) (= site 7))\n"
                       "        (e3-test-fault-check 'independent-twin", driver)
         self.assertIn("if (fail_before >= M3_CALL_PIN_COUNT)", pins)
         self.assertIn("m3_call_drain(pins, i)", pins)
@@ -361,6 +361,31 @@ printf '%s\n' "$e3_tuple_kind"
         self.assert_dispatch_before_denial_mutant(
             frame, reduce, "  if (!rc) frame->phase = E3_REDUCED;",
             "observed_dispatches == before_reduce")
+
+    def test_stage10_correct_cut_and_dispatch_before_denial_mutant(self):
+        frame = (ROOT / "src/eshkol_transformer/e3_frame.c").read_text()
+        driver = (TESTS / "fault_driver.esk").read_text()
+        correct = frame.split("int64_t et_e3_private_correct_v1(void *pointer) {", 1)[1]
+        correct = correct.split("static int64_t e3_accumulate_dispatch", 1)[0]
+        phase_check = correct.index("frame->phase != E3_REDUCED || frame->cleanup_ready")
+        cut = correct.index("frame->fault_site == 7")
+        consume = correct.index("frame->fault_state = 2;")
+        first_view = correct.index("e3_native_view(")
+        self.assertLess(phase_check, cut)
+        self.assertLess(cut, consume)
+        self.assertLess(consume, first_view)
+        self.assertLess(first_view, correct.index("et_kernel_runtime_dispatch("))
+        self.assertIn("#ifdef ET_E3_FAULT_TESTING", correct[phase_check:cut])
+        self.assertIn("frame->fault_reached == frame->fault_occurrence", correct[cut:consume])
+        self.assertIn("return e3_fail(E3_INTERNAL, E3_CODE_INVARIANT);",
+                      correct[consume:first_view])
+        self.assertIn("site == 7 && ordinal == 0 && occurrence >= 1 && occurrence <= 2", frame)
+        self.assertIn("(if (= site 7) 131\n", driver)
+        self.assertIn("(if (= site 7) 10 ", driver)
+        self.assertIn("((= site 7) 'typed-stage10)", driver)
+        self.assert_dispatch_before_denial_mutant(
+            frame, correct, "  if (!rc) frame->phase = E3_CORRECTED;",
+            "observed_dispatches == before_correct")
 
     def assert_dispatch_before_denial_mutant(self, frame, operation, after_dispatch, witness):
         compiler = shutil.which(os.environ.get("CC", "clang"))
@@ -512,7 +537,7 @@ e3_reject_unresolved_private fault "$3" "$3"
             "(e3-test-fault-check 'model\n        (e3-test-retention-model=?",
             "(e3-test-fault-check 'rng\n        (and (eq? rng-algorithm",
             "(e3-test-fault-check 'owners\n        (e3-test-fault-probes-restored?",
-            "(e3-test-fault-check 'retry-output\n      (equal? (if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))",
+            "(e3-test-fault-check 'retry-output\n      (equal? (if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6) (= site 7))",
             "(e3-test-fault-check 'retry-rng\n      (and (eq? rng-algorithm",
         )
         def guarded(candidate):
@@ -535,7 +560,7 @@ e3_reject_unresolved_private fault "$3" "$3"
             "(held (if (= site 3)",
             "(e3-fault-value-borrow-begin owner role)",
             "(vector-ref before 3) (+ (vector-ref unheld 3) 1)",
-            "(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))\n        (e3-test-fault-check 'distinct-precall",
+            "(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6) (= site 7))\n        (e3-test-fault-check 'distinct-precall",
             "(equal? publication e3-test-fault-sentinels)",
             "(if (= site 3) 'invalid-state 'internal)",
             "(if (= site 2) 155 (if (= site 5) 107 95))",
@@ -631,7 +656,7 @@ e3_reject_unresolved_private fault "$3" "$3"
         self.assertIn("(e3-test-fault-all-distinct?", driver)
         self.assertIn("(if (= site 2) 155 (if (= site 5) 107 95))", driver)
         self.assertIn("(equal? publication\n                (e3-test-fault-publication", driver)
-        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))\n"
+        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6) (= site 7))\n"
                       "                  e3-test-fault-final-publication publication)", driver)
 
         for mutated in (
