@@ -85,6 +85,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   adds independent-twin retry and is pending qualified execution and result
   review.
 
+- **E3 M1 wrong-target and mean-of-means** has a
+  [bounded packed-single gate](e3/E3_SECTION9_COMPILED_ACCEPTANCE_MATRIX.md#bounded-m1-packed-single-gate)
+  that checks the full mutant frames and exact first numerical errors.
+  All six packed-single runs reproduced the sealed historical F outputs. Fresh
+  linked current-tree compilation and its result review remain pending.
+
 - PR #265's installed CLI3 artifact `15173825352` from run `45941244549`,
   attempt 1, passed offline Ubuntu 22.04 x86-64 replay on exact accepted tree
   `e0dae2e168700c2416a8f7f32efd5f6801f9fe0c`. The executable SHA-256 is

@@ -2,12 +2,39 @@
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
-verify_toolchain
-for command in ar cmp diff env grep python3 realpath strings timeout; do require_command "${command}"; done
-[[ $# -le 1 ]] || die "usage: $0 [FRESH_OUTPUT_DIRECTORY]"
-out="$(realpath -m -- "${1:-$(project_build_dir)/e3-numerical-transcript}")"
+m1_only=0
+gate_name=e3-numerical-transcript
+if [[ "${1:-}" == --m1 ]]; then
+  m1_only=1
+  gate_name=e3-numerical-m1
+  shift
+fi
+[[ $# -le 1 ]] || die "usage: $0 [--m1] [FRESH_OUTPUT_DIRECTORY]"
+for command in ar cmp diff env grep python3 realpath strings tail timeout; do require_command "${command}"; done
+out="$(realpath -m -- "${1:-$(project_build_dir)/${gate_name}}")"
 [[ ! -e "${out}" ]] || die "E3 numerical output directory must be fresh"
+if (( m1_only )); then
+  python3 -B - "${TMPDIR:-/tmp}" "${out}" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+temporary, output = map(Path, sys.argv[1:])
+if not temporary.is_dir():
+    raise SystemExit(f"E3 M1 temporary directory does not exist: {temporary}")
+while not output.is_dir():
+    output = output.parent
+for directory in (temporary, output):
+    scratch = os.statvfs(directory)
+    available = scratch.f_bavail * scratch.f_frsize
+    if available < 32 * 1024**3:
+        raise SystemExit(f"E3 M1 requires 32 GiB on {directory} ({available} bytes free)")
+PY
+fi
+verify_toolchain
 mkdir -p "${out}"
+mutants=(wrong-target mean-of-means)
+if (( ! m1_only )); then mutants+=(second-normalization); fi
 q0_python="${Q0_PYTHON:-}"
 [[ "${q0_python}" == /* && -x "${q0_python}" ]] || \
   die "E3 numerical proof requires absolute pinned Q0_PYTHON"
@@ -44,7 +71,7 @@ if grep -F 'E3ROW' \
 fi
 
 prefix="${PROJECT_ROOT}/tests/e3_private/numerical_package"
-for variant in a b wrong-target mean-of-means second-normalization sanitized; do
+for variant in a b "${mutants[@]}" sanitized; do
   mode="${variant}"
   case "${variant}" in a|b) mode=normal ;; sanitized) mode=sanitize ;; esac
   "${PROJECT_ROOT}/scripts/build-e3-numerical-test.sh" \
@@ -94,7 +121,7 @@ chmod 0500 "${out}/cxx-sanitized"
 compiler_timeout="${E3_COMPILER_TIMEOUT_SECONDS:-900}"
 [[ "${compiler_timeout}" =~ ^[1-9][0-9]*$ ]] || \
   die "E3 numerical compiler timeout must be positive"
-for variant in a b wrong-target mean-of-means second-normalization sanitized; do
+for variant in a b "${mutants[@]}" sanitized; do
   cxx_selected="${cxx}"
   if [[ "${variant}" == sanitized ]]; then
     cxx_selected="${out}/cxx-sanitized"
@@ -117,6 +144,10 @@ done
 cmp "${out}/runtime-a" "${out}/runtime-b"
 cases=(packed-single packed-sharded packed-suffix unpacked-three unpacked-pairs)
 batch_counts=(3 3 2 2 3)
+if (( m1_only )); then
+  cases=(packed-single)
+  batch_counts=(3)
+fi
 
 # Retain the original packed-single filenames for the exact three-batch gate.
 case_key() {
@@ -182,23 +213,24 @@ for index in "${!cases[@]}"; do
   cmp "${out}/transcript-${key_a}.json" "${out}/transcript-${key_poison}.json"
 done
 
-# Only these two D2 layouts emit identical packed batches. Compare every
-# observed field and every role word, not merely the final scalar result.
-for variant in a b poison sanitized; do
-  key_single="$(case_key "${variant}" packed-single)"
-  key_sharded="$(case_key "${variant}" packed-sharded)"
-  cmp "${out}/observed-${key_single}.json" "${out}/observed-${key_sharded}.json"
-  cmp "${out}/roles-${key_single}.tsv" "${out}/roles-${key_sharded}.tsv"
-  cmp "${out}/transcript-${key_single}.json" "${out}/transcript-${key_sharded}.json"
-done
-for case_name in packed-suffix unpacked-three unpacked-pairs; do
-  if cmp -s "${out}/observed-a.json" "${out}/observed-a-${case_name}.json"; then
-    die "${case_name} unexpectedly reused the packed-single observation"
-  fi
-  if cmp -s "${out}/transcript-a.json" "${out}/transcript-a-${case_name}.json"; then
-    die "${case_name} unexpectedly reused the packed-single transcript"
-  fi
-  python3 -B - "${out}/observed-a.json" "${out}/observed-a-${case_name}.json" <<'PY'
+if (( ! m1_only )); then
+  # Only these two D2 layouts emit identical packed batches. Compare every
+  # observed field and every role word, not merely the final scalar result.
+  for variant in a b poison sanitized; do
+    key_single="$(case_key "${variant}" packed-single)"
+    key_sharded="$(case_key "${variant}" packed-sharded)"
+    cmp "${out}/observed-${key_single}.json" "${out}/observed-${key_sharded}.json"
+    cmp "${out}/roles-${key_single}.tsv" "${out}/roles-${key_sharded}.tsv"
+    cmp "${out}/transcript-${key_single}.json" "${out}/transcript-${key_sharded}.json"
+  done
+  for case_name in packed-suffix unpacked-three unpacked-pairs; do
+    if cmp -s "${out}/observed-a.json" "${out}/observed-a-${case_name}.json"; then
+      die "${case_name} unexpectedly reused the packed-single observation"
+    fi
+    if cmp -s "${out}/transcript-a.json" "${out}/transcript-a-${case_name}.json"; then
+      die "${case_name} unexpectedly reused the packed-single transcript"
+    fi
+    python3 -B - "${out}/observed-a.json" "${out}/observed-a-${case_name}.json" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -207,28 +239,42 @@ baseline, changed = (json.loads(Path(name).read_bytes()) for name in sys.argv[1:
 if baseline["batches"] == changed["batches"] or baseline["final"] == changed["final"]:
     raise SystemExit("changed D2 boundaries did not change both batches and final bits")
 PY
-done
+  done
+fi
 
-for variant in wrong-target mean-of-means second-normalization; do
+for variant in "${mutants[@]}"; do
   run_case "${variant}" packed-single 3
 done
-for variant in wrong-target mean-of-means second-normalization; do
-  if ATEN_CPU_CAPABILITY=default MKL_CBWR=COMPATIBLE "${q0_python}" \
-    -B -m tests.e3_native_parity.verify_observation \
-    --reference "${out}/reference-a.json" --case packed-single \
-    --observed "${out}/observed-${variant}.json" \
-    --roles "${out}/roles-${variant}.tsv" \
-    --transcript "${out}/transcript-${variant}.json" \
-    >"${out}/verify-${variant}.stdout" 2>"${out}/verify-${variant}.stderr"; then
-    die "compiled numerical ${variant} mutant survived"
+# Check the completed mutant frames against the oracle.
+for variant in "${mutants[@]}"; do
+  if [[ "${variant}" != second-normalization ]]; then
+    cmp "${out}/roles-a.tsv" "${out}/roles-${variant}.tsv"
+    "${q0_python}" -B -m tests.e3_private.verify_m1_mutation "${variant}" \
+      "${out}/observed-a.json" "${out}/observed-${variant}.json"
   fi
-  [[ ! -e "${out}/transcript-${variant}.json" ]] || \
+  verify_status=0
+  verify_case "${variant}" packed-single || verify_status=$?
+  printf '%d\n' "${verify_status}" >"${out}/verify-${variant}.exit"
+  [[ "${verify_status}" != 0 ]] || die "compiled numerical ${variant} mutant survived"
+  [[ ! -e "${out}/transcript-${variant}.json" && ! -L "${out}/transcript-${variant}.json" ]] || \
     die "failed numerical mutant published a transcript"
+  case "${variant}" in
+    wrong-target) expected_failure='batches[0].ce_f32[0]: outside mathematical tolerance' ;;
+    mean-of-means) expected_failure='batches[0].state_f32: exact accumulation mismatch' ;;
+    second-normalization)
+      grep -F 'final.metrics_f32' "${out}/verify-${variant}.stderr" >/dev/null ||
+        die "second-normalization mutant failed outside the final loss value assertion"
+      continue
+      ;;
+  esac
+  [[ "${verify_status}" == 1 && ! -s "${out}/verify-${variant}.stdout" ]] ||
+    die "${variant} verifier did not return the expected failure"
+  diagnostic="tests.e3_reference.transcript.TranscriptError: ${expected_failure}"
+  [[ "$(tail -n 1 "${out}/verify-${variant}.stderr")" == "${diagnostic}" ]] ||
+    die "${variant} failed outside its first value assertion"
 done
-grep -F 'ce_f32' "${out}/verify-wrong-target.stderr" >/dev/null || \
-  die "wrong-target mutant failed outside the CE value assertion"
-grep -F 'state_f32' "${out}/verify-mean-of-means.stderr" >/dev/null || \
-  die "mean-of-means mutant failed outside the accumulator value assertion"
-grep -F 'final.metrics_f32' "${out}/verify-second-normalization.stderr" >/dev/null || \
-  die "second-normalization mutant failed outside the final loss value assertion"
-printf 'E3 compiled five-case private numerical transcripts and three mutants passed\n'
+if (( m1_only )); then
+  printf 'E3 compiled packed-single M1 numerical transcript and two mutants passed\n'
+else
+  printf 'E3 compiled five-case private numerical transcripts and three mutants passed\n'
+fi
