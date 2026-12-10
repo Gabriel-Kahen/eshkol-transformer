@@ -4,10 +4,10 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 [[ ( $# == 3 || $# == 4 ) && "$1" == /* && -d "$1" && ! -L "$1" &&
    "$2" =~ ^[0-9a-f]{40}$ && "$3" =~ ^[0-9a-f]{40}$ ]] ||
-  die "usage: $0 /ABSOLUTE_EMPTY_OUTPUT_DIRECTORY EXPECTED_HEAD EXPECTED_TREE [stage3|stage8|stage9|stage10|stage12]"
+  die "usage: $0 /ABSOLUTE_EMPTY_OUTPUT_DIRECTORY EXPECTED_HEAD EXPECTED_TREE [stage3|stage8|stage9|stage10|stage11|stage12]"
 case "${4-stage3}" in
   stage3) stage=3; occurrences=("") ;;
-  stage8|stage9|stage10) stage=${4#stage}; occurrences=(1 2) ;;
+  stage8|stage9|stage10|stage11) stage=${4#stage}; occurrences=(1 2) ;;
   stage12) stage=12; occurrences=("") ;;
   *) die "unknown E3 R1 fault matrix" ;;
 esac

@@ -244,6 +244,34 @@ flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
   python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage10 COMMIT TREE /home/gabe/.cache/NEW_STAGE10_RECEIPT
 ```
 
+### Bounded Stage 11 accumulation preinvoke candidate
+
+The independently reviewed `6479fbf2` selector uses site 8, ordinal 0,
+occurrences 1 and 2. Its test-only denial requires the corrected phase and
+fires before accumulation acquires scoped views, dispatches, or flips the
+sum bank. An early call after L3S leaves the reach count unchanged.
+Occurrence 2 requires one earlier completed accumulation. The native
+witness checks zero accumulation dispatches at denial, all six scalar
+words and both count pairs in the two banks, and the active bank index.
+Moving the denial after dispatch must fail the dispatch-count assertion.
+
+The private driver requires E1 index 143 and tuple `(11,0,5,9)`, the exact
+consumed occurrence, preservation of cursor bytes, model modes and images,
+initializer RNG, six publication sentinels and 29 owner probes, and
+same-authority retry against an independent fixed-seed twin. The 16 fresh
+processes cover both occurrences and gradient states across normal,
+repeat, arena-poisoned, and ASan/UBSan/LSan modes. Each process emits an
+occurrence-qualified pass marker after teardown. Each case requires identical
+stdout across modes, empty stderr, and zero exits.
+
+Use the [shared launch contract](E3_STAGE3_ADMISSION_20261115.md#execution-contract)
+and its 32 GiB scratch floor.
+
+```sh
+flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
+  python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage11 COMMIT TREE /home/gabe/.cache/NEW_STAGE11_RECEIPT
+```
+
 ### Bounded Stage 12 publication precommit candidate
 
 The merged selector accepts site 2, ordinal 0, occurrence 1. It denies
