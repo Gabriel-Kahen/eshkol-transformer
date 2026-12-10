@@ -1,0 +1,14 @@
+;;; Source-private CPU4 P1 adapter. Load only in the reviewed CPU4 aggregate.
+;;; The binding authenticates the exact C4 entry and canonical slot-8 roster.
+;;; The CPU4-only P1 overlay appends the closed pair at slot 73.
+(require transformer.module)
+
+(define (cpu4-p1-fixed-capture-internal
+          model handles modules retained-handles carriers)
+  ((vector-ref (vector-ref p1-trusted-surface 73) 0)
+   model handles modules retained-handles carriers))
+
+(define (cpu4-p1-fixed-recheck-internal
+          model modules retained-handles carriers)
+  ((vector-ref (vector-ref p1-trusted-surface 73) 1)
+   model modules retained-handles carriers))

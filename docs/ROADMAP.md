@@ -43,8 +43,10 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
      [CPU4 same-owner training lease](CPU4_TRAINING_LEASE.md) stages the
      source-private first step toward an installed trainer using this exact
      C4 owner and parameter roster. The installed context-two trainer and
-     C4 C1 generation route remain separate. Canonical X1/P1 binding and
-     T4 transport are the next prerequisites.
+     C4 C1 generation route remain separate.
+     The [canonical X1/P1 binding](CPU4_MODEL_BINDING.md) stages exact C4
+     model/configuration and 14-handle admission over the lease in an opt-in
+     P1 overlay. Supported binding qualification and T4 transport are next.
   4. **E3 Stage 3 qualified-host run** (`03a31501` / tree `de658fb9`, sealed at
      `/home/gabe/.cache/et-e3-admission-20261204-evidence/stage3`): cleared all
      headroom floors (`18.5 GiB` MemAvailable, `25.9 GiB` SwapFree, `57.0 GiB`
