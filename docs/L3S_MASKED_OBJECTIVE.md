@@ -3,8 +3,8 @@
 Status: **accepted and complete** within the bounded
 [ABI 1.0 contract](https://github.com/Gabriel-Kahen/eshkol-transformer/issues/1#issuecomment-5747250069).
 Independent approval, supported candidate and merged-main CI, merge and focused
-postmerge evidence are recorded below. This is carrier-neutral numerical evidence;
-public model loss, training integration and Wave 3 completion remain downstream.
+postmerge evidence are recorded below for the original T2 profile. The
+[T4 row](#cpu4-t4-row) is a separate source candidate for the CPU4 objective.
 
 ## Boundary and discovery
 
@@ -216,3 +216,27 @@ trainer, checkpoint, generation or performance claim. Future model/trainer
 composition must preserve numerator-versus-mean seeds and the single normalization
 point. Pure addition-order sensitivity needs more than two terms and is outside
 this accepted profile.
+
+## CPU4 T4 row
+
+The source candidate reuses the [reviewed provider implementation](https://github.com/Gabriel-Kahen/eshkol-transformer/commit/e0f9fae0ca193a391be9b2f0c20109ef3d733423).
+All six operations gain the exact CPU-f32 request `[1,4]` under the existing
+ABI and explicit K1 capability. The bool or f32 mask, CE values and seed
+output use `[1,4]`. Reduction still writes the three rank-zero f32 outputs
+`(numerator, W, mean)`. All four CE values must be finite and nonnegative,
+including masked rows. Both seeds require finite positive `W`. The weight
+and numerator folds traverse indices 0 through 3 in serial binary32 order.
+The numerator seed is the mask and the mean seed divides each mask element
+by `W`. Masks have no gradient.
+
+The indexed CE provider owns target validation on `[1,4,256]` logits.
+The CPU4 caller takes the numerator cotangent and a separate normalization
+weight. The checked D2 copy and CPU4 objective-prepare bridge remain separate.
+
+Run `scripts/test-l3s-t4.sh OUTPUT normal` and then use a separate output
+directory with `sanitize` under the pinned toolchain. The gate checks exact
+words against a rational oracle, all nonempty bool masks, weighted and
+order-sensitive rows, and real L2 forward and VJP for both seed choices
+against binary64 reference values and finite differences. It verifies
+byte-atomic malformed mask and extent rejections, and negative or
+out-of-vocabulary L2 targets even when the last row has a zero seed.
