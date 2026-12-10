@@ -59,6 +59,92 @@ static void *generator(et_g3c4_model_owner_internal *owner) {
   return et_g3c4_private_generator_seed_v1(owner, 7, 0, INT64_C(0x3f800000),
       256, INT64_C(0x3f800000), 1, -1);
 }
+
+static void span_error(void *lease, const void *span, size_t bytes,
+                       int64_t category, int64_t code) {
+  CHECK(et_g3c4_training_span_disjoint_internal(lease, span, bytes) == category);
+  CHECK(et_g3c4_private_last_error_domain_v1() == ET_G3C4_DOMAIN_C4);
+  CHECK(et_g3c4_private_last_error_category_v1() == category);
+  CHECK(et_g3c4_private_last_error_code_v1() == code);
+}
+
+static void span_alias(void *lease, const void *span, size_t bytes) {
+  span_error(lease, span, bytes, ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_ALIAS);
+}
+
+static void training_span_checks(et_g3c4_model_owner_internal *a,
+                                 et_g3c4_model_owner_internal *b,
+                                 void *retired_owner,
+                                 et_g3c4_training_lease_internal *lease) {
+  unsigned char carrier[4104], expected[4104];
+  memset(carrier, 0xa5, sizeof(carrier));
+  memcpy(expected, carrier, sizeof(expected));
+  OK(et_g3c4_training_span_disjoint_internal(lease, carrier, sizeof(carrier)));
+  span_error(&foreign, NULL, 0, ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_IDENTITY);
+  et_g3c4_training_lease_internal copied = *lease;
+  span_error(&copied, carrier, sizeof(carrier),
+             ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_IDENTITY);
+  span_alias(lease, NULL, sizeof(carrier));
+  span_alias(lease, carrier, 0);
+  span_alias(lease, carrier, SIZE_MAX);
+  span_alias(lease, (const void *)(UINTPTR_MAX - 1u), 2u);
+  CHECK(!cpu4_control_overlap(carrier, 8u, carrier + 8u, 8u));
+  CHECK(cpu4_control_overlap(carrier, 9u, carrier + 8u, 8u));
+  span_alias(lease, &a->active, sizeof(a->active));
+  span_alias(lease, b, sizeof(*b));
+  span_alias(lease, retired_owner, sizeof(*a));
+  span_alias(lease, &lease->ordinal, sizeof(lease->ordinal));
+
+  const void *canonical_handle = a->handles[13];
+  a->handles[13] = b->handles[13];
+  span_error(lease, NULL, 0, ET_G3C4_INVALID_STATE, ET_G3C4_CODE_IDENTITY);
+  a->handles[13] = canonical_handle;
+  OK(et_g3c4_training_span_disjoint_internal(lease, carrier, sizeof(carrier)));
+
+  et_g3c4_training_lease_internal *other =
+      et_g3c4_private_training_lease_create_v1(b);
+  CHECK(other != NULL);
+  OK(et_g3c4_private_training_lease_enter_v1(other, CPU4_LEASE_READ));
+  OK(et_g3c4_training_child_acquire_internal(other, &children[8], 1));
+  cpu4_training_child *child = other->children;
+  CHECK(child != NULL && child->live);
+  unsigned char lease_before[sizeof(*other)], child_before[sizeof(*child)];
+  memcpy(lease_before, other, sizeof(lease_before));
+  memcpy(child_before, child, sizeof(child_before));
+  span_alias(lease, &other->ordinal, sizeof(other->ordinal));
+  span_alias(lease, &child->kind, sizeof(child->kind));
+  span_alias(other, child, sizeof(*child));
+  OK(et_g3c4_training_span_disjoint_internal(other, carrier, sizeof(carrier)));
+  CHECK(memcmp(lease_before, other, sizeof(lease_before)) == 0);
+  CHECK(memcmp(child_before, child, sizeof(child_before)) == 0);
+
+  OK(et_g3c4_training_child_release_internal(other, &children[8], 1));
+  span_alias(other, child, sizeof(*child));
+  OK(et_g3c4_private_training_lease_leave_v1(other));
+  OK(et_g3c4_private_training_lease_prepare_release_v1(other));
+  OK(et_g3c4_private_training_lease_commit_release_v1(other));
+  memcpy(lease_before, other, sizeof(lease_before));
+  memcpy(child_before, child, sizeof(child_before));
+  span_error(other, NULL, 0, ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+  span_alias(lease, other, sizeof(*other));
+  span_alias(lease, child, sizeof(*child));
+  CHECK(memcmp(lease_before, other, sizeof(lease_before)) == 0);
+  CHECK(memcmp(child_before, child, sizeof(child_before)) == 0);
+  OK(et_g3c4_training_span_disjoint_internal(lease, carrier, sizeof(carrier)));
+  CHECK(et_g3c4_private_last_error_code_v1() == ET_G3C4_CODE_OK);
+  CHECK(memcmp(carrier, expected, sizeof(carrier)) == 0);
+
+#ifdef ET_G3R_CANDIDATE_RETIRE_PRIVATE
+  /* The caller must require both queries to return zero. I2 provenance
+     protects canonical tensor storage outside the C4 control registry. */
+  const et_f32_tensor *value = et_g3c4_parameter_value(a, 13);
+  CHECK(value != NULL);
+  OK(et_g3c4_training_span_disjoint_internal(lease, value->data, sizeof(uint32_t)));
+  CHECK(et_f32_tensor_private_owned_span_overlap_v1(value->data, sizeof(uint32_t)) == 1);
+  OK(et_f32_tensor_private_owned_span_overlap_v1(carrier, sizeof(carrier)));
+#endif
+}
+
 int main(void) {
   et_g3c4_model_owner_internal *a = model(0), *b = model(1);
   void *unsealed = et_g3c4_private_model_owner_create_seeded_v1(1729);
@@ -151,6 +237,7 @@ int main(void) {
   REJECT(et_g3c4_private_training_lease_check_v1(lease));
   a->parameters[13] = before.parameters[13];
   OK(et_g3c4_private_training_lease_check_v1(lease));
+  training_span_checks(a, b, unsealed, lease);
 
   REJECT(et_g3c4_private_training_lease_enter_v1(lease, 0));
   lease->ordinal = UINT64_MAX;

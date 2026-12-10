@@ -4137,26 +4137,6 @@ static int et_g3c4_ranges_overlap(
          right_start < left_start + left_bytes;
 }
 
-#if defined(ET_CPU4_TRAINING_PRIVATE) && \
-    defined(ET_G3C4_OUTPUT_DECODE_IDS_PRIVATE)
-/* Registered leases and child records keep their addresses after release.
- * Child identity pointers have no declared payload extent. */
-static int cpu4_control_span_overlaps(const void *span, size_t bytes) {
-  if (bytes == 0 || !et_g3c4_range_valid(span, bytes))
-    return 1;
-  for (const et_g3c4_training_lease_internal *lease = cpu4_training_leases;
-       lease != NULL; lease = lease->next) {
-    if (et_g3c4_ranges_overlap(span, bytes, lease, sizeof(*lease)))
-      return 1;
-    for (const cpu4_training_child *child = lease->children;
-         child != NULL; child = child->next)
-      if (et_g3c4_ranges_overlap(span, bytes, child, sizeof(*child)))
-        return 1;
-  }
-  return 0;
-}
-#endif
-
 int64_t et_g3c4_private_sample_last_v1(
     void *candidate, const float full_logits[1024],
     int64_t *token_output, int64_t successor_output[4]) {
