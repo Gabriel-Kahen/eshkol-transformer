@@ -22,6 +22,12 @@ def container(running=False, label='owned', exit_code=0):
 
 
 class Stage3LauncherCustodyTest(unittest.TestCase):
+    def test_gate_baseline_is_in_the_current_checkout_history(self):
+        if LAUNCHER.git('rev-parse', '--is-shallow-repository') == 'true':
+            self.skipTest('requires full Git history')
+        subprocess.run(['git', '-C', str(LAUNCHER.SOURCE), 'merge-base',
+                        '--is-ancestor', LAUNCHER.BASE, 'HEAD'], check=True)
+
     def test_low_host_resources_are_observations_not_invented_admission(self):
         with tempfile.TemporaryDirectory() as directory:
             evidence = Path(directory)
