@@ -14,6 +14,7 @@
 (define caller-binding (cpu4-model-binding-create-internal caller-model caller-config))
 (define caller-record (cpu4-model-binding-check-internal caller-binding))
 (define caller-lease (cpu4-model-binding-native-lease-internal caller-binding))
+(load "support.esk")
 (load "cases.esk")
 (caller-check "same binding record and canonical C4 model"
   (and (eq? caller-record (cpu4-model-binding-check-internal caller-binding))

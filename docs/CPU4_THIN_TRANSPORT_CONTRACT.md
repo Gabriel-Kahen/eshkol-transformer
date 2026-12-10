@@ -111,14 +111,7 @@ fixture adapts the binding and E1 conditions. The same script's `normal`
 and `sanitize` modes use the genuine X1/P1/C4 Eshkol AOT root and checked
 P1 overlay under the scheduled build slot.
 
-The checked D2 batch-copy and CPU4 objective-prepare entry points are
-documented in [CPU4 masked objective bridge](CPU4_TRAINING_OBJECTIVE.md).
-The D2 masked-objective caller needs the exact T4 L3S provider row. The
-optimizer update, checkpoint and installed training gates run in their own
-aggregates.
-
-Native-only support declaration, same serialized trust boundary:
-`int64_t et_g3c4_training_span_disjoint_internal(void *lease, const void *span, size_t bytes);`
-Authenticates the lease first and checks overflow/nonzero span and overlap against
-all registered C4 owner and training-lease/child control extents. Returns0 iff
-proved disjoint, no mutation. It does not claim general pointer writability.
+The paired [CPU4 masked objective bridge and caller](CPU4_TRAINING_OBJECTIVE.md)
+processes one D2-backed microbatch and returns the detached masked observation.
+The optimizer update, checkpoint, and installed training gates use their
+own aggregates.

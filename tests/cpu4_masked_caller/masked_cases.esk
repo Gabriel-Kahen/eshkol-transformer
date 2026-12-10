@@ -1,0 +1,81 @@
+;;; Uses a D2-padded row with exactly two active targets. Root supplies batch.
+(extern i64 masked-live-borrows :real et_d2_batch_test_borrow_count_v1)
+(extern i64 masked-live-batches :real et_d2_batch_test_live_count_v1)
+
+(define (masked-run ordinal)
+  (cpu4-masked-microbatch-internal! caller-binding batch ordinal))
+(define (masked-check-idle)
+  (caller-check "D2 borrow drained and batch live"
+    (and (= (masked-live-borrows) 0) (= (masked-live-batches) 1)))
+  (caller-check "C4 READ drained" (= (cpu4-t4-native-enter caller-lease 2) 0))
+  (caller-check "release fresh WRITE" (= (cpu4-t4-native-leave caller-lease) 0)))
+(define (masked-check-plane tensor size kind expected)
+  (let ((copy (make-bytevector size 0)))
+    (cpu4-masked-copy! caller-lease tensor copy kind 'fixture-copy)
+    (caller-check "authentic D2 fixture data" (caller-same-bytes? copy expected))))
+
+(define expected-input (make-bytevector 32 0))
+(define expected-target (make-bytevector 32 0))
+(define expected-mask (make-bytevector 4 0))
+(bytevector-u8-set! expected-input 0 3)
+(bytevector-u8-set! expected-input 8 3)
+(bytevector-u8-set! expected-target 0 3)
+(bytevector-u8-set! expected-target 8 41)
+(bytevector-u8-set! expected-mask 0 1)
+(bytevector-u8-set! expected-mask 1 1)
+(masked-check-plane (d2-token-batch-inputs batch) 32 0 expected-input)
+(masked-check-plane (d2-token-batch-targets batch) 32 1 expected-target)
+(masked-check-plane (d2-token-batch-loss-mask batch) 4 2 expected-mask)
+(define original (caller-snapshot 0 0))
+(caller-reject-at "invalid ordinal before D2 or C4" 'invalid-argument 'cpu4-masked-microbatch!
+  #f 0 (lambda () (masked-run -1)))
+(caller-reject-at "foreign batch cannot supply inputs" 'invalid-argument 'cpu4-masked-microbatch!
+  #f 0 (lambda () (cpu4-masked-microbatch-internal! caller-binding (vector 'foreign) 0)))
+(caller-reject-at "copy failure is raised through the D2 borrow guard" 'shape-mismatch
+  'fixture-copy 'cpu4-training-transport 4
+  (lambda ()
+    (cpu4-masked-copy! caller-lease (d2-token-batch-inputs batch)
+                      (make-bytevector 31 0) 0 'fixture-copy)))
+(masked-check-idle)
+
+(d2-token-tensor-with-view-internal (d2-token-batch-targets batch)
+  (lambda (view)
+    (caller-check "external D2 borrow acquired" (= (masked-live-borrows) 1))
+    (caller-reject-at "nested borrow rejected" 'invalid-state 'd2-token-tensor-with-view-internal
+      #f 0 (lambda () (masked-run 0)))
+    (caller-check "external D2 borrow still held" (= (masked-live-borrows) 1))))
+(masked-check-idle)
+(caller-check "enter external C4 WRITE" (= (cpu4-t4-native-enter caller-lease 2) 0))
+(caller-reject-at "busy C4 denies READ after copies" 'invalid-state 'cpu4-masked-microbatch!
+  'g3c4-model-owner 2 (lambda () (masked-run 0)))
+(caller-check "C4 external WRITE preserved" (= (cpu4-t4-native-leave caller-lease) 0))
+(masked-check-idle)
+
+(caller-reject-at "wrong I2 ordinal after VJP" 'invalid-state 'cpu4-masked-microbatch!
+  'f32-tensor 7 (lambda () (masked-run 1)))
+(caller-check-snapshot original (caller-snapshot 0 0))
+(masked-check-idle)
+(define observation (masked-run 0))
+(caller-check "detached observation has masked normalization weight two"
+  (and (bytevector? observation) (= (bytevector-length observation) 12)
+       (= (caller-word observation 4) 1073741824)))
+(define gradients (caller-snapshot 1 1))
+(caller-check-snapshot original (caller-snapshot 0 1))
+(masked-check-idle)
+
+(caller-reject-at "duplicate ordinal after VJP" 'invalid-state 'cpu4-masked-microbatch!
+  'f32-tensor 7 (lambda () (masked-run 0)))
+(caller-check-snapshot gradients (caller-snapshot 1 1))
+(caller-check-snapshot original (caller-snapshot 0 1))
+(masked-check-idle)
+(masked-check-plane (d2-token-batch-inputs batch) 32 0 expected-input)
+(masked-check-plane (d2-token-batch-targets batch) 32 1 expected-target)
+(masked-check-plane (d2-token-batch-loss-mask batch) 4 2 expected-mask)
+
+(caller-report "OBS" 0 observation)
+(let loop ((index 0))
+  (if (< index 14)
+      (begin
+        (caller-report "VALUE" index (vector-ref original index))
+        (caller-report "GRAD" index (vector-ref gradients index))
+        (loop (+ index 1)))))

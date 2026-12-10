@@ -2,7 +2,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.sh"
 out=${1:?usage: test-cpu4-training-objective.sh FRESH_EVIDENCE [absent|present] [host|pinned] [L3S_SOURCE]}
-profile=${2:-absent}
+profile=${2:-present}
 toolchain=${3:-host}
 provider=$(realpath -- "${4:-$PROJECT_ROOT/native/l3s_masked_objective_provider.c}")
 case "$profile" in

@@ -32,8 +32,8 @@
   (syntax-rules (:real)
     ((_ return name type ... :real symbol)
      (define name (ffi-procedure 'return 'symbol '(type ...))))))
-(define (load-helper-forms path names)
-  (call-with-input-file (string-append project "/" path)
+(define (load-helper-file path names)
+  (call-with-input-file path
     (lambda (input)
       (let loop ((form (read input)))
         (if (not (eof-object? form))
@@ -44,6 +44,9 @@
                 (('define-syntax name _ ...) (if (memq name names) (eval form (current-module))))
                 (_ #f))
               (loop (read input))))))))
+
+(define (load-helper-forms path names)
+  (load-helper-file (string-append project "/" path) names))
 
 (define (et-e1b-private-raise category operation message details cause)
   (raise (vector 'transformer-error category operation details)))
@@ -75,8 +78,12 @@
 (define (cpu4-model-binding-check-internal token)
   (cpu4-model-binding-native-lease-internal token))
 (load (string-append project "/native/cpu4_t4_caller_extension.esk"))
-(load (string-append project "/tests/cpu4_t4_caller/cases.esk"))
-(caller-check "canonical lease prepare-release" (= (fixture-prepare-release caller-lease) 0))
-(caller-check "canonical lease commit-release" (= (fixture-commit-release caller-lease) 0))
-(caller-report "LOGIT-DETACHED" 0 logits)
-(display "CPU4 T4 CALLER PASS HOST checks=") (display caller-checks) (newline)
+(load (string-append project "/tests/cpu4_t4_caller/support.esk"))
+(if (> (length (command-line)) 3)
+    (load (string-append project "/tests/cpu4_masked_caller/host.scm"))
+    (begin
+      (load (string-append project "/tests/cpu4_t4_caller/cases.esk"))
+      (caller-check "canonical lease prepare-release" (= (fixture-prepare-release caller-lease) 0))
+      (caller-check "canonical lease commit-release" (= (fixture-commit-release caller-lease) 0))
+      (caller-report "LOGIT-DETACHED" 0 logits)
+      (display "CPU4 T4 CALLER PASS HOST checks=") (display caller-checks) (newline)))
