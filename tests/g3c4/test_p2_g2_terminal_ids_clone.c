@@ -107,6 +107,63 @@ static et_g3c4_output_internal *published_terminal(
   return output;
 }
 
+#ifdef ET_CPU4_TRAINING_PRIVATE
+static void check_training_control_alias(
+    et_g3c4_context_internal *context, et_g3c4_output_internal *output,
+    void *clone, void *record, size_t bytes) {
+  unsigned char before[sizeof(et_g3c4_training_lease_internal)];
+  CHECK(bytes <= sizeof(before));
+  memcpy(before, record, bytes);
+  CHECK(et_g3c4_output_decode_owned_alias(context, record, 8u) != 0);
+  CHECK(et_g3c4_p2g2_carrier_owned_alias(context, record, 8u) != 0);
+  CHECK(et_g3c4_copyout_carrier_preflight(record, 8u) != 0);
+  CHECK(et_g3c4_private_last_error_code_v1() == ET_G3C4_CODE_ALIAS);
+  CHECK(et_g3c4_private_p2g2_terminal_snapshot_v1(output, record, 72) != 0);
+  CHECK(et_g3c4_private_last_error_code_v1() == ET_G3C4_CODE_ALIAS);
+  CHECK(et_g3c4_private_p2g2_terminal_ids_clone_copy_v1(
+      clone, 1, record, 16) != 0);
+  CHECK(et_g3c4_private_last_error_code_v1() == ET_G3C4_CODE_ALIAS);
+  CHECK(memcmp(before, record, bytes) == 0);
+}
+
+static void training_control_aliases(et_g3c4_model_owner_internal *owner) {
+  static unsigned char child_identity;
+  static unsigned char generation_identities[14];
+  et_g3c4_output_internal *output = published_terminal(owner, 1, NULL);
+  void *clone = et_g3c4_private_p2g2_terminal_ids_clone_v1(output);
+  CHECK(clone != NULL);
+  et_g3c4_model_owner_internal *generation_owner =
+      et_g3c4_private_model_owner_create_seeded_v1(1729);
+  CHECK(generation_owner != NULL);
+  for (int64_t index = 0; index < 14; ++index)
+    OK(et_g3c4_private_model_owner_bind_v1(
+        generation_owner, index, &generation_identities[index]));
+  for (int64_t index = 0; index < 14; ++index)
+    OK(et_g3c4_private_model_owner_initialize_v1(generation_owner, index));
+  OK(et_g3c4_private_model_owner_prepare_seal_v1(generation_owner));
+  OK(et_g3c4_private_model_owner_commit_seal_v1(generation_owner));
+  et_g3c4_context_internal *context = create_generator(generation_owner);
+  et_g3c4_training_lease_internal *lease =
+      et_g3c4_private_training_lease_create_v1(owner);
+  CHECK(lease != NULL);
+  OK(et_g3c4_private_training_lease_enter_v1(lease, CPU4_LEASE_READ));
+  OK(et_g3c4_training_child_acquire_internal(lease, &child_identity, 1));
+  cpu4_training_child *child = lease->children;
+  CHECK(child != NULL && child->live);
+  check_training_control_alias(context, output, clone, lease, sizeof(*lease));
+  check_training_control_alias(context, output, clone, child, sizeof(*child));
+  OK(et_g3c4_training_child_release_internal(lease, &child_identity, 1));
+  OK(et_g3c4_private_training_lease_leave_v1(lease));
+  OK(et_g3c4_private_training_lease_prepare_release_v1(lease));
+  OK(et_g3c4_private_training_lease_commit_release_v1(lease));
+  check_training_control_alias(context, output, clone, lease, sizeof(*lease));
+  check_training_control_alias(context, output, clone, child, sizeof(*child));
+  OK(et_g3c4_private_generator_close_v1(context));
+  OK(et_g3c4_private_p2g2_terminal_ids_clone_release_v1(clone));
+  OK(et_g3c4_private_output_release_v1(output));
+}
+#endif
+
 static void clone_case(et_g3c4_model_owner_internal *owner, int first_eos) {
   int64_t expected[2] = {-1, -1};
   et_g3c4_output_internal *output =
@@ -305,6 +362,9 @@ int main(void) {
   clone_case(owner, 1);
   clone_case(owner, 0);
   clone_failure_matrix(owner);
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  training_control_aliases(owner);
+#endif
   printf("G3-C4 P2/G2 logical I1 clone PASS: checks=%zu\n", checks);
   return 0;
 }

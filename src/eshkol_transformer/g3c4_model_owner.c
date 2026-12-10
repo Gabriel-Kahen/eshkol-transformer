@@ -62,6 +62,10 @@ typedef struct et_g3c4_model_owner_internal {
   et_f32_parameter *parameters[14];
   const void *handles[14];
   void *active;
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  et_g3c4_training_lease_internal *training_lease;
+  size_t live_contexts;
+#endif
 } et_g3c4_model_owner_internal;
 
 static _Thread_local et_g3c4_error_state_internal et_g3c4_error_state;
@@ -986,6 +990,10 @@ int64_t et_g3c4_private_model_owner_abort_v1(void *candidate) {
 #ifdef ET_G3C4_MANUAL_A2_PRIVATE
 #include "eshkol_transformer/a2_attention_abi.h"
 #endif
+#endif
+
+#ifdef ET_CPU4_TRAINING_PRIVATE
+#include "cpu4_training_lease.inc"
 #endif
 
 #ifdef ET_G3C4_CONTEXT_PRIVATE
@@ -2344,6 +2352,9 @@ static int et_g3c4_pending_logits_lookup(
 #endif
 
 static void et_g3c4_enroll_context(et_g3c4_context_internal *context) {
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  cpu4_context_published(context->owner);
+#endif
   context->transport.registry_next = et_g3c4_transport_registry;
   et_g3c4_transport_registry = &context->transport;
 }
@@ -2522,6 +2533,12 @@ void *et_g3c4_private_context_create_v1(void *candidate) {
         ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
     return NULL;
   }
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (!cpu4_context_available(owner)) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+    return NULL;
+  }
+#endif
   context = et_g3c4_context_allocate();
   if (context == NULL) {
     (void)et_g3c4_fail(ET_G3C4_INTERNAL, ET_G3C4_CODE_ALLOCATION);
@@ -2551,6 +2568,9 @@ void *et_g3c4_private_context_create_v1(void *candidate) {
 #ifdef ET_G3C4_GENERATOR_PRIVATE
   et_g3c4_enroll_context(context);
 #else
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  cpu4_context_published(owner);
+#endif
   context->registry_next = et_g3c4_context_registry;
   et_g3c4_context_registry = context;
 #endif
@@ -2595,6 +2615,9 @@ int64_t et_g3c4_private_context_close_v1(void *candidate) {
       owner->active != NULL)
     return et_g3c4_fail(
         ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (cpu4_context_close_ready(owner)) return et_g3c4_error_state.category;
+#endif
   if (et_g3c4_capture_kernel(
           et_a2_kv_cache_destroy_v1(&context->cache, &error), &error) != 0)
     return et_g3c4_error_state.category;
@@ -2603,6 +2626,9 @@ int64_t et_g3c4_private_context_close_v1(void *candidate) {
 #endif
 #ifdef ET_G3C4_P2_G2_CALL_A2_STAGED_PRIVATE
   context->p2g2_a2_staged.cache = NULL;
+#endif
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  owner->live_contexts--;
 #endif
   context->owner = NULL;
   ET_G3C4_CONTEXT_STATE(context) = ET_G3C4_CONTEXT_DEAD;
@@ -2877,6 +2903,12 @@ static void *et_g3c4_generator_create(
   et_g3c4_context_internal *context;
   et_a2_kv_cache *cache = NULL;
   et_kernel_error error;
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (!cpu4_context_available(owner)) {
+    (void)et_g3c4_fail(ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+    return NULL;
+  }
+#endif
 #ifdef ET_G3C4_PROVIDER_ROUTES_PRIVATE
   et_kernel_runtime *forward_runtime = NULL;
   et_kernel_runtime *sampler_runtime = NULL;
@@ -3065,6 +3097,9 @@ int64_t et_g3c4_private_generator_close_v1(void *candidate) {
       owner->active != NULL)
     return et_g3c4_fail(
         ET_G3C4_INVALID_STATE, ET_G3C4_CODE_LIFECYCLE);
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (cpu4_context_close_ready(owner)) return et_g3c4_error_state.category;
+#endif
   if (et_g3c4_capture_kernel(
           et_a2_kv_cache_destroy_v1(&context->cache, &error), &error) != 0)
     return et_g3c4_error_state.category;
@@ -3081,6 +3116,9 @@ int64_t et_g3c4_private_generator_close_v1(void *candidate) {
   et_g3c4_prefill_binding_clear(context);
 #endif
   context->generator_ready = 0u;
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  owner->live_contexts--;
+#endif
   context->owner = NULL;
   ET_G3C4_CONTEXT_STATE(context) = ET_G3C4_CONTEXT_DEAD;
   return 0;
@@ -4098,6 +4136,26 @@ static int et_g3c4_ranges_overlap(
   return left_start < right_start + right_bytes &&
          right_start < left_start + left_bytes;
 }
+
+#if defined(ET_CPU4_TRAINING_PRIVATE) && \
+    defined(ET_G3C4_OUTPUT_DECODE_IDS_PRIVATE)
+/* Registered leases and child records keep their addresses after release.
+ * Child identity pointers have no declared payload extent. */
+static int cpu4_control_span_overlaps(const void *span, size_t bytes) {
+  if (bytes == 0 || !et_g3c4_range_valid(span, bytes))
+    return 1;
+  for (const et_g3c4_training_lease_internal *lease = cpu4_training_leases;
+       lease != NULL; lease = lease->next) {
+    if (et_g3c4_ranges_overlap(span, bytes, lease, sizeof(*lease)))
+      return 1;
+    for (const cpu4_training_child *child = lease->children;
+         child != NULL; child = child->next)
+      if (et_g3c4_ranges_overlap(span, bytes, child, sizeof(*child)))
+        return 1;
+  }
+  return 0;
+}
+#endif
 
 int64_t et_g3c4_private_sample_last_v1(
     void *candidate, const float full_logits[1024],
@@ -7538,6 +7596,10 @@ static int et_g3c4_output_decode_owned_alias(
 #endif
   size_t index;
 
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (cpu4_control_span_overlaps(carrier, carrier_bytes))
+    return 1;
+#endif
   for (header = et_g3c4_transport_registry;
        header != NULL; header = header->registry_next) {
     if (et_g3c4_ranges_overlap(
@@ -7582,6 +7644,10 @@ static int et_g3c4_p2g2_carrier_owned_alias(
   const et_g3c4_model_owner_internal *model;
   size_t index;
 
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (cpu4_control_span_overlaps(carrier, carrier_bytes))
+    return 1;
+#endif
   for (transport = et_g3c4_transport_registry; transport != NULL;
        transport = transport->registry_next)
     if (et_g3c4_ranges_overlap(
@@ -8259,6 +8325,10 @@ static int64_t et_g3c4_copyout_carrier_preflight(
   const et_g3c4_transport_header_internal *transport;
   const et_g3c4_model_owner_internal *model;
   int32_t overlap;
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (cpu4_control_span_overlaps(carrier, bytes))
+    return et_g3c4_fail(ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_ALIAS);
+#endif
   for (transport = et_g3c4_transport_registry; transport != NULL;
        transport = transport->registry_next)
     if (et_g3c4_ranges_overlap(
@@ -9312,6 +9382,10 @@ static int64_t et_g3c4_terminal_snapshot_alias(
   const et_g3c4_transport_header_internal *transport;
   const et_g3c4_model_owner_internal *model;
   int32_t overlap;
+#ifdef ET_CPU4_TRAINING_PRIVATE
+  if (cpu4_control_span_overlaps(destination, bytes))
+    return et_g3c4_fail(ET_G3C4_INVALID_ARGUMENT, ET_G3C4_CODE_ALIAS);
+#endif
   for (transport = et_g3c4_transport_registry; transport != NULL;
        transport = transport->registry_next)
     if (et_g3c4_ranges_overlap(destination, bytes, transport,
