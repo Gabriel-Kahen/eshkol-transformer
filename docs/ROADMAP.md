@@ -191,8 +191,12 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   CPU-f32 T4 forward and backward rows for A2, N2, and N3K onto the
   [canonical X1/P1 binding stack](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/333).
   Its focused native gate uses an independent numerical oracle and malformed
-  request checks. The authenticated C4 control-span query and same-owner
-  training transport are separate prerequisites for the larger CPU-v1 gate.
+  request checks. The source-private [same-owner T4 transport](CPU4_THIN_TRANSPORT_CONTRACT.md)
+  composes the C4 control-span query and these provider rows. It dispatches 21
+  forward and 25 reverse roles under a READ lease and publishes all 14 canonical
+  gradients through one I2 plan. The focused host gate covers numerical parity,
+  alias rejection, and failure atomicity. Pinned qualification and the Eshkol
+  caller remain separate CPU-v1 gates.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
