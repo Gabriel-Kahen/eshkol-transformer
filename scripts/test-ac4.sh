@@ -28,6 +28,8 @@ int main() {
   et_ac4_memory_v1 retained{}, replay{};
   if (et_ac4_plan_v1(&config, &retained) != ET_AC4_OK)
     return 1;
+  if (et_ac4_stack_run_v1(&config, nullptr, &replay) != ET_AC4_INVALID_ARGUMENT)
+    return 1;
   config.policy = ET_AC4_POLICY_EVERY_K_REPLAY_GRADIENTS;
   config.checkpoint_every = config.shape.layers;
   return et_ac4_plan_v1(&config, &replay) == ET_AC4_OK &&
