@@ -422,5 +422,42 @@ python3 -B -m unittest tests.mod5.test_mod5_v256_decoder_adamw
 MOD5_V256_DECODER_ADAMW_SLOT=1 bash tests/mod5/test-mod5-v256-decoder-adamw.sh /absolute/fresh-evidence
 ```
 
-The source, native adapters and evidence verifier have local checks. The
-supported AOT gate needs an assigned build slot.
+The pinned Ubuntu 22.04 / LLVM 21.1.8 build of `f0e7ba87` passed
+the independent CE and exact AdamW oracle for both rosters, each with six
+live D2 rows and two fresh runs. The outer receipt index is
+`da63b6081c97d2bdee2bdf1b9f3a9a7d58f13101ffaba73fa404b998f3e61388`.
+
+## V256 tied and untied C2 continuation witness
+
+`scripts/test-mod5-v256-c2.sh` builds the existing V256 Eshkol decoder
+and AdamW adapters with the canonical C2 owner composition and explicit
+I2 1.3 / K2 V256 profile. It uses CPU f32, V=256, T=8, width 16, FFN width
+32, one layer, four query heads and two KV heads. The tied model has 12
+logical C1 entries and 11 O2 parameters, with one physical
+head/embedding parameter. Its 34 staged tensors include 22 moments. The
+untied model has 12 physical parameters and 36 staged tensors, including
+24 moments. Both use two AdamW groups, global L2 clipping and a linear
+warmup/decay schedule.
+
+Each producer saves authentic P1 and O2 update-boundary snapshots with
+canonical X1, the T1 identity, the D2 cursor pair and Philox controls. A
+fresh receiver admits every model and moment descriptor through its own
+K2 report. The guarded staging policy checks the roster, tie and live
+fixture controls before reconstruction. The receiver re-saves the loaded
+detached owner, builds a separate live receiver, restores O2, seeks D2
+and releases the loaded owner before taking the remaining four updates.
+The gate compares the unchanged six-update run against the two-plus-four
+run, including both split re-saves, each shared C2 image, each shared
+loss and logits record, and independently expected D2 cursors.
+
+The gate also exercises the ordinary C2 default denial, forged and stale
+K2 reports, an overlapping default shape, an unsupported transpose,
+checksummed roster and control changes, malformed alias/moment/group
+records, reconstruction rollback, and released-owner and existing-path
+SAVE rejection. The caller must supply a pinned toolchain. Set
+`MOD5_V256_C2_EVIDENCE_DIR` to a fresh empty absolute directory to retain
+the compiler, runtime, binary, checkpoint and checksum receipt.
+
+The witness is private and covers one deterministic CPU-f32 geometry. It
+preserves Philox control bytes. The model and data path consume no Philox
+draws. Trainer-wide live restore and hosted admission are separate gates.

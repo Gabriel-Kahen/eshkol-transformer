@@ -42,7 +42,12 @@
 (define (adamw-count dimensions)
   (* (car dimensions) (cadr dimensions)))
 
-(define (adamw-register weights tied? slots)
+(define (adamw-default-config paths)
+  (list 'transformer-optimizer-config 1 0 '() 'adamw 'f32 'cpu
+        '(none) '(constant)
+        (list (cons 'group (cons paths adamw-options)))))
+
+(define (adamw-register/config weights tied? slots make-config)
   (let ((root (i2-module-create-internal))
         (branches (vector '()))
         (native (make-vector parameters #f))
@@ -72,15 +77,16 @@
            (head (parameter-tree-handle tree (o2-list-ref paths whead)))
            (embedding (parameter-tree-handle tree (o2-list-ref paths wembedding)))
            (selected (if tied? (i2-reverse (cdr (i2-reverse paths))) paths))
-           (config (list 'transformer-optimizer-config 1 0 '() 'adamw 'f32 'cpu
-                         '(none) '(constant)
-                         (list (cons 'group (cons selected adamw-options))))))
+           (config (make-config selected)))
       (check-data (and (equal? (parameter-tree-paths tree) paths)
                        (equal? (parameter-tree-tie-groups tree) (if tied? tied-aliases '()))
                        (eq? (eq? head embedding) tied?)
                        (equal? (parameter-handle-path head) (o2-list-ref paths whead)))
                   "wrong canonical P1 topology")
-      (vector native (o2-public-optimizer-create config tree)))))
+      (vector native (o2-public-optimizer-create config tree) root))))
+
+(define (adamw-register weights tied? slots)
+  (adamw-register/config weights tied? slots adamw-default-config))
 
 (define (adamw-read-row tensor mask? scratch)
   (check-data
@@ -120,7 +126,7 @@
                            (ptr-add packed (* 4 offset)) words))
                     "native gradient differs from decoder bits or metadata")
         (set! offset (+ offset words))))
-    (write-bytevector (buffer->bytes packed (* 4 offset)) port)))
+    (when port (write-bytevector (buffer->bytes packed (* 4 offset)) port))))
 
 (define (adamw-refresh weights native count tied? initial? port)
   (do ((rows roster (cdr rows)) (slot 0 (+ slot 1))) ((= slot count))
@@ -136,7 +142,7 @@
                     "unexpected native pre/post parameter words")
         (check-data (c1-bytes=? bits (tensor->f32-bytes fresh))
                     "live decoder refresh changed native parameter bits")
-        (write-bytevector bits port)
+        (when port (write-bytevector bits port))
         (vector-set! weights slot fresh))))
   (when tied? (vector-set! weights wembedding (vector-ref weights whead)))
   (check-data (eq? (eq? (vector-ref weights whead) (vector-ref weights wembedding)) tied?)
