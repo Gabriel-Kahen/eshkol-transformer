@@ -194,9 +194,11 @@ Status values: `planned`, `active`, `blocked`, `review`, `complete`.
   request checks. The source-private [same-owner T4 transport](CPU4_THIN_TRANSPORT_CONTRACT.md)
   composes the C4 control-span query and these provider rows. It dispatches 21
   forward and 25 reverse roles under a READ lease and publishes all 14 canonical
-  gradients through one I2 plan. The focused host gate covers numerical parity,
-  alias rejection, and failure atomicity. Pinned qualification and the Eshkol
-  caller remain separate CPU-v1 gates.
+  gradients through one I2 plan. Its Eshkol caller takes an explicit
+  `[1,4,256]` cotangent and owns the READ frame through teardown. The Guile
+  host gate exercises that caller over real native dispatch and an independent
+  finite-difference oracle. Genuine Eshkol AOT qualification, the D2
+  masked-objective bridge, and trainer integration remain pending.
 - Full CPU-v1 admission depends on trained save/reload and continuation,
   public terminal generation, and supported E3 numerical and resource
   evidence. The [Wave 3 candidate](https://github.com/Gabriel-Kahen/eshkol-transformer/pull/214)
