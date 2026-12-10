@@ -1,5 +1,6 @@
 """Host-only lexical and source isolation checks for the noninstalled E3 fault tuple."""
 
+import os
 from pathlib import Path
 import re
 import shutil
@@ -272,7 +273,7 @@ printf '%s\n' "$e3_tuple_kind"
         self.assertLess(frame.index("frame->fault_state = 2; /* Consume before M3 admission"),
                         frame.index("pin_status = et_g3t_model_pins_begin_fail_before_internal"))
         self.assertIn("(if (= site 3) 42\n                    (if (= site 4) 47", driver)
-        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5))\n"
+        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))\n"
                       "        (e3-test-fault-check 'independent-twin", driver)
         self.assertIn("if (fail_before >= M3_CALL_PIN_COUNT)", pins)
         self.assertIn("m3_call_drain(pins, i)", pins)
@@ -310,45 +311,11 @@ printf '%s\n' "$e3_tuple_kind"
             self.assertIn(clause, driver)
         self.assertIn("observed_dispatches == before_ce", native)
         self.assertIn("frame->fault_reached == occurrence", native)
-        compiler = shutil.which("clang")
-        if not compiler:
-            self.skipTest("clang unavailable for CE dispatch mutant")
-        cut_start = ce.index("#ifdef ET_E3_FAULT_TESTING")
-        cut_end = ce.index("#endif", cut_start) + len("#endif\n")
-        cut = ce[cut_start:cut_end]
-        mutant_ce = ce[:cut_start] + ce[cut_end:]
-        after_dispatch = mutant_ce.index("  if (!rc) frame->next_role = 22;")
-        mutant_ce = mutant_ce[:after_dispatch] + cut + mutant_ce[after_dispatch:]
-        mutant_source = frame.replace(ce, mutant_ce, 1)
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory)
-            (fixture / "src/eshkol_transformer").mkdir(parents=True)
-            (fixture / "tests/e3_native").mkdir(parents=True)
-            (fixture / "src/eshkol_transformer/e3_frame.c").write_text(mutant_source)
-            (fixture / "tests/e3_native/test_frame.c").write_text(native)
-            sources = [fixture / "tests/e3_native/test_frame.c"] + [
-                ROOT / path for path in (
-                    "src/eshkol_transformer/m3_call_f32_integration.c",
-                    "src/eshkol_transformer/m3_i64_integration.c",
-                    "native/kernel_abi.c", "native/t1_i64_shell.c",
-                    "native/n3k_primitives_provider.c", "native/n2_primitives_provider.c",
-                    "native/a2_attention_provider.c", "native/indexed_cross_entropy.c",
-                    "native/l3s_masked_objective_provider.c",
-                    "native/e3_evaluation_metrics_provider.c")]
-            build = subprocess.run([
-                compiler, "-std=c11", "-O2", "-DET_F32_TENSOR_TESTING",
-                "-DET_I64_TENSOR_TESTING", "-DET_E3_PARTIAL_PIN_TESTING",
-                "-I", str(ROOT / "include"), "-I", str(ROOT / "native"),
-                "-I", str(ROOT / "src/eshkol_transformer"),
-                *(str(path) for path in sources), "-lm", "-o", str(fixture / "frame")],
-                capture_output=True, text=True)
-            self.assertEqual(build.returncode, 0, build.stderr)
-            result = subprocess.run([str(fixture / "frame")],
-                                    capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("observed_dispatches == before_ce", result.stderr)
+        self.assert_dispatch_before_denial_mutant(
+            frame, ce, "  if (!rc) frame->next_role = 22;",
+            "observed_dispatches == before_ce")
 
-        compiler, nm = shutil.which("clang"), shutil.which("nm")
+        compiler, nm = shutil.which(os.environ.get("CC", "clang")), shutil.which("nm")
         if not compiler or not nm:
             self.skipTest("clang/nm unavailable for native symbol check")
         with tempfile.TemporaryDirectory() as directory:
@@ -371,6 +338,69 @@ printf '%s\n' "$e3_tuple_kind"
             self.assertRegex(m3_on, rf"(?m)^\S+ T {symbol}$")
             self.assertRegex(e3_on, rf"(?m)^                 U {symbol}$")
             self.assertNotIn(symbol, m3_off + e3_off)
+
+    def test_stage9_l3s_cut_and_dispatch_before_denial_mutant(self):
+        frame = (ROOT / "src/eshkol_transformer/e3_frame.c").read_text()
+        driver = (TESTS / "fault_driver.esk").read_text()
+        reduce = frame.split("int64_t et_e3_private_reduce_v1(void *pointer) {", 1)[1]
+        reduce = reduce.split("int64_t et_e3_private_correct_v1", 1)[0]
+        phase_check = reduce.index("frame->next_role != 22")
+        cut = reduce.index("frame->fault_site == 6")
+        consume = reduce.index("frame->fault_state = 2; /* Consume before L3S dispatch. */")
+        build_mask = reduce.index("et_kernel_tensor_view_v1 mask")
+        self.assertLess(phase_check, cut)
+        self.assertLess(cut, consume)
+        self.assertLess(consume, build_mask)
+        self.assertLess(build_mask, reduce.index("int64_t rc = e3_dispatch(frame, E3_RUNTIME_L3S,"))
+        self.assertIn("#ifdef ET_E3_FAULT_TESTING", reduce[phase_check:cut])
+        self.assertIn("frame->fault_reached == frame->fault_occurrence", reduce[cut:consume])
+        self.assertIn("site == 6 && ordinal == 0 && occurrence >= 1 && occurrence <= 2", frame)
+        self.assertIn("(if (= site 6) 119", driver)
+        self.assertIn("(if (= site 6) 9", driver)
+        self.assertIn("((= site 6) 'typed-stage9)", driver)
+        self.assert_dispatch_before_denial_mutant(
+            frame, reduce, "  if (!rc) frame->phase = E3_REDUCED;",
+            "observed_dispatches == before_reduce")
+
+    def assert_dispatch_before_denial_mutant(self, frame, operation, after_dispatch, witness):
+        compiler = shutil.which(os.environ.get("CC", "clang"))
+        if not compiler:
+            self.skipTest("clang unavailable for the dispatch mutant")
+        cut_start = operation.index("#ifdef ET_E3_FAULT_TESTING")
+        cut_end = operation.index("#endif", cut_start) + len("#endif\n")
+        cut = operation[cut_start:cut_end]
+        mutant = operation[:cut_start] + operation[cut_end:]
+        insert_at = mutant.index(after_dispatch)
+        mutant = mutant[:insert_at] + cut + mutant[insert_at:]
+        mutant_source = frame.replace(operation, mutant, 1)
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            (fixture / "src/eshkol_transformer").mkdir(parents=True)
+            (fixture / "tests/e3_native").mkdir(parents=True)
+            (fixture / "src/eshkol_transformer/e3_frame.c").write_text(mutant_source)
+            shutil.copyfile(ROOT / "tests/e3_native/test_frame.c",
+                            fixture / "tests/e3_native/test_frame.c")
+            sources = [fixture / "tests/e3_native/test_frame.c"] + [
+                ROOT / path for path in (
+                    "src/eshkol_transformer/m3_call_f32_integration.c",
+                    "src/eshkol_transformer/m3_i64_integration.c",
+                    "native/kernel_abi.c", "native/t1_i64_shell.c",
+                    "native/n3k_primitives_provider.c", "native/n2_primitives_provider.c",
+                    "native/a2_attention_provider.c", "native/indexed_cross_entropy.c",
+                    "native/l3s_masked_objective_provider.c",
+                    "native/e3_evaluation_metrics_provider.c")]
+            build = subprocess.run([
+                compiler, "-std=c11", "-O2", "-DET_F32_TENSOR_TESTING",
+                "-DET_I64_TENSOR_TESTING", "-DET_E3_PARTIAL_PIN_TESTING",
+                "-I", str(ROOT / "include"), "-I", str(ROOT / "native"),
+                "-I", str(ROOT / "src/eshkol_transformer"),
+                *(str(path) for path in sources), "-lm", "-o", str(fixture / "frame")],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            result = subprocess.run([str(fixture / "frame")],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(witness, result.stderr)
 
     def test_generated_stage_is_owned_and_fresh(self):
         helper = ROOT / "scripts/e3-mode-graph-stage-cleanup.sh"
@@ -482,7 +512,7 @@ e3_reject_unresolved_private fault "$3" "$3"
             "(e3-test-fault-check 'model\n        (e3-test-retention-model=?",
             "(e3-test-fault-check 'rng\n        (and (eq? rng-algorithm",
             "(e3-test-fault-check 'owners\n        (e3-test-fault-probes-restored?",
-            "(e3-test-fault-check 'retry-output\n      (equal? (if (or (= site 2) (= site 3) (= site 4) (= site 5))",
+            "(e3-test-fault-check 'retry-output\n      (equal? (if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))",
             "(e3-test-fault-check 'retry-rng\n      (and (eq? rng-algorithm",
         )
         def guarded(candidate):
@@ -505,7 +535,7 @@ e3_reject_unresolved_private fault "$3" "$3"
             "(held (if (= site 3)",
             "(e3-fault-value-borrow-begin owner role)",
             "(vector-ref before 3) (+ (vector-ref unheld 3) 1)",
-            "(if (or (= site 2) (= site 3) (= site 4) (= site 5))\n        (e3-test-fault-check 'distinct-precall",
+            "(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))\n        (e3-test-fault-check 'distinct-precall",
             "(equal? publication e3-test-fault-sentinels)",
             "(if (= site 3) 'invalid-state 'internal)",
             "(if (= site 2) 155 (if (= site 5) 107 95))",
@@ -601,7 +631,8 @@ e3_reject_unresolved_private fault "$3" "$3"
         self.assertIn("(e3-test-fault-all-distinct?", driver)
         self.assertIn("(if (= site 2) 155 (if (= site 5) 107 95))", driver)
         self.assertIn("(equal? publication\n                (e3-test-fault-publication", driver)
-        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5))\n                  e3-test-fault-final-publication publication)", driver)
+        self.assertIn("(if (or (= site 2) (= site 3) (= site 4) (= site 5) (= site 6))\n"
+                      "                  e3-test-fault-final-publication publication)", driver)
 
         for mutated in (
             publish[:cut] + publish[cut:].replace("frame->fault_state = 2;", "", 1),

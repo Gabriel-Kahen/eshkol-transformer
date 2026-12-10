@@ -8,7 +8,6 @@ from tests.e3_private import test_fault_tuple
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / 'tests/e3_private/fault_driver.esk'
 RUNTIME = ROOT / 'tests/e3_private/r1_stage3_runtime.esk'
-STAGE8_RUNTIME = ROOT / 'tests/e3_private/r1_stage8_runtime.esk'
 STAGE12_RUNTIME = ROOT / 'tests/e3_private/r1_stage12_runtime.esk'
 
 
@@ -35,11 +34,12 @@ class FaultOneShotSourceTest(unittest.TestCase):
         expression = parser.function_expression(DRIVER.read_text(), 'e3-test-fault-one-shot?')
         actual = {
             (site, ordinal, occurrence)
-            for site, ordinal, occurrence in product(range(6), range(21), range(4))
+            for site, ordinal, occurrence in product(range(7), range(21), range(4))
             if parser.eval_probe(expression, {
                 'site': site, 'ordinal': ordinal, 'occurrence': occurrence})
         }
-        self.assertEqual(actual, {(2, 0, 1), (4, 7, 1), (5, 0, 1), (5, 0, 2)})
+        self.assertEqual(actual, {
+            (2, 0, 1), (4, 7, 1), (5, 0, 1), (5, 0, 2), (6, 0, 1), (6, 0, 2)})
 
     def test_stage3_site4_ordinal7_uses_bounded_report(self):
         driver = DRIVER.read_text()
@@ -66,22 +66,30 @@ class FaultOneShotSourceTest(unittest.TestCase):
             '(e3-test-retention-report 1024 present?)', 1)
         self.assertFalse(isolated(mutant))
 
-    def test_stage8_checks_occurrence_and_teardown(self):
+    def test_stage8_and_stage9_check_occurrence_and_teardown(self):
         driver = DRIVER.read_text()
-        runtime = STAGE8_RUNTIME.read_text()
         self.assertTrue(isolated(driver))
-        self.assertIn("(vector 'e3-r1-stage8-one-shot-v1 5 0 occurrence present? before after)",
-                      one_shot_report(driver))
-        self.assertIn("(check 'occurrence (or (string=? visit \"1\") (string=? visit \"2\")))",
-                      runtime)
-        self.assertIn("(define scenario (vector 'fault 'prepare present? 5 0 occurrence))", runtime)
-        self.assertIn("(define scenario-box (vector scenario))", runtime)
-        self.assertEqual(runtime.count("(e3-fault-run scenario-box input output)"), 3)
-        self.assertIn("(= (vector-ref report 3) occurrence)", runtime)
-        self.assertIn("(= (vector-length (vector-ref report 5)) 29)", runtime)
-        self.assertIn("(= (vector-length (vector-ref report 6)) 29)", runtime)
-        self.assertLess(runtime.index("(e3-retention-run teardown input output)"),
-                        runtime.index("(display \"E3-R1-STAGE8-PASS"))
+        for stage, site in ((8, 5), (9, 6)):
+            with self.subTest(stage=stage):
+                runtime = (DRIVER.parent / f'r1_stage{stage}_runtime.esk').read_text()
+                tag = f'e3-r1-stage{stage}-one-shot-v1'
+                self.assertIn(f"(vector '{tag} {site} 0 occurrence present? before after)",
+                              one_shot_report(driver))
+                self.assertIn("(check 'occurrence (or (string=? visit \"1\") (string=? visit \"2\")))",
+                              runtime)
+                self.assertIn(f"(define scenario (vector 'fault 'prepare present? {site} 0 occurrence))",
+                              runtime)
+                self.assertIn("(define scenario-box (vector scenario))", runtime)
+                self.assertEqual(runtime.count("(e3-fault-run scenario-box input output)"), 3)
+                self.assertIn(f"(eq? (vector-ref report 0) '{tag})", runtime)
+                self.assertIn(f"(= (vector-ref report 1) {site})", runtime)
+                self.assertIn("(= (vector-ref report 2) 0)", runtime)
+                self.assertIn("(= (vector-ref report 3) occurrence)", runtime)
+                self.assertIn("(eq? (vector-ref report 4) present?)", runtime)
+                self.assertIn("(= (vector-length (vector-ref report 5)) 29)", runtime)
+                self.assertIn("(= (vector-length (vector-ref report 6)) 29)", runtime)
+                self.assertLess(runtime.index("(e3-retention-run teardown input output)"),
+                                runtime.index(f"(display \"E3-R1-STAGE{stage}-PASS"))
 
     def test_stage12_checks_exact_site_and_teardown(self):
         driver = DRIVER.read_text()

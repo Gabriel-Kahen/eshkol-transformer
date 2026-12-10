@@ -190,6 +190,34 @@ flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
   python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage8 COMMIT TREE /home/gabe/.cache/NEW_STAGE8_RECEIPT
 ```
 
+### Bounded Stage 9 L3S preinvoke candidate
+
+This port uses the independently source-reviewed `0f1a27f1` selector for
+site 6, ordinal 0, occurrences 1 and 2. The test-only denial runs after CE
+sets the next role to 22 and before construction of any reduction view or
+L3S dispatch. The frame consumes the matching occurrence and returns the
+internal/invariant error. The native witness checks that an early call does
+not count, the selected batch completes CE without dispatching L3S, and
+occurrence 2 follows a complete earlier batch. Moving denial after L3S
+dispatch must fail the native dispatch-count assertion.
+
+The driver asserts mapped E1 index 119 and tuple `(9,0,5,9)`, the consumed
+selector and exact reach count, and rollback of cursor bytes, 17 modes,
+14 parameter/gradient images and metadata, initializer RNG, six publication
+sentinels, and 29 owner probes. Retry on the same authorities must match an
+independent fixed-seed twin. The harness checks the exact occurrence and
+teardown in 16 fresh processes covering both gradient states, both
+occurrences, and normal, repeat, arena-poisoned, and ASan/UBSan/LSan modes.
+Each occurrence/gradient pair requires identical stdout across the four
+modes, empty stderr, and zero exits.
+
+Launch under the [shared toolchain, custody, and 32 GiB scratch guard](E3_STAGE3_ADMISSION_20261115.md#execution-contract).
+
+```sh
+flock --nonblock /home/gabe/.cache/eshkol-transformer-orchestration-build.lock \
+  python3 -B scripts/launch-e3-r1-stage3-compiled.py --stage9 COMMIT TREE /home/gabe/.cache/NEW_STAGE9_RECEIPT
+```
+
 ### Bounded Stage 12 publication precommit candidate
 
 The merged selector accepts site 2, ordinal 0, occurrence 1. It denies
@@ -212,8 +240,8 @@ Stdout must match byte for byte across the four modes for each gradient state,
 and every process must exit zero with empty stderr.
 
 This source candidate covers publication precommit. Pre-finalizer denial
-and the Stage 9 L3S site-6 selector require separate ports from their reviewed
-historical branches. Complete-call retention remains a separate gate.
+requires a separate port from its reviewed historical branch. Complete-call
+retention remains a separate gate.
 The [shared launch contract](E3_STAGE3_ADMISSION_20261115.md#execution-contract)
 requires a reviewed linked worktree and 32 GiB free on the scratch filesystem.
 

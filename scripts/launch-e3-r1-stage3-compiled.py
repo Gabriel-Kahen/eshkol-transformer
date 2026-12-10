@@ -181,6 +181,8 @@ def main():
     matrix = parser.add_mutually_exclusive_group()
     matrix.add_argument('--stage8', dest='stage', action='store_const', const='stage8',
                         help='run the Stage 8 CE one-shot matrix')
+    matrix.add_argument('--stage9', dest='stage', action='store_const', const='stage9',
+                        help='run the Stage 9 L3S one-shot matrix')
     matrix.add_argument('--stage12', dest='stage', action='store_const', const='stage12',
                         help='run the Stage 12 publication one-shot matrix')
     parser.set_defaults(stage='stage3')
