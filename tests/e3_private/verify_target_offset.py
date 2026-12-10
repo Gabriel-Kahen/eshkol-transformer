@@ -9,7 +9,7 @@ from pathlib import Path
 
 from tests.e3_private.parse_numerical_observation import ROLE_NAMES
 from tests.e3_private.parse_target_offset_observation import _unique, parse_target
-from tests.e3_reference.target_offset import validate_materialized
+from tests.e3_reference.target_offset import build_reference, validate_materialized
 from tests.e3_reference.transcript import (
     canonical, decode, validate_mathematical_case, validate_observed_case,
 )
@@ -43,10 +43,10 @@ def verify(reference: dict[str, object], manifest: dict[str, object],
            observations: list[dict[str, object]], roles_paths: list[Path],
            results: list[dict[str, object]], stdout_paths: list[Path],
            manifest_sha256: str) -> dict[str, object]:
+    if canonical(reference) != canonical(build_reference(manifest)):
+        raise ValueError("target-offset reference differs from the independent seed-1729 oracle")
     from tests.e3_native_parity.verify_observation import _f32, _f64, _roles
-    from tests.e3_reference.reference import validate_bundle
 
-    validate_bundle(reference)
     if [case["name"] for case in reference["cases"]] != list(NAMES):
         raise ValueError("target-offset reference case inventory differs")
     if (len(observations) != 2 or len(roles_paths) != 2
