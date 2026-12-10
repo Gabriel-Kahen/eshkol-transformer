@@ -297,10 +297,13 @@ reject_resume() {
   printf 'untouched-%s-%s\n' "${variant}" "${label}" >"${out_dir}/.sentinel"
   local sentinel_before
   sentinel_before="$(sha256sum <"${out_dir}/.sentinel")"
+  local rejection=(reject "${input}" "${category}" "${message}" "${format_code}")
+  if [[ "${label}" == transposed ]]; then rejection=(reject-transposed "${input}"); fi
   run_fixture "${vdir}/reject-${label}" "${work}/training" "${out_dir}" \
-    "${variant}" reject "${input}" "${category}" "${message}" "${format_code}"
+    "${variant}" "${rejection[@]}"
   test ! -s "${vdir}/reject-${label}.stderr"
-  rg -x "MOD5/V256-C2 PASS [0-9]+ checks, ${variant}, reject" "${vdir}/reject-${label}.stdout"
+  rg -x "MOD5/V256-C2 PASS [0-9]+ checks, ${variant}, ${rejection[0]}" \
+    "${vdir}/reject-${label}.stdout"
   [[ "$(find "${out_dir}" -mindepth 1 -print)" == "${out_dir}/.sentinel" ]]
   [[ "$(sha256sum <"${out_dir}/.sentinel")" == "${sentinel_before}" ]]
 }

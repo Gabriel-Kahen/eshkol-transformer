@@ -523,7 +523,7 @@
          (string=? (number->string (cadar details)) expected))
         (else (format-code-matches? (cdr details) expected))))
 
-(define (check-rejected-load label expected-category expected-message expected-format thunk)
+(define (check-rejected-load label expected-category matches-details? thunk)
   (let ((before-decodes decode-calls)
         (before-reconstructs reconstruct-calls)
         (before-owners (c2-load-owner-counts-internal)))
@@ -532,11 +532,7 @@
                (#t (and (transformer-error? caught)
                         (eq? (transformer-error-category caught) expected-category)
                         (eq? (transformer-error-operation caught) 'checkpoint-load)
-                        (or (not expected-message)
-                            (string=? (transformer-error-message caught) expected-message))
-                        (or (not expected-format)
-                            (format-code-matches? (transformer-error-details caught)
-                                                  expected-format)))))
+                        (or (not matches-details?) (matches-details? caught)))))
         (thunk)
         #f))
     (check "rejected LOAD attempted neither I2 decode nor O2 reconstruction"
@@ -544,6 +540,29 @@
     (check "rejected LOAD published no C2 owner"
            (equal? (c2-load-owner-counts-internal) before-owners))
     (check-clean-stage!)))
+
+(define (check-k2-rejected-load label category reason expected-v256-matches thunk)
+  (let ((default-before (c2-test-default-matches))
+        (v256-before (c2-test-v256-matches)))
+    (check-rejected-load label category
+      (lambda (caught)
+        (let ((cause (transformer-error-cause caught)))
+          (and (string=? (transformer-error-message caught)
+                         "MOD5 V256 checkpoint capability admission failed")
+               (transformer-error? cause)
+               (eq? (transformer-error-operation cause) 'k2-mod5-v256-require)
+               (eq? (transformer-error-category cause) category)
+               (string=? (transformer-error-message cause) reason))))
+      thunk)
+    (check (string-append label ": exact K1 matcher calls")
+           (and (= (c2-test-default-matches) default-before)
+                (= (- (c2-test-v256-matches) v256-before) expected-v256-matches)))))
+
+(define (check-transposed-load path epoch)
+  (check-k2-rejected-load "transposed [16,256] denied by V256 K2" 'unsupported
+    "No V256 K2 capability matches the exact request" 1
+    (lambda ()
+      (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch))))
 
 (define (check-load-rollback path epoch)
   (let ((before-owners (c2-load-owner-counts-internal))
@@ -591,27 +610,28 @@
                      expected-tensors)
                   (= (c2-public-checkpoint-metadata-ref metadata 'payload-bytes)
                      expected-payload)))
-      (let ((default-matches (c2-test-default-matches))
-            (profile-matches (c2-test-v256-matches))
-            (overlap (car negative-paths))
+      (let ((overlap (car negative-paths))
             (transposed (cadr negative-paths)))
-        (check-rejected-load "forged K2 report" 'invalid-argument #f #f
-          (lambda () (c2-mod5-v256-checkpoint-load split c2-witness-policy 'forged tied? target-epoch-cursor)))
-        (check-rejected-load "default K2 report rejected even on overlapping [16]" 'unsupported #f #f
+        (check-k2-rejected-load "forged K2 report" 'invalid-argument
+          "Expected an authentic V256 K2 carrier" 0
           (lambda ()
-            (c2-mod5-v256-checkpoint-load overlap c2-witness-policy ordinary-report tied? target-epoch-cursor)))
+            (c2-mod5-v256-checkpoint-load
+              split c2-witness-policy 'forged tied? target-epoch-cursor)))
+        (check-k2-rejected-load "default K2 report rejected even on overlapping [16]" 'unsupported
+          "V256 K2 requires the explicit V256 report" 0
+          (lambda ()
+            (c2-mod5-v256-checkpoint-load
+              overlap c2-witness-policy ordinary-report tied? target-epoch-cursor)))
         (c2-test-drop-v256)
-        (check-rejected-load "stale K2 report" 'invalid-state #f #f
-          (lambda () (c2-mod5-v256-checkpoint-load split c2-witness-policy v256-report tied? target-epoch-cursor)))
-        (check "report rejections invoked neither K1 matcher"
-               (and (= default-matches (c2-test-default-matches))
-                    (= profile-matches (c2-test-v256-matches))))
-        (set! v256-report (k2-mod5-v256-discover))
-        (check-rejected-load "ordinary public C2 rejects V256" 'unsupported #f #f
-          (lambda () (c2-public-checkpoint-load split c2-witness-policy ordinary-report)))
-        (check-rejected-load "transposed [16,256] denied by K2" 'unsupported #f #f
+        (check-k2-rejected-load "stale K2 report" 'invalid-state
+          "V256 K2 carrier has a stale generation" 0
           (lambda ()
-            (c2-mod5-v256-checkpoint-load transposed c2-witness-policy v256-report tied? target-epoch-cursor))))
+            (c2-mod5-v256-checkpoint-load
+              split c2-witness-policy v256-report tied? target-epoch-cursor)))
+        (set! v256-report (k2-mod5-v256-discover))
+        (check-rejected-load "ordinary public C2 rejects V256" 'unsupported #f
+          (lambda () (c2-public-checkpoint-load split c2-witness-policy ordinary-report)))
+        (check-transposed-load transposed target-epoch-cursor))
       (check-load-rollback split target-epoch-cursor)
       ;; Positive V256 C2 LOAD, resave, release, and continuation.
       (let* ((loaded
@@ -774,16 +794,25 @@
     (fresh-updates! live dataset context split-updates total-updates)
     (close-live! live)))
 
-(define (run-fresh-rejection checkpoint-path category message format-code)
+(define (run-fresh-rejection reject)
   (let* ((dataset (open-dataset))
          (epoch (d2-token-dataset-cursor dataset)))
-    (check-rejected-load message (string->symbol category)
-      (if (string=? message "-") #f message)
-      (if (string=? format-code "-") #f format-code)
-      (lambda () (c2-mod5-v256-checkpoint-load checkpoint-path c2-witness-policy v256-report tied? epoch)))
+    (reject epoch)
     (check "rejection leaves independent D2 reader at epoch start"
            (bytes=? epoch (d2-token-dataset-cursor dataset)))
     (check "close rejected D2 reader" (d2-token-dataset-close! dataset))))
+
+(define (run-fresh-format-rejection path category message format-code)
+  (run-fresh-rejection
+    (lambda (epoch)
+      (check-rejected-load message (string->symbol category)
+        (lambda (caught)
+          (and (or (string=? message "-")
+                   (string=? (transformer-error-message caught) message))
+               (or (string=? format-code "-")
+                   (format-code-matches? (transformer-error-details caught) format-code))))
+        (lambda ()
+          (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch))))))
 
 (define (run)
   (cond ((string=? mode "live")
@@ -798,8 +827,12 @@
               (null? (cdr mode-parameters)))
          (run-fresh-resume (car mode-parameters)))
         ((and (string=? mode "reject") (equal? (list-length-bounded mode-parameters 4) 4))
-         (run-fresh-rejection (car mode-parameters) (cadr mode-parameters)
-                              (caddr mode-parameters) (cadddr mode-parameters)))
+         (run-fresh-format-rejection (car mode-parameters) (cadr mode-parameters)
+                                     (caddr mode-parameters) (cadddr mode-parameters)))
+        ((and (string=? mode "reject-transposed")
+              (equal? (list-length-bounded mode-parameters 1) 1))
+         (run-fresh-rejection
+           (lambda (epoch) (check-transposed-load (car mode-parameters) epoch))))
         (else (check "fixture mode and arguments" #f))))
 
 (guard (caught
