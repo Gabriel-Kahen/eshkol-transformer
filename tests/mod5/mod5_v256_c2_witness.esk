@@ -181,7 +181,7 @@
 (define foreign? (string=? mode "produce-foreign"))
 (define seed (if foreign? 1730 1729))
 
-(define policy (c2-public-persistence-policy 1048576 1048576 1048576 36 'cpu))
+(define c2-witness-policy (c2-public-persistence-policy 1048576 1048576 1048576 36 'cpu))
 (define ordinary-report (k2-public-capability-discover))
 (define v256-report (k2-mod5-v256-discover))
 
@@ -261,7 +261,7 @@
 (define (load-resume-owner path epoch)
   (let* ((v256-before (c2-test-v256-matches))
          (default-before (c2-test-default-matches))
-         (owner (c2-mod5-v256-checkpoint-load path policy v256-report tied? epoch)))
+         (owner (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch)))
     (check "all staged descriptors reached only the V256 K1 matcher"
            (and (= (- (c2-test-v256-matches) v256-before) (if tied? 34 36))
                 (= (c2-test-default-matches) default-before)))
@@ -363,7 +363,7 @@
     (vector-ref request 5)))
 
 (define (save-owner! owner path)
-  (check "public C2 save" (c2-public-checkpoint-save! owner path policy '()))
+  (check "public C2 save" (c2-public-checkpoint-save! owner path c2-witness-policy '()))
   (check "release exact C2 owner" (c2-public-trainer-state-release! owner)))
 
 (define (save-live! live dataset context label)
@@ -551,7 +551,7 @@
         (before-reconstructs reconstruct-calls))
     (set! inject-rollback? #t)
     (let ((rejected (throws? 'internal 'checkpoint-load
-                      (lambda () (c2-mod5-v256-checkpoint-load path policy v256-report tied? epoch)))))
+                      (lambda () (c2-mod5-v256-checkpoint-load path c2-witness-policy v256-report tied? epoch)))))
       (set! inject-rollback? #f)
       (check "rollback reached owned P1 and committed O2 without publishing C2"
              (and rejected (= decode-calls (+ before-decodes 1))
@@ -581,7 +581,7 @@
     (check "split cursor advanced"
            (not (bytes=? start-cursor (d2-token-dataset-cursor source-data))))
     (let* ((split (save-live! source source-data context "split"))
-           (metadata (c2-public-checkpoint-inspect split policy))
+           (metadata (c2-public-checkpoint-inspect split c2-witness-policy))
            (expected-tensors (if tied? 34 36))
            (expected-payload (if tied? 93760 126528))
            (target-data (open-dataset))
@@ -596,22 +596,22 @@
             (overlap (car negative-paths))
             (transposed (cadr negative-paths)))
         (check-rejected-load "forged K2 report" 'invalid-argument #f #f
-          (lambda () (c2-mod5-v256-checkpoint-load split policy 'forged tied? target-epoch-cursor)))
+          (lambda () (c2-mod5-v256-checkpoint-load split c2-witness-policy 'forged tied? target-epoch-cursor)))
         (check-rejected-load "default K2 report rejected even on overlapping [16]" 'unsupported #f #f
           (lambda ()
-            (c2-mod5-v256-checkpoint-load overlap policy ordinary-report tied? target-epoch-cursor)))
+            (c2-mod5-v256-checkpoint-load overlap c2-witness-policy ordinary-report tied? target-epoch-cursor)))
         (c2-test-drop-v256)
         (check-rejected-load "stale K2 report" 'invalid-state #f #f
-          (lambda () (c2-mod5-v256-checkpoint-load split policy v256-report tied? target-epoch-cursor)))
+          (lambda () (c2-mod5-v256-checkpoint-load split c2-witness-policy v256-report tied? target-epoch-cursor)))
         (check "report rejections invoked neither K1 matcher"
                (and (= default-matches (c2-test-default-matches))
                     (= profile-matches (c2-test-v256-matches))))
         (set! v256-report (k2-mod5-v256-discover))
         (check-rejected-load "ordinary public C2 rejects V256" 'unsupported #f #f
-          (lambda () (c2-public-checkpoint-load split policy ordinary-report)))
+          (lambda () (c2-public-checkpoint-load split c2-witness-policy ordinary-report)))
         (check-rejected-load "transposed [16,256] denied by K2" 'unsupported #f #f
           (lambda ()
-            (c2-mod5-v256-checkpoint-load transposed policy v256-report tied? target-epoch-cursor))))
+            (c2-mod5-v256-checkpoint-load transposed c2-witness-policy v256-report tied? target-epoch-cursor))))
       (check-load-rollback split target-epoch-cursor)
       ;; Positive V256 C2 LOAD, resave, release, and continuation.
       (let* ((loaded
@@ -627,7 +627,7 @@
           (check "released C2 owner rejects save without altering file"
                  (and (throws? 'invalid-state 'checkpoint-save!
                         (lambda ()
-                          (c2-public-checkpoint-save! loaded copied policy '())))
+                          (c2-public-checkpoint-save! loaded copied c2-witness-policy '())))
                       (bytes=? copied-bytes (read-file copied))))
           (check "public load and resave preserve all file bytes"
                  (bytes=? (read-file split) copied-bytes)))
@@ -642,7 +642,7 @@
                    (throws? 'io 'checkpoint-save!
                      (lambda ()
                        (c2-public-checkpoint-save!
-                         existing-owner receiver-split policy '()))))
+                         existing-owner receiver-split c2-witness-policy '()))))
             (check "rejected C2 save leaves existing file untouched"
                    (bytes=? before-bytes (read-file receiver-split)))
             (check "release owner after rejected save"
@@ -768,7 +768,7 @@
            (throws? 'invalid-state 'checkpoint-save!
              (lambda ()
                (c2-public-checkpoint-save!
-                 owner (string-append output-dir "/released.c2") policy '()))))
+                 owner (string-append output-dir "/released.c2") c2-witness-policy '()))))
     (write-cursor! dataset split-updates)
     (save-live! live dataset context (number->string split-updates))
     (fresh-updates! live dataset context split-updates total-updates)
@@ -780,7 +780,7 @@
     (check-rejected-load message (string->symbol category)
       (if (string=? message "-") #f message)
       (if (string=? format-code "-") #f format-code)
-      (lambda () (c2-mod5-v256-checkpoint-load checkpoint-path policy v256-report tied? epoch)))
+      (lambda () (c2-mod5-v256-checkpoint-load checkpoint-path c2-witness-policy v256-report tied? epoch)))
     (check "rejection leaves independent D2 reader at epoch start"
            (bytes=? epoch (d2-token-dataset-cursor dataset)))
     (check "close rejected D2 reader" (d2-token-dataset-close! dataset))))
